@@ -59,8 +59,12 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p release
+          agent_ldflags="-s -w -X github.com/ACnoway/mcui/internal/agent/tunnel.AgentVersion=${GITHUB_REF_NAME}"
+          if [ "$GOARCH" = amd64 ]; then
+            MCUI_EXPECT_AGENT_VERSION="$GITHUB_REF_NAME" go test -ldflags="$agent_ldflags" ./internal/agent/tunnel -run '^TestBuildVersion$'
+          fi
           go build -trimpath -ldflags="-s -w" -o "release/mcui-master-linux-${GOARCH}" ./cmd/master
-          go build -trimpath -ldflags="-s -w" -o "release/mcui-agent-linux-${GOARCH}" ./cmd/agent
+          go build -trimpath -ldflags="$agent_ldflags" -o "release/mcui-agent-linux-${GOARCH}" ./cmd/agent
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7

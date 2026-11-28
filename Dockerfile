@@ -15,6 +15,7 @@ FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG AGENT_VERSION=dev
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -24,7 +25,7 @@ COPY . .
 COPY --from=frontend-builder /src/internal/master/dist/ ./internal/master/dist/
 RUN mkdir -p /out/bin \
     && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/mcui-master ./cmd/master \
-    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/bin/mcui-agent-${TARGETOS}-${TARGETARCH} ./cmd/agent
+    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X github.com/ACnoway/mcui/internal/agent/tunnel.AgentVersion=${AGENT_VERSION}" -o /out/bin/mcui-agent-${TARGETOS}-${TARGETARCH} ./cmd/agent
 
 FROM alpine:3.22 AS runtime
 
