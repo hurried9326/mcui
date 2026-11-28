@@ -39,6 +39,8 @@ interface InboundFormValues {
   network: 'tcp' | 'ws' | 'grpc' | 'xhttp';
   security: 'none' | 'reality' | 'tls';
   ssMethod?: string;
+  vlessDecryption?: string;
+  vlessEncryption?: string;
   wsPath?: string;
   wsHost?: string;
   grpcServiceName?: string;
@@ -50,7 +52,11 @@ interface InboundFormValues {
   realityServerName?: string;
   realityPrivateKey?: string;
   realityPublicKey?: string;
-  realityShortId?: string;
+  realityShortIds?: string[];
+  realityShow?: boolean;
+  realityFingerprint?: string;
+  realityMaxTimeDiff?: number;
+  realitySpiderX?: string;
 }
 
 interface NodeFilterOption {
@@ -77,6 +83,7 @@ export default function InboundsPage() {
   const protocol = Form.useWatch('protocol', form) ?? 'vless';
   const network = Form.useWatch('network', form) ?? 'tcp';
   const security = Form.useWatch('security', form) ?? 'reality';
+  const ssMethod = Form.useWatch('ssMethod', form);
 
   const filterNode = useMemo(() => {
     const raw = Number(searchParams.get('node') || '0');
@@ -169,7 +176,8 @@ export default function InboundsPage() {
     mutationFn: async (v: InboundFormValues) => {
       const settings: Record<string, unknown> = {};
       if (v.protocol === 'vless') {
-        settings.decryption = 'none';
+        settings.decryption = v.vlessDecryption || 'none';
+        settings.encryption = v.vlessEncryption || 'none';
       } else if (v.protocol === 'shadowsocks') {
         settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
         settings.network = 'tcp,udp';
@@ -193,14 +201,16 @@ export default function InboundsPage() {
       if (streamSettings.security === 'reality') {
         const sni = v.realityServerName || 'www.microsoft.com';
         streamSettings.realitySettings = {
-          show: false,
+          show: v.realityShow ?? false,
           dest: v.realityDest || `${sni}:443`,
           xver: 0,
           serverNames: [sni],
           privateKey: v.realityPrivateKey || '',
           publicKey: v.realityPublicKey || '',
-          shortIds: [v.realityShortId || ''],
-          fingerprint: 'chrome',
+          shortIds: v.realityShortIds?.length ? v.realityShortIds : [''],
+          fingerprint: v.realityFingerprint || 'chrome',
+          maxTimeDiff: v.realityMaxTimeDiff ?? 0,
+          spiderX: v.realitySpiderX || '/',
         };
       } else if (streamSettings.security === 'tls') {
         streamSettings.tlsSettings = {
@@ -253,17 +263,27 @@ export default function InboundsPage() {
 
   const fillRealityKeys = async () => {
     try {
-      const kp = await apiRequest<{ privateKey: string; publicKey: string; shortId: string }>(
+      const pairs = await Promise.all(Array.from({ length: 4 }, () => apiRequest<{ privateKey: string; publicKey: string; shortId: string }>(
         '/api/xray/reality-keys',
         { method: 'POST' },
-      );
+      )));
+      const kp = pairs[0];
       form.setFieldsValue({
         realityPrivateKey: kp.privateKey,
         realityPublicKey: kp.publicKey,
-        realityShortId: kp.shortId,
+        realityShortIds: pairs.map((pair) => pair.shortId),
       });
     } catch (e) {
       message.error(e instanceof Error ? e.message : '生成密钥失败');
+    }
+  };
+
+  const fillVlessEncryption = async () => {
+    try {
+      const keys = await apiRequest<{ decryption: string; encryption: string }>('/api/xray/vless-encryption', { method: 'POST' });
+      form.setFieldsValue({ vlessDecryption: keys.decryption, vlessEncryption: keys.encryption });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '生成 VLESS 加密参数失败');
     }
   };
 
@@ -282,6 +302,12 @@ export default function InboundsPage() {
       security: 'reality',
       realityDest: 'www.microsoft.com:443',
       realityServerName: 'www.microsoft.com',
+      realityShow: false,
+      realityFingerprint: 'chrome',
+      realityMaxTimeDiff: 0,
+      realitySpiderX: '/',
+      vlessDecryption: 'none',
+      vlessEncryption: 'none',
       ssMethod: 'chacha20-ietf-poly1305',
     });
     setModalOpen(true);
@@ -290,6 +316,7 @@ export default function InboundsPage() {
 
   const openEdit = (ib: InboundItem) => {
     setEditing(ib);
+    form.resetFields();
     let stream: Record<string, any> = {};
     let settings: Record<string, any> = {};
     try {
@@ -311,6 +338,8 @@ export default function InboundsPage() {
       network: stream.network || 'tcp',
       security: stream.security || 'none',
       ssMethod: settings.method || 'chacha20-ietf-poly1305',
+      vlessDecryption: settings.decryption || 'none',
+      vlessEncryption: settings.encryption || 'none',
       wsPath: stream.wsSettings?.path,
       wsHost: stream.wsSettings?.headers?.Host,
       grpcServiceName: stream.grpcSettings?.serviceName,
@@ -322,7 +351,11 @@ export default function InboundsPage() {
       realityServerName: r.serverNames?.[0],
       realityPrivateKey: r.privateKey,
       realityPublicKey: r.publicKey,
-      realityShortId: r.shortIds?.[0],
+      realityShortIds: r.shortIds || (r.shortId ? [r.shortId] : []),
+      realityShow: r.show ?? false,
+      realityFingerprint: r.fingerprint || 'chrome',
+      realityMaxTimeDiff: r.maxTimeDiff ?? 0,
+      realitySpiderX: r.spiderX || '/',
     });
     setModalOpen(true);
   };
@@ -557,15 +590,21 @@ export default function InboundsPage() {
           </div>
 
           {protocol === 'shadowsocks' ? (
-            <Form.Item name="ssMethod" label="加密方式">
+            <><Form.Item name="ssMethod" label="加密方式">
               <Select
                 options={[
                   { label: 'chacha20-ietf-poly1305', value: 'chacha20-ietf-poly1305' },
                   { label: 'aes-256-gcm', value: 'aes-256-gcm' },
                   { label: 'aes-128-gcm', value: 'aes-128-gcm' },
+                  { label: '2022-blake3-aes-128-gcm', value: '2022-blake3-aes-128-gcm' },
+                  { label: '2022-blake3-aes-256-gcm', value: '2022-blake3-aes-256-gcm' },
+                  { label: '2022-blake3-chacha20-poly1305', value: '2022-blake3-chacha20-poly1305' },
                 ]}
               />
             </Form.Item>
+            {ssMethod === '2022-blake3-chacha20-poly1305' && (
+              <Alert type="warning" showIcon title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。" />
+            )}</>
           ) : (
             <div className="mcui-form-grid-2">
               <Form.Item name="network" label="传输层 (Network)">
@@ -588,6 +627,20 @@ export default function InboundsPage() {
                 />
               </Form.Item>
             </div>
+          )}
+
+          {protocol === 'vless' && (
+            <Card size="small" title="VLESS Encryption" extra={<Button size="small" onClick={fillVlessEncryption}>生成加密参数</Button>}>
+              <Form.Item name="vlessDecryption" label="服务端解密参数 (decryption)" rules={[{ required: true }]}>
+                <Input.TextArea autoSize placeholder="none" />
+              </Form.Item>
+              <Form.Item name="vlessEncryption" label="客户端加密参数 (encryption / enc)" dependencies={['vlessDecryption']} rules={[{ required: true }, ({ getFieldValue }) => ({ validator(_, value) {
+                const decryption = getFieldValue('vlessDecryption');
+                return (decryption === 'none') === (value === 'none') ? Promise.resolve() : Promise.reject(new Error('服务端和客户端参数必须同时启用或同时为 none'));
+              } })]}>
+                <Input.TextArea autoSize placeholder="none" />
+              </Form.Item>
+            </Card>
           )}
 
           {protocol !== 'shadowsocks' && network === 'ws' && (
@@ -634,12 +687,24 @@ export default function InboundsPage() {
               <Form.Item name="realityPrivateKey" label="私钥 (PrivateKey)" rules={[{ required: true }]}>
                 <Input className="mono" />
               </Form.Item>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
                 <Form.Item name="realityPublicKey" label="公钥 (PublicKey — 下发给订阅)" rules={[{ required: true }]}>
                   <Input className="mono" />
                 </Form.Item>
-                <Form.Item name="realityShortId" label="ShortId">
-                  <Input className="mono" />
+                <Form.Item name="realityShortIds" label="Short IDs（输入后按回车，可添加多个）" rules={[{ validator: (_, ids: string[] = []) => ids.every((id) => /^(?:[0-9a-fA-F]{2}){0,8}$/.test(id)) ? Promise.resolve() : Promise.reject(new Error('每个 Short ID 必须是 2 至 16 位偶数长度的十六进制字符')) }]}>
+                  <Select mode="tags" tokenSeparators={[',', ' ']} />
+                </Form.Item>
+              <div className="mcui-form-grid-2">
+                <Form.Item name="realityFingerprint" label="uTLS 指纹（客户端）">
+                  <Select options={['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'].map((value) => ({ value, label: value }))} />
+                </Form.Item>
+                <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限制）">
+                  <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+                <Form.Item name="realitySpiderX" label="SpiderX（客户端）" rules={[{ pattern: /^\//, message: '路径须以 / 开头' }]}>
+                  <Input placeholder="/" />
+                </Form.Item>
+                <Form.Item name="realityShow" label="Show（调试日志）" valuePropName="checked">
+                  <Switch />
                 </Form.Item>
               </div>
             </Card>

@@ -187,6 +187,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/inbounds/{id}", s.requireAdmin(s.handleUpdateInbound))
 	mux.HandleFunc("DELETE /api/inbounds/{id}", s.requireAdmin(s.handleDeleteInbound))
 	mux.HandleFunc("POST /api/xray/reality-keys", s.requireAdmin(s.handleGenerateRealityKeys))
+	mux.HandleFunc("POST /api/xray/vless-encryption", s.requireAdmin(s.handleGenerateVLESSEncryption))
 
 	// Central Clients (multi-node inbound bindings)
 	mux.HandleFunc("GET /api/clients", s.requireAdmin(s.handleListClients))
@@ -612,7 +613,11 @@ func (s *Server) handleGenerateRealityKeys(w http.ResponseWriter, _ *http.Reques
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	shortID, _ := crypto.RandomHex(4)
+	shortID, err := crypto.RandomHex(4)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{
 		Success: true,
 		Obj: map[string]string{
@@ -621,6 +626,18 @@ func (s *Server) handleGenerateRealityKeys(w http.ResponseWriter, _ *http.Reques
 			"shortId":    shortID,
 		},
 	})
+}
+
+func (s *Server) handleGenerateVLESSEncryption(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+	kp, err := crypto.GenerateRealityKeyPair()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{Success: true, Obj: map[string]string{
+		"decryption": "mlkem768x25519plus.native.600s." + kp.PrivateKey,
+		"encryption": "mlkem768x25519plus.native.0rtt." + kp.PublicKey,
+	}})
 }
 
 func (s *Server) handleListClients(w http.ResponseWriter, _ *http.Request, _ *model.User) {

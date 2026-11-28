@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/pkg/crypto"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"gorm.io/gorm"
 )
@@ -143,7 +144,7 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 	case proto.ProtocolVLESS:
 		q := url.Values{}
 		q.Set("type", network)
-		q.Set("encryption", "none")
+		q.Set("encryption", strField(settings, "encryption", "none"))
 		q.Set("security", security)
 		if flow != "" {
 			q.Set("flow", flow)
@@ -201,6 +202,17 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 		pwd := cl.Password
 		if pwd == "" {
 			pwd = cl.UUID
+		}
+		if strings.HasPrefix(method, "2022-blake3-") {
+			serverKey := strField(settings, "password", "")
+			if serverKey == "" {
+				return ""
+			}
+			if method == "2022-blake3-chacha20-poly1305" {
+				pwd = serverKey
+			} else {
+				pwd = serverKey + ":" + crypto.Shadowsocks2022UserKey(method, pwd)
+			}
 		}
 		cred := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + pwd))
 		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, host, ib.Port, url.PathEscape(remark))
