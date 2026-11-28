@@ -33,6 +33,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import dayjs from 'dayjs';
 import {
   apiRequest,
+  copyToClipboard,
   formatBytes,
   generateUUID,
   type ClientItem,
@@ -40,6 +41,7 @@ import {
   type ShareLinkItem,
   type SubscriptionBundle,
 } from './api';
+import { formatProtocolLabel, getCoreDescriptor } from './cores';
 
 interface ClientFormValues {
   email: string;
@@ -97,13 +99,15 @@ export default function ClientsPage() {
   }, [inbounds]);
 
   const inboundGroupedOptions = useMemo(() => {
-    const byNode = new Map<string, { label: string; value: number }[]>();
+    const byNode = new Map<string, { label: string; value: number; inbound: InboundItem }[]>();
     for (const ib of inbounds) {
       const groupName = ib.nodeName || `Node #${ib.nodeId}`;
+      const coreName = getCoreDescriptor(ib.coreType).name;
       const arr = byNode.get(groupName) ?? [];
       arr.push({
-        label: `[${groupName}] ${ib.remark} (${ib.protocol.toUpperCase()} :${ib.port})`,
+        label: `[${groupName}] ${ib.remark} (${coreName} · ${formatProtocolLabel(ib.protocol)} :${ib.port})`,
         value: ib.id,
+        inbound: ib,
       });
       byNode.set(groupName, arr);
     }
@@ -295,22 +299,30 @@ export default function ClientsPage() {
                   const ib = inboundMap.get(id);
                   return ib ? `${ib.nodeName || `#${ib.nodeId}`} · ${ib.remark}` : `Inbound #${id}`;
                 };
+                const formatTagDetail = (id: number) => {
+                  const ib = inboundMap.get(id);
+                  if (!ib) return `Inbound #${id}`;
+                  const coreName = getCoreDescriptor(ib.coreType).name;
+                  return `[${coreName}] ${ib.nodeName || `#${ib.nodeId}`} · ${ib.remark} (${formatProtocolLabel(ib.protocol)} :${ib.port})`;
+                };
                 return (
                   <Space size={[4, 4]} wrap>
                     {visible.map((id) => (
-                      <Tag key={id} color="blue">
-                        {formatTagText(id)}
-                      </Tag>
+                      <Tooltip key={id} title={formatTagDetail(id)}>
+                        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                          {formatTagText(id)}
+                        </Tag>
+                      </Tooltip>
                     ))}
                     {hidden.length > 0 && (
                       <Popover
                         title={`全部已绑入站 (${ids.length})`}
                         content={
-                          <div style={{ maxHeight: 240, overflowY: 'auto', maxWidth: 340 }}>
+                          <div style={{ maxHeight: 240, overflowY: 'auto', maxWidth: 380 }}>
                             <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                               {ids.map((id) => (
                                 <Tag key={id} color="blue" style={{ marginInlineEnd: 0 }}>
-                                  {formatTagText(id)}
+                                  {formatTagDetail(id)}
                                 </Tag>
                               ))}
                             </Space>
@@ -382,9 +394,13 @@ export default function ClientsPage() {
                         size="small"
                         type="text"
                         icon={<CopyOutlined />}
-                        onClick={() => {
-                          navigator.clipboard.writeText(subUrl);
-                          message.success('订阅地址已复制');
+                        onClick={async () => {
+                          try {
+                            await copyToClipboard(subUrl);
+                            message.success('订阅地址已复制');
+                          } catch (e) {
+                            message.error(e instanceof Error ? e.message : '复制失败');
+                          }
                         }}
                       />
                     </Tooltip>
@@ -419,7 +435,7 @@ export default function ClientsPage() {
         width={640}
       >
         <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 84px', gap: 12 }}>
+          <div className="mcui-form-grid-3">
             <Form.Item name="email" label="客户端标识 (Email / 唯一名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
@@ -433,7 +449,7 @@ export default function ClientsPage() {
 
           <Form.Item
             name="inboundIds"
-            label="绑定节点入站 (支持跨多台 Agent 节点多选)"
+            label="绑定节点入站 (支持跨多台 Agent 节点及多内核多选)"
             extra="保存后主控会自动将该客户端下发到所选入站对应的所有在线 Agent"
           >
             <Select
@@ -444,25 +460,42 @@ export default function ClientsPage() {
               placeholder="搜索或选择要开通的节点入站..."
               options={inboundGroupedOptions}
               maxTagCount="responsive"
+              optionRender={(option) => {
+                const ib = (option.data as { inbound?: InboundItem }).inbound;
+                if (!ib) return option.label;
+                const coreMeta = getCoreDescriptor(ib.coreType);
+                return (
+                  <Space size={6} wrap>
+                    <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0 }}>
+                      {coreMeta.name}
+                    </Tag>
+                    <span style={{ fontWeight: 500 }}>{ib.remark}</span>
+                    <Tag style={{ marginInlineEnd: 0 }}>{formatProtocolLabel(ib.protocol)}</Tag>
+                    <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>
+                      :{ib.port}
+                    </Typography.Text>
+                  </Space>
+                );
+              }}
             />
           </Form.Item>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
-            <Form.Item name="uuid" label="UUID (VLESS / VMess)">
+          <div className="mcui-form-grid-2-1">
+            <Form.Item name="uuid" label="UUID (VLESS / VMess 等)">
               <Input className="mono" />
             </Form.Item>
-            <Form.Item name="flow" label="VLESS Flow">
+            <Form.Item name="flow" label="流控 (VLESS Flow)">
               <Select
                 allowClear
                 options={[
                   { label: 'xtls-rprx-vision (Reality 推荐)', value: 'xtls-rprx-vision' },
-                  { label: '无 (WS / gRPC / XHTTP)', value: '' },
+                  { label: '无 (WS / gRPC / 其他传输)', value: '' },
                 ]}
               />
             </Form.Item>
           </div>
 
-          <Form.Item name="password" label="密码 (Trojan / Shadowsocks)">
+          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks 等)">
             <Input className="mono" />
           </Form.Item>
 
@@ -503,9 +536,13 @@ export default function ClientsPage() {
                   type="primary"
                   size="small"
                   icon={<CopyOutlined />}
-                  onClick={() => {
-                    navigator.clipboard.writeText(`${window.location.origin}/sub/${subModal.client.subId}`);
-                    message.success('订阅链接已复制');
+                  onClick={async () => {
+                    try {
+                      await copyToClipboard(`${window.location.origin}/sub/${subModal.client.subId}`);
+                      message.success('订阅链接已复制');
+                    } catch (e) {
+                      message.error(e instanceof Error ? e.message : '复制失败');
+                    }
                   }}
                 >
                   复制订阅 URL
@@ -525,16 +562,18 @@ export default function ClientsPage() {
                 <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
                   {subLinkItems.map((item, idx) => {
                     const nodeLabel = item.nodeName || (item.nodeId ? `节点 #${item.nodeId}` : `节点 #${idx + 1}`);
+                    const coreType = item.coreType || inboundMap.get(item.inboundId)?.coreType;
+                    const coreMeta = coreType ? getCoreDescriptor(coreType) : null;
                     return (
                       <div
                         key={item.inboundId || idx}
                         className="code-box"
-                        style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px' }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px' }}
                       >
                         <Tooltip
                           title={
                             item.inboundRemark
-                              ? `${nodeLabel} · ${item.inboundRemark} (${item.protocol.toUpperCase()} :${item.port})`
+                              ? `${nodeLabel}${coreMeta ? ` · ${coreMeta.name}` : ''} · ${item.inboundRemark} (${formatProtocolLabel(item.protocol)} :${item.port})`
                               : nodeLabel
                           }
                         >
@@ -543,7 +582,7 @@ export default function ClientsPage() {
                             style={{
                               marginInlineEnd: 0,
                               flexShrink: 0,
-                              maxWidth: 180,
+                              maxWidth: 160,
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                             }}
@@ -551,6 +590,11 @@ export default function ClientsPage() {
                             {nodeLabel}
                           </Tag>
                         </Tooltip>
+                        {coreMeta && (
+                          <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                            {coreMeta.name}
+                          </Tag>
+                        )}
                         <span
                           className="mono"
                           title={item.link}
@@ -570,9 +614,13 @@ export default function ClientsPage() {
                             type="link"
                             style={{ flexShrink: 0 }}
                             icon={<CopyOutlined />}
-                            onClick={() => {
-                              navigator.clipboard.writeText(item.link);
-                              message.success('节点链接已复制');
+                            onClick={async () => {
+                              try {
+                                await copyToClipboard(item.link);
+                                message.success('节点链接已复制');
+                              } catch (e) {
+                                message.error(e instanceof Error ? e.message : '复制失败');
+                              }
                             }}
                           />
                         </Tooltip>

@@ -13,7 +13,6 @@ import {
   Popconfirm,
   Progress,
   Segmented,
-  Select,
   Space,
   Spin,
   Switch,
@@ -24,20 +23,28 @@ import {
 } from 'antd';
 import {
   ApartmentOutlined,
-  CloudDownloadOutlined,
-  CodeOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
-  PoweroffOutlined,
-  ReloadOutlined,
   SearchOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { apiRequest, formatBytes, formatSpeed, formatUptime, type NodeItem, type NodeWithEnroll } from './api';
+import {
+  apiRequest,
+  copyToClipboard,
+  formatBytes,
+  formatSpeed,
+  formatUptime,
+  type CoreType,
+  type NodeItem,
+  type NodeWithEnroll,
+} from './api';
+import CoreSlotCard from './CoreSlotCard';
+import { NodeCoreSummary } from './CoreWidgets';
+import { getCoreDescriptor, getInstalledCores, sortNodeCores } from './cores';
 
 type StatusFilter = 'all' | 'online' | 'offline';
 
@@ -52,8 +59,12 @@ export default function NodesPage() {
   const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
   const [enrollModal, setEnrollModal] = useState<{ nodeName: string; token: string } | null>(null);
   const [insecure, setInsecure] = useState(false);
-  const [selectedVer, setSelectedVer] = useState<string>('');
-  const [logsModal, setLogsModal] = useState<{ open: boolean; lines: string[] }>({ open: false, lines: [] });
+  const [logsModal, setLogsModal] = useState<{
+    open: boolean;
+    coreType: CoreType;
+    lines: string[];
+    loading: boolean;
+  }>({ open: false, coreType: 'xray', lines: [], loading: false });
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
 
@@ -70,18 +81,12 @@ export default function NodesPage() {
     refetchInterval: 4000,
   });
 
-  const { data: xrayVersions = [], isFetching: loadingVers } = useQuery({
-    queryKey: ['core-versions', 'xray'],
-    queryFn: () => apiRequest<string[]>('/api/cores/xray/versions'),
-    enabled: parsedNodeId !== null && parsedNodeId > 0,
-    staleTime: 300_000,
-  });
-
   const activeNode = useMemo(
     () => (parsedNodeId && parsedNodeId > 0 ? nodes.find((n) => n.id === parsedNodeId) ?? null : null),
     [nodes, parsedNodeId],
   );
-  const xraySlot = activeNode?.cores?.find((c) => c.coreType === 'xray');
+  const activeCoreSlots = useMemo(() => sortNodeCores(activeNode?.cores), [activeNode?.cores]);
+  const installedCount = useMemo(() => getInstalledCores(activeNode).length, [activeNode]);
 
   const onlineCount = useMemo(() => nodes.filter((n) => n.online).length, [nodes]);
   const filteredNodes = useMemo(() => {
@@ -139,45 +144,6 @@ export default function NodesPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
-  const installCoreMutation = useMutation({
-    mutationFn: ({ targetId, version }: { targetId: number; version: string }) =>
-      apiRequest(`/api/nodes/${targetId}/cores/install`, {
-        method: 'POST',
-        body: JSON.stringify({ coreType: 'xray', version }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success('已向 Agent 下发 Xray 安装指令');
-    },
-    onError: (e: Error) => message.error(e.message),
-  });
-
-  const coreActionMutation = useMutation({
-    mutationFn: ({ targetId, action }: { targetId: number; action: string }) =>
-      apiRequest(`/api/nodes/${targetId}/cores/action`, {
-        method: 'POST',
-        body: JSON.stringify({ coreType: 'xray', action }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success('内核操作成功');
-    },
-    onError: (e: Error) => message.error(e.message),
-  });
-
-  const uninstallCoreMutation = useMutation({
-    mutationFn: (targetId: number) =>
-      apiRequest(`/api/nodes/${targetId}/cores/uninstall`, {
-        method: 'POST',
-        body: JSON.stringify({ coreType: 'xray' }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success('Xray 内核已卸载');
-    },
-    onError: (e: Error) => message.error(e.message),
-  });
-
   const rotateToken = async (node: NodeItem) => {
     try {
       const res = await apiRequest<{ enrollToken: string }>(`/api/nodes/${node.id}/enroll-token`, { method: 'POST' });
@@ -187,11 +153,15 @@ export default function NodesPage() {
     }
   };
 
-  const openLogs = async (targetId: number) => {
+  const openLogs = async (targetId: number, coreType: CoreType) => {
+    setLogsModal({ open: true, coreType, lines: [], loading: true });
     try {
-      const lines = await apiRequest<string[]>(`/api/nodes/${targetId}/cores/xray/logs?lines=200`);
-      setLogsModal({ open: true, lines: lines ?? [] });
+      const lines = await apiRequest<string[]>(
+        `/api/nodes/${targetId}/cores/${encodeURIComponent(coreType)}/logs?lines=200`,
+      );
+      setLogsModal({ open: true, coreType, lines: lines ?? [], loading: false });
     } catch (e) {
+      setLogsModal((prev) => ({ ...prev, loading: false }));
       message.error(e instanceof Error ? e.message : '读取日志失败');
     }
   };
@@ -212,7 +182,7 @@ export default function NodesPage() {
             节点与内核管理
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            先部署零端口 Agent 建立反向连接，再按需为节点下发安装 Xray-core
+            先部署零端口 Agent 建立反向连接，再按需为节点安装并托管代理内核
           </Typography.Text>
         </div>
 
@@ -264,7 +234,6 @@ export default function NodesPage() {
       ) : (
         <div className="node-grid">
           {filteredNodes.map((n) => {
-            const xray = n.cores?.find((c) => c.coreType === 'xray');
             const memPct = n.memTotal > 0 ? Math.min(100, Math.round((n.memUsed / n.memTotal) * 100)) : 0;
             const cpuPct = Math.min(100, Math.round(n.cpuPercent));
             return (
@@ -318,19 +287,13 @@ export default function NodesPage() {
                     <span className="mono">{n.publicHost || n.publicIpv4 || '等待上报...'}</span>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12.5, flexShrink: 0 }}>
                       代理内核
                     </Typography.Text>
-                    {!xray || !xray.installed ? (
-                      <Tag color={xray?.state === 'installing' ? 'processing' : 'default'}>
-                        {xray?.state === 'installing' ? `安装中 ${xray.progressPct}%` : '未安装 Core (点击安装)'}
-                      </Tag>
-                    ) : (
-                      <Tag color={xray.state === 'running' ? 'success' : xray.state === 'error' ? 'error' : 'blue'}>
-                        Xray {xray.installedVersion} · {xray.state}
-                      </Tag>
-                    )}
+                    <div style={{ textAlign: 'right' }}>
+                      <NodeCoreSummary cores={n.cores} emptyText="未安装内核 · 点击部署" maxInline={2} />
+                    </div>
                   </div>
 
                   <div className="mcui-form-grid-2">
@@ -426,7 +389,10 @@ export default function NodesPage() {
       <Modal
         title={`Agent 操作命令 — ${enrollModal?.nodeName ?? ''}`}
         open={!!enrollModal}
-        onCancel={() => { setEnrollModal(null); setInsecure(false); }}
+        onCancel={() => {
+          setEnrollModal(null);
+          setInsecure(false);
+        }}
         footer={null}
         width={720}
       >
@@ -449,15 +415,21 @@ export default function NodesPage() {
             <div key={action}>
               <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}>
                 <Typography.Text strong>{label} Agent</Typography.Text>
-                <Button size="small" icon={<CopyOutlined />} onClick={async () => {
-                  if (!enrollModal) return;
-                  try {
-                    await navigator.clipboard.writeText(buildAgentCmd(action, enrollModal.token));
-                    message.success(`${label}命令已复制`);
-                  } catch {
-                    message.error('复制失败，请手动复制命令');
-                  }
-                }}>复制</Button>
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={async () => {
+                    if (!enrollModal) return;
+                    try {
+                      await copyToClipboard(buildAgentCmd(action, enrollModal.token));
+                      message.success(`${label}命令已复制`);
+                    } catch (e) {
+                      message.error(e instanceof Error ? e.message : '复制失败，请手动复制命令');
+                    }
+                  }}
+                >
+                  复制
+                </Button>
               </Space>
               <div className="code-box mono">{enrollModal ? buildAgentCmd(action, enrollModal.token) : ''}</div>
             </div>
@@ -468,7 +440,7 @@ export default function NodesPage() {
         </Space>
       </Modal>
 
-      {/* Node Detail & Core Slots Drawer (synced with /nodes/:nodeId) */}
+      {/* Node Detail & Multi-Core Slots Drawer (synced with /nodes/:nodeId) */}
       <Drawer
         title={
           activeNode ? (
@@ -545,111 +517,83 @@ export default function NodesPage() {
               <Descriptions.Item label="累计下行">{formatBytes(activeNode.netDownTotal)}</Descriptions.Item>
             </Descriptions>
 
-            <Card
-              className="mcui-card"
-              size="small"
-              title="内核插槽 (Core Slots) — Xray-core"
-              extra={
-                xraySlot?.installed && (
-                  <Button size="small" icon={<CodeOutlined />} onClick={() => openLogs(activeNode.id)}>
-                    查看日志
-                  </Button>
-                )
-              }
-            >
-              <Space orientation="vertical" size={14} style={{ width: '100%' }}>
-                {xraySlot?.errorMsg && <Alert type="error" showIcon title={xraySlot.errorMsg} />}
+            <div>
+              <div className="mcui-section-header">
+                <Space size={8}>
+                  <Typography.Text strong style={{ fontSize: 14 }}>
+                    内核插槽 (Core Slots)
+                  </Typography.Text>
+                  <Tag style={{ marginInlineEnd: 0 }}>
+                    {installedCount} / {activeCoreSlots.length} 已安装
+                  </Tag>
+                </Space>
+                <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
+                  Agent 命令
+                </Button>
+              </div>
 
-                {xraySlot?.state === 'installing' && (
-                  <div>
-                    <Typography.Text>正在下载并校验 Xray 二进制...</Typography.Text>
-                    <Progress percent={xraySlot.progressPct || 15} status="active" />
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                  <Space>
-                    <Typography.Text strong>当前状态:</Typography.Text>
-                    {!xraySlot?.installed ? (
-                      <Tag>未安装</Tag>
-                    ) : (
-                      <Tag color={xraySlot.state === 'running' ? 'success' : 'default'}>
-                        {xraySlot.installedVersion} ({xraySlot.state})
-                      </Tag>
-                    )}
-                  </Space>
-
-                  {xraySlot?.installed && (
-                    <Space>
-                      <Button
-                        size="small"
-                        icon={<ReloadOutlined />}
-                        loading={coreActionMutation.isPending}
-                        onClick={() => coreActionMutation.mutate({ targetId: activeNode.id, action: 'restart' })}
-                      >
-                        重启
-                      </Button>
-                      {xraySlot.state === 'running' && (
-                        <Button
-                          size="small"
-                          icon={<PoweroffOutlined />}
-                          onClick={() => coreActionMutation.mutate({ targetId: activeNode.id, action: 'stop' })}
-                        >
-                          停止
-                        </Button>
-                      )}
-                      <Popconfirm
-                        title="确认卸载该节点上的 Xray 内核？(需先清空入站)"
-                        onConfirm={() => uninstallCoreMutation.mutate(activeNode.id)}
-                      >
-                        <Button size="small" danger loading={uninstallCoreMutation.isPending}>
-                          卸载内核
-                        </Button>
-                      </Popconfirm>
-                    </Space>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Select
-                    style={{ minWidth: 220 }}
-                    loading={loadingVers}
-                    placeholder="选择官方 Xray 版本 (默认最新稳定版)"
-                    value={selectedVer || xrayVersions[0] || undefined}
-                    onChange={setSelectedVer}
-                    options={xrayVersions.map((v) => ({ label: v, value: v }))}
-                  />
-                  <Button
-                    type="primary"
-                    icon={<CloudDownloadOutlined />}
-                    disabled={!activeNode.online || xraySlot?.state === 'installing'}
-                    loading={installCoreMutation.isPending}
-                    onClick={() =>
-                      installCoreMutation.mutate({
-                        targetId: activeNode.id,
-                        version: selectedVer || xrayVersions[0] || 'latest',
-                      })
-                    }
+              {activeCoreSlots.length === 0 ? (
+                <Card className="mcui-card" size="small">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="节点尚未上报可用内核插槽，Agent 首次上线后将自动同步"
                   >
-                    {xraySlot?.installed ? '切换 / 升级版本' : '下发安装 Xray'}
-                  </Button>
-                </div>
-              </Space>
-            </Card>
+                    <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
+                      查看 Agent 安装命令
+                    </Button>
+                  </Empty>
+                </Card>
+              ) : (
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                  {activeCoreSlots.map((slot) => (
+                    <CoreSlotCard
+                      key={slot.coreType}
+                      nodeId={activeNode.id}
+                      nodeOnline={activeNode.online}
+                      slot={slot}
+                      onOpenLogs={(ct) => openLogs(activeNode.id, ct)}
+                      onOpenInbounds={(ct) =>
+                        navigate(`/inbounds?node=${activeNode.id}&core=${encodeURIComponent(ct)}`)
+                      }
+                    />
+                  ))}
+                </Space>
+              )}
+            </div>
           </Space>
         )}
       </Drawer>
 
       <Modal
-        title="Xray 运行日志"
+        title={
+          <Space size={8}>
+            <span>{getCoreDescriptor(logsModal.coreType).fullName} 运行日志</span>
+            {activeNode && (
+              <Button
+                size="small"
+                type="text"
+                icon={<SyncOutlined spin={logsModal.loading} />}
+                onClick={() => openLogs(activeNode.id, logsModal.coreType)}
+              >
+                刷新
+              </Button>
+            )}
+          </Space>
+        }
         open={logsModal.open}
-        onCancel={() => setLogsModal({ open: false, lines: [] })}
+        onCancel={() => setLogsModal((prev) => ({ ...prev, open: false }))}
         footer={null}
         width={720}
       >
-        <div className="code-box mono" style={{ maxHeight: 420, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-          {logsModal.lines.length > 0 ? logsModal.lines.join('\n') : '暂无日志输出'}
-        </div>
+        {logsModal.loading ? (
+          <div style={{ padding: 36, textAlign: 'center' }}>
+            <Spin />
+          </div>
+        ) : (
+          <div className="code-box mono" style={{ maxHeight: 420, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+            {logsModal.lines.length > 0 ? logsModal.lines.join('\n') : '暂无日志输出'}
+          </div>
+        )}
       </Modal>
     </Space>
   );
