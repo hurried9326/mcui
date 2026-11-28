@@ -3,11 +3,13 @@ import {
   Alert,
   Button,
   Card,
+  Collapse,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -19,6 +21,7 @@ import {
 } from 'antd';
 import {
   ClusterOutlined,
+  CodeOutlined,
   DeleteOutlined,
   EditOutlined,
   KeyOutlined,
@@ -27,17 +30,36 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { apiRequest, formatBytes, type InboundItem, type NodeItem, type ProtocolType } from './api';
+import {
+  apiRequest,
+  formatBytes,
+  type CoreType,
+  type InboundItem,
+  type NodeCore,
+  type NodeItem,
+  type ProtocolType,
+} from './api';
+import { CoreSlotEmblem } from './CoreWidgets';
+import {
+  formatProtocolLabel,
+  getCoreDescriptor,
+  getInstalledCores,
+  getKnownCoreTypes,
+  type CoreDescriptor,
+  type SecurityType,
+  type TransportType,
+} from './cores';
 
 interface InboundFormValues {
   nodeId: number;
+  coreType: CoreType;
   remark: string;
   protocol: ProtocolType;
   listen: string;
   port: number;
   enable: boolean;
-  network: 'tcp' | 'ws' | 'grpc' | 'xhttp';
-  security: 'none' | 'reality' | 'tls';
+  network: TransportType;
+  security: SecurityType;
   ssMethod?: string;
   ssPassword?: string;
   vlessDecryption?: string;
@@ -46,6 +68,8 @@ interface InboundFormValues {
   wsHost?: string;
   grpcServiceName?: string;
   xhttpPath?: string;
+  httpupgradePath?: string;
+  httpupgradeHost?: string;
   tlsServerName?: string;
   tlsCertFile?: string;
   tlsKeyFile?: string;
@@ -58,6 +82,8 @@ interface InboundFormValues {
   realityFingerprint?: string;
   realityMaxTimeDiff?: number;
   realitySpiderX?: string;
+  rawSettingsJson?: string;
+  rawStreamSettingsJson?: string;
 }
 
 interface NodeFilterOption {
@@ -70,6 +96,111 @@ interface NodeFilterOption {
   count: number;
 }
 
+function buildStructuredPayloads(
+  v: Partial<InboundFormValues>,
+  coreMeta: CoreDescriptor,
+): { settings: Record<string, unknown>; streamSettings: Record<string, unknown> } {
+  const settings: Record<string, unknown> = {};
+  if (v.protocol === 'vless') {
+    if (coreMeta.features.vlessEncryption) {
+      settings.decryption = v.vlessDecryption || 'none';
+      settings.encryption = v.vlessEncryption || 'none';
+    }
+  } else if (v.protocol === 'shadowsocks') {
+    settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
+    settings.network = 'tcp,udp';
+    if (v.ssMethod?.startsWith('2022-blake3-') && v.ssPassword) {
+      settings.password = v.ssPassword;
+    }
+  }
+
+  const net = v.network || 'tcp';
+  const sec = v.protocol === 'shadowsocks' ? 'none' : v.security || 'none';
+  const streamSettings: Record<string, unknown> = {
+    network: net,
+    security: sec,
+  };
+
+  if (v.protocol !== 'shadowsocks') {
+    if (net === 'ws') {
+      streamSettings.wsSettings = {
+        path: v.wsPath || '/',
+        headers: v.wsHost ? { Host: v.wsHost } : {},
+      };
+    } else if (net === 'grpc') {
+      streamSettings.grpcSettings = { serviceName: v.grpcServiceName || 'grpc' };
+    } else if (net === 'xhttp') {
+      streamSettings.xhttpSettings = { path: v.xhttpPath || '/' };
+    } else if (net === 'httpupgrade') {
+      streamSettings.httpupgradeSettings = {
+        path: v.httpupgradePath || '/',
+        host: v.httpupgradeHost || '',
+      };
+    }
+
+    if (sec === 'reality') {
+      const sni = v.realityServerName || 'www.microsoft.com';
+      streamSettings.realitySettings = {
+        show: v.realityShow ?? false,
+        dest: v.realityDest || `${sni}:443`,
+        xver: 0,
+        serverNames: [sni],
+        privateKey: v.realityPrivateKey || '',
+        publicKey: v.realityPublicKey || '',
+        shortIds: v.realityShortIds?.length ? v.realityShortIds : [''],
+        fingerprint: v.realityFingerprint || 'chrome',
+        maxTimeDiff: v.realityMaxTimeDiff ?? 0,
+        spiderX: v.realitySpiderX || '/',
+      };
+    } else if (sec === 'tls') {
+      streamSettings.tlsSettings = {
+        serverName: v.tlsServerName || '',
+        certificates:
+          v.tlsCertFile && v.tlsKeyFile
+            ? [{ certificateFile: v.tlsCertFile, keyFile: v.tlsKeyFile }]
+            : [],
+      };
+    }
+  }
+
+  return { settings, streamSettings };
+}
+
+function extractFormFieldsFromPayloads(
+  settings: Record<string, any>,
+  stream: Record<string, any>,
+): Partial<InboundFormValues> {
+  const r = stream.realitySettings || {};
+  const tls = stream.tlsSettings || {};
+  const cert = (tls.certificates && tls.certificates[0]) || {};
+  return {
+    network: stream.network || 'tcp',
+    security: stream.security || 'none',
+    ssMethod: settings.method || 'chacha20-ietf-poly1305',
+    ssPassword: settings.password || '',
+    vlessDecryption: settings.decryption || 'none',
+    vlessEncryption: settings.encryption || 'none',
+    wsPath: stream.wsSettings?.path,
+    wsHost: stream.wsSettings?.headers?.Host,
+    grpcServiceName: stream.grpcSettings?.serviceName,
+    xhttpPath: stream.xhttpSettings?.path,
+    httpupgradePath: stream.httpupgradeSettings?.path,
+    httpupgradeHost: stream.httpupgradeSettings?.host,
+    tlsServerName: tls.serverName,
+    tlsCertFile: cert.certificateFile,
+    tlsKeyFile: cert.keyFile,
+    realityDest: r.dest,
+    realityServerName: r.serverNames?.[0] || r.serverName,
+    realityPrivateKey: r.privateKey,
+    realityPublicKey: r.publicKey,
+    realityShortIds: r.shortIds || (r.shortId ? [r.shortId] : []),
+    realityShow: r.show ?? false,
+    realityFingerprint: r.fingerprint || 'chrome',
+    realityMaxTimeDiff: r.maxTimeDiff ?? 0,
+    realitySpiderX: r.spiderX || '/',
+  };
+}
+
 export default function InboundsPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -79,8 +210,12 @@ export default function InboundsPage() {
   const [protocolFilter, setProtocolFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InboundItem | null>(null);
+  const [configMode, setConfigMode] = useState<'form' | 'json'>('form');
+  const [vlessEncExpanded, setVlessEncExpanded] = useState(false);
   const [form] = Form.useForm<InboundFormValues>();
 
+  const watchedNodeId = Form.useWatch('nodeId', form);
+  const watchedCoreType = Form.useWatch('coreType', form);
   const protocol = Form.useWatch('protocol', form) ?? 'vless';
   const network = Form.useWatch('network', form) ?? 'tcp';
   const security = Form.useWatch('security', form) ?? 'reality';
@@ -91,12 +226,19 @@ export default function InboundsPage() {
     return Number.isInteger(raw) && raw > 0 ? raw : 0;
   }, [searchParams]);
 
-  const updateFilterNode = (nextNodeId: number) => {
+  const filterCore = useMemo(() => {
+    return (searchParams.get('core') || '').trim() || 'all';
+  }, [searchParams]);
+
+  const updateFilters = (patch: { nodeId?: number; core?: string }) => {
     const next = new URLSearchParams(searchParams);
-    if (nextNodeId > 0) {
-      next.set('node', String(nextNodeId));
-    } else {
-      next.delete('node');
+    if (patch.nodeId !== undefined) {
+      if (patch.nodeId > 0) next.set('node', String(patch.nodeId));
+      else next.delete('node');
+    }
+    if (patch.core !== undefined) {
+      if (patch.core && patch.core !== 'all') next.set('core', patch.core);
+      else next.delete('core');
     }
     setSearchParams(next);
   };
@@ -112,10 +254,71 @@ export default function InboundsPage() {
     refetchInterval: 5000,
   });
 
-  const xrayReadyNodes = useMemo(
-    () => nodes.filter((n) => n.cores?.some((c) => c.coreType === 'xray' && c.installed)),
+  const readyNodes = useMemo(
+    () => nodes.filter((n) => getInstalledCores(n).length > 0),
     [nodes],
   );
+
+  const knownCoreTypes = useMemo(() => getKnownCoreTypes(nodes, inbounds), [nodes, inbounds]);
+
+  const selectableNodes = useMemo(() => {
+    if (!editing) return readyNodes;
+    if (readyNodes.some((n) => n.id === editing.nodeId)) return readyNodes;
+    const fallbackNode = nodes.find((n) => n.id === editing.nodeId);
+    return fallbackNode ? [fallbackNode, ...readyNodes] : readyNodes;
+  }, [readyNodes, nodes, editing]);
+
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === watchedNodeId) ?? null,
+    [nodes, watchedNodeId],
+  );
+
+  const availableCoresForNode = useMemo<NodeCore[]>(() => {
+    const installed = getInstalledCores(selectedNode);
+    if (editing && editing.nodeId === watchedNodeId && !installed.some((c) => c.coreType === editing.coreType)) {
+      return [
+        ...installed,
+        {
+          id: 0,
+          nodeId: editing.nodeId,
+          coreType: editing.coreType,
+          installed: false,
+          installedVersion: '',
+          desiredVersion: '',
+          state: 'uninstalled',
+          errorMsg: '',
+          progressPct: 0,
+          configHash: '',
+        },
+      ];
+    }
+    return installed;
+  }, [selectedNode, editing, watchedNodeId]);
+
+  const activeCoreType: CoreType =
+    watchedCoreType || availableCoresForNode[0]?.coreType || editing?.coreType || 'xray';
+  const coreMeta = useMemo(() => getCoreDescriptor(activeCoreType), [activeCoreType]);
+  const supportsStructured = coreMeta.features.structuredProtocols.includes(protocol);
+  const effectiveMode: 'form' | 'json' = supportsStructured ? configMode : 'json';
+
+  const protocolOptions = useMemo(() => {
+    const base = coreMeta.protocols.map((p) => ({ label: p.label, value: p.value }));
+    if (protocol && !base.some((p) => p.value === protocol)) {
+      base.push({ label: formatProtocolLabel(protocol), value: protocol });
+    }
+    return base;
+  }, [coreMeta, protocol]);
+
+  const protocolFilterOptions = useMemo(() => {
+    const set = new Set<string>(['vless', 'trojan', 'vmess', 'shadowsocks']);
+    for (const ib of inbounds) {
+      if (ib.protocol) set.add(ib.protocol);
+    }
+    return [
+      { label: '全部协议', value: 'all' },
+      ...Array.from(set).map((p) => ({ label: formatProtocolLabel(p), value: p })),
+    ];
+  }, [inbounds]);
 
   const inboundCountByNode = useMemo(() => {
     const counts = new Map<number, number>();
@@ -162,71 +365,174 @@ export default function InboundsPage() {
     const q = keyword.trim().toLowerCase();
     return inbounds.filter((ib) => {
       if (filterNode !== 0 && ib.nodeId !== filterNode) return false;
+      if (filterCore !== 'all' && ib.coreType !== filterCore) return false;
       if (protocolFilter !== 'all' && ib.protocol !== protocolFilter) return false;
       if (!q) return true;
       return (
         ib.remark.toLowerCase().includes(q) ||
         (ib.nodeName || '').toLowerCase().includes(q) ||
+        ib.coreType.toLowerCase().includes(q) ||
         String(ib.port).includes(q) ||
         ib.protocol.toLowerCase().includes(q)
       );
     });
-  }, [inbounds, filterNode, protocolFilter, keyword]);
+  }, [inbounds, filterNode, filterCore, protocolFilter, keyword]);
+
+  const fillRealityKeys = async () => {
+    try {
+      const pairs = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          apiRequest<{ privateKey: string; publicKey: string; shortId: string }>('/api/xray/reality-keys', {
+            method: 'POST',
+          }),
+        ),
+      );
+      const kp = pairs[0];
+      form.setFieldsValue({
+        realityPrivateKey: kp.privateKey,
+        realityPublicKey: kp.publicKey,
+        realityShortIds: pairs.map((pair) => pair.shortId),
+      });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '生成密钥失败');
+    }
+  };
+
+  const fillVlessEncryption = async () => {
+    try {
+      const keys = await apiRequest<{ decryption: string; encryption: string }>('/api/xray/vless-encryption', {
+        method: 'POST',
+      });
+      form.setFieldsValue({ vlessDecryption: keys.decryption, vlessEncryption: keys.encryption });
+      setVlessEncExpanded(true);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '生成 VLESS 加密参数失败');
+    }
+  };
+
+  const fillSS2022Password = async () => {
+    const method = form.getFieldValue('ssMethod');
+    if (!method?.startsWith('2022-blake3-')) return;
+    try {
+      const result = await apiRequest<{ password: string }>('/api/xray/shadowsocks-2022-key', {
+        method: 'POST',
+        body: JSON.stringify({ method }),
+      });
+      if (form.getFieldValue('ssMethod') === method) form.setFieldsValue({ ssPassword: result.password });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '生成密钥失败');
+    }
+  };
+
+  const handleCoreChange = (nextCoreType: CoreType) => {
+    const nextMeta = getCoreDescriptor(nextCoreType);
+    const curProto = form.getFieldValue('protocol');
+    const curNet = form.getFieldValue('network');
+    const curSec = form.getFieldValue('security');
+
+    const nextProto = nextMeta.protocols.some((p) => p.value === curProto)
+      ? curProto
+      : nextMeta.protocols[0]?.value ?? 'vless';
+    const nextNet = nextMeta.transports.some((t) => t.value === curNet)
+      ? curNet
+      : nextMeta.transports[0]?.value ?? 'tcp';
+    const nextSec = nextMeta.securities.some((s) => s.value === curSec)
+      ? curSec
+      : nextMeta.securities[0]?.value ?? 'none';
+
+    form.setFieldsValue({
+      coreType: nextCoreType,
+      protocol: nextProto,
+      network: nextNet as TransportType,
+      security: nextSec as SecurityType,
+    });
+
+    if (!nextMeta.features.structuredProtocols.includes(nextProto)) {
+      setConfigMode('json');
+    } else {
+      setConfigMode('form');
+    }
+  };
+
+  const handleNodeChange = (nextNodeId: number) => {
+    const nextNode = nodes.find((n) => n.id === nextNodeId);
+    const nextCores = getInstalledCores(nextNode);
+    const curCore = form.getFieldValue('coreType');
+    if (nextCores.length > 0 && !nextCores.some((c) => c.coreType === curCore)) {
+      handleCoreChange(nextCores[0].coreType);
+    }
+  };
+
+  const handleProtocolChange = (nextProto: ProtocolType) => {
+    if (!coreMeta.features.structuredProtocols.includes(nextProto)) {
+      const { settings, streamSettings } = buildStructuredPayloads(form.getFieldsValue(), coreMeta);
+      form.setFieldsValue({
+        rawSettingsJson: form.getFieldValue('rawSettingsJson') || JSON.stringify(settings, null, 2),
+        rawStreamSettingsJson:
+          form.getFieldValue('rawStreamSettingsJson') || JSON.stringify(streamSettings, null, 2),
+      });
+      setConfigMode('json');
+      return;
+    }
+    setConfigMode('form');
+    if (nextProto !== 'shadowsocks') {
+      const curSec = form.getFieldValue('security');
+      if (curSec === 'reality' && coreMeta.features.realityKeyGen && !form.getFieldValue('realityPrivateKey')) {
+        void fillRealityKeys();
+      }
+    }
+  };
+
+  const handleSecurityChange = (nextSec: SecurityType) => {
+    if (nextSec === 'reality' && coreMeta.features.realityKeyGen && !form.getFieldValue('realityPrivateKey')) {
+      void fillRealityKeys();
+    }
+  };
+
+  const handleConfigModeChange = (nextMode: 'form' | 'json') => {
+    if (nextMode === effectiveMode) return;
+    if (nextMode === 'json') {
+      const { settings, streamSettings } = buildStructuredPayloads(form.getFieldsValue(), coreMeta);
+      form.setFieldsValue({
+        rawSettingsJson: JSON.stringify(settings, null, 2),
+        rawStreamSettingsJson: JSON.stringify(streamSettings, null, 2),
+      });
+      setConfigMode('json');
+      return;
+    }
+    try {
+      const settingsObj = JSON.parse(form.getFieldValue('rawSettingsJson') || '{}');
+      const streamObj = JSON.parse(form.getFieldValue('rawStreamSettingsJson') || '{}');
+      form.setFieldsValue(extractFormFieldsFromPayloads(settingsObj, streamObj));
+      setConfigMode('form');
+    } catch {
+      message.error('当前 JSON 格式无效，请先修正语法再切换回可视化表单');
+    }
+  };
 
   const saveMutation = useMutation({
     mutationFn: async (v: InboundFormValues) => {
-      const settings: Record<string, unknown> = {};
-      if (v.protocol === 'vless') {
-        settings.decryption = v.vlessDecryption || 'none';
-        settings.encryption = v.vlessEncryption || 'none';
-      } else if (v.protocol === 'shadowsocks') {
-        settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
-        settings.network = 'tcp,udp';
-        if (v.ssMethod?.startsWith('2022-blake3-') && v.ssPassword) settings.password = v.ssPassword;
-      }
+      const resolvedCore = v.coreType || activeCoreType;
+      const meta = getCoreDescriptor(resolvedCore);
+      let settings: Record<string, unknown>;
+      let streamSettings: Record<string, unknown>;
 
-      const streamSettings: Record<string, unknown> = {
-        network: v.network,
-        security: v.protocol === 'shadowsocks' ? 'none' : v.security,
-      };
-      if (v.network === 'ws') {
-        streamSettings.wsSettings = {
-          path: v.wsPath || '/',
-          headers: v.wsHost ? { Host: v.wsHost } : {},
-        };
-      } else if (v.network === 'grpc') {
-        streamSettings.grpcSettings = { serviceName: v.grpcServiceName || 'grpc' };
-      } else if (v.network === 'xhttp') {
-        streamSettings.xhttpSettings = { path: v.xhttpPath || '/' };
-      }
-
-      if (streamSettings.security === 'reality') {
-        const sni = v.realityServerName || 'www.microsoft.com';
-        streamSettings.realitySettings = {
-          show: v.realityShow ?? false,
-          dest: v.realityDest || `${sni}:443`,
-          xver: 0,
-          serverNames: [sni],
-          privateKey: v.realityPrivateKey || '',
-          publicKey: v.realityPublicKey || '',
-          shortIds: v.realityShortIds?.length ? v.realityShortIds : [''],
-          fingerprint: v.realityFingerprint || 'chrome',
-          maxTimeDiff: v.realityMaxTimeDiff ?? 0,
-          spiderX: v.realitySpiderX || '/',
-        };
-      } else if (streamSettings.security === 'tls') {
-        streamSettings.tlsSettings = {
-          serverName: v.tlsServerName || '',
-          certificates:
-            v.tlsCertFile && v.tlsKeyFile
-              ? [{ certificateFile: v.tlsCertFile, keyFile: v.tlsKeyFile }]
-              : [],
-        };
+      if (effectiveMode === 'json') {
+        try {
+          settings = JSON.parse(v.rawSettingsJson || '{}');
+          streamSettings = JSON.parse(v.rawStreamSettingsJson || '{}');
+        } catch {
+          throw new Error('Settings 或 StreamSettings JSON 格式无效');
+        }
+      } else {
+        const built = buildStructuredPayloads(v, meta);
+        settings = built.settings;
+        streamSettings = built.streamSettings;
       }
 
       const payload = {
         nodeId: v.nodeId,
-        coreType: 'xray',
+        coreType: resolvedCore,
         remark: v.remark,
         enable: v.enable,
         listen: v.listen || '0.0.0.0',
@@ -247,7 +553,7 @@ export default function InboundsPage() {
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success(editing ? '入站已更新并下发' : '入站已创建并启动 Xray');
+      message.success(editing ? '入站已更新并下发' : '入站已创建并同步至节点');
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -263,58 +569,40 @@ export default function InboundsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
-  const fillRealityKeys = async () => {
-    try {
-      const pairs = await Promise.all(Array.from({ length: 4 }, () => apiRequest<{ privateKey: string; publicKey: string; shortId: string }>(
-        '/api/xray/reality-keys',
-        { method: 'POST' },
-      )));
-      const kp = pairs[0];
-      form.setFieldsValue({
-        realityPrivateKey: kp.privateKey,
-        realityPublicKey: kp.publicKey,
-        realityShortIds: pairs.map((pair) => pair.shortId),
-      });
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成密钥失败');
-    }
-  };
-
-  const fillVlessEncryption = async () => {
-    try {
-      const keys = await apiRequest<{ decryption: string; encryption: string }>('/api/xray/vless-encryption', { method: 'POST' });
-      form.setFieldsValue({ vlessDecryption: keys.decryption, vlessEncryption: keys.encryption });
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成 VLESS 加密参数失败');
-    }
-  };
-
-  const fillSS2022Password = async () => {
-    const method = form.getFieldValue('ssMethod');
-    if (!method?.startsWith('2022-blake3-')) return;
-    try {
-      const result = await apiRequest<{ password: string }>('/api/xray/shadowsocks-2022-key', {
-        method: 'POST', body: JSON.stringify({ method }),
-      });
-      if (form.getFieldValue('ssMethod') === method) form.setFieldsValue({ ssPassword: result.password });
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成密钥失败');
-    }
-  };
-
   const openCreate = async () => {
     setEditing(null);
+    setConfigMode('form');
+    setVlessEncExpanded(false);
     form.resetFields();
+
     const defaultNode =
-      filterNode > 0 && xrayReadyNodes.some((n) => n.id === filterNode) ? filterNode : xrayReadyNodes[0]?.id;
+      (filterNode > 0 ? readyNodes.find((n) => n.id === filterNode) : undefined) ?? readyNodes[0];
+    const nodeCores = getInstalledCores(defaultNode);
+    const defaultCore =
+      (filterCore !== 'all' ? nodeCores.find((c) => c.coreType === filterCore)?.coreType : undefined) ??
+      nodeCores[0]?.coreType ??
+      'xray';
+
+    const meta = getCoreDescriptor(defaultCore);
+    const defaultProto = meta.protocols[0]?.value ?? 'vless';
+    const defaultNet = (meta.transports[0]?.value ?? 'tcp') as TransportType;
+    const defaultSec = (meta.securities.some((s) => s.value === 'reality')
+      ? 'reality'
+      : meta.securities[0]?.value ?? 'none') as SecurityType;
+
+    if (!meta.features.structuredProtocols.includes(defaultProto)) {
+      setConfigMode('json');
+    }
+
     form.setFieldsValue({
-      nodeId: defaultNode,
-      protocol: 'vless',
+      nodeId: defaultNode?.id,
+      coreType: defaultCore,
+      protocol: defaultProto,
       listen: '0.0.0.0',
       port: Math.floor(10000 + Math.random() * 45000),
       enable: true,
-      network: 'tcp',
-      security: 'reality',
+      network: defaultNet,
+      security: defaultSec,
       realityDest: 'www.microsoft.com:443',
       realityServerName: 'www.microsoft.com',
       realityShow: false,
@@ -324,9 +612,13 @@ export default function InboundsPage() {
       vlessDecryption: 'none',
       vlessEncryption: 'none',
       ssMethod: 'chacha20-ietf-poly1305',
+      rawSettingsJson: '{}',
+      rawStreamSettingsJson: JSON.stringify({ network: defaultNet, security: defaultSec }, null, 2),
     });
     setModalOpen(true);
-    await fillRealityKeys();
+    if (defaultSec === 'reality' && meta.features.realityKeyGen) {
+      await fillRealityKeys();
+    }
   };
 
   const openEdit = (ib: InboundItem) => {
@@ -340,41 +632,47 @@ export default function InboundsPage() {
     } catch {
       // ignore malformed historical json
     }
-    const r = stream.realitySettings || {};
-    const tls = stream.tlsSettings || {};
-    const cert = (tls.certificates && tls.certificates[0]) || {};
+
+    const meta = getCoreDescriptor(ib.coreType);
+    const structured = meta.features.structuredProtocols.includes(ib.protocol);
+    setConfigMode(structured ? 'form' : 'json');
+    const extracted = extractFormFieldsFromPayloads(settings, stream);
+    setVlessEncExpanded(
+      Boolean(
+        (extracted.vlessDecryption && extracted.vlessDecryption !== 'none') ||
+          (extracted.vlessEncryption && extracted.vlessEncryption !== 'none'),
+      ),
+    );
+
     form.setFieldsValue({
       nodeId: ib.nodeId,
+      coreType: ib.coreType,
       remark: ib.remark,
       protocol: ib.protocol,
       listen: ib.listen,
       port: ib.port,
       enable: ib.enable,
-      network: stream.network || 'tcp',
-      security: stream.security || 'none',
-      ssMethod: settings.method || 'chacha20-ietf-poly1305',
-      ssPassword: settings.password || '',
-      vlessDecryption: settings.decryption || 'none',
-      vlessEncryption: settings.encryption || 'none',
-      wsPath: stream.wsSettings?.path,
-      wsHost: stream.wsSettings?.headers?.Host,
-      grpcServiceName: stream.grpcSettings?.serviceName,
-      xhttpPath: stream.xhttpSettings?.path,
-      tlsServerName: tls.serverName,
-      tlsCertFile: cert.certificateFile,
-      tlsKeyFile: cert.keyFile,
-      realityDest: r.dest,
-      realityServerName: r.serverNames?.[0],
-      realityPrivateKey: r.privateKey,
-      realityPublicKey: r.publicKey,
-      realityShortIds: r.shortIds || (r.shortId ? [r.shortId] : []),
-      realityShow: r.show ?? false,
-      realityFingerprint: r.fingerprint || 'chrome',
-      realityMaxTimeDiff: r.maxTimeDiff ?? 0,
-      realitySpiderX: r.spiderX || '/',
+      ...extracted,
+      rawSettingsJson: JSON.stringify(settings, null, 2),
+      rawStreamSettingsJson: JSON.stringify(stream, null, 2),
     });
     setModalOpen(true);
   };
+
+  const formatRawJsonFields = () => {
+    try {
+      const s = JSON.parse(form.getFieldValue('rawSettingsJson') || '{}');
+      const st = JSON.parse(form.getFieldValue('rawStreamSettingsJson') || '{}');
+      form.setFieldsValue({
+        rawSettingsJson: JSON.stringify(s, null, 2),
+        rawStreamSettingsJson: JSON.stringify(st, null, 2),
+      });
+    } catch {
+      message.error('JSON 语法有误，无法格式化');
+    }
+  };
+
+  const currentCoreSlot = availableCoresForNode.find((c) => c.coreType === activeCoreType);
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
@@ -384,7 +682,7 @@ export default function InboundsPage() {
             入站列表
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            按节点折叠筛选并集中编排 Xray 入站配置，变更自动同步至在线 Agent
+            跨节点集中编排多内核入站配置，变更自动同步至在线 Agent
           </Typography.Text>
         </div>
 
@@ -393,11 +691,11 @@ export default function InboundsPage() {
             showSearch
             allowClear
             value={filterNode}
-            onChange={(val) => updateFilterNode(val ?? 0)}
-            onClear={() => updateFilterNode(0)}
+            onChange={(val) => updateFilters({ nodeId: val ?? 0 })}
+            onClear={() => updateFilters({ nodeId: 0 })}
             suffixIcon={<ClusterOutlined />}
             placeholder="筛选所属节点"
-            style={{ minWidth: 230, maxWidth: 300 }}
+            style={{ minWidth: 215, maxWidth: 280 }}
             filterOption={(input, option) =>
               (option?.searchText ?? '').includes(input.trim().toLowerCase())
             }
@@ -424,16 +722,23 @@ export default function InboundsPage() {
           />
 
           <Select
+            value={filterCore}
+            onChange={(val) => updateFilters({ core: val })}
+            style={{ width: 132 }}
+            options={[
+              { label: '全部内核', value: 'all' },
+              ...knownCoreTypes.map((ct) => ({
+                label: getCoreDescriptor(ct).name,
+                value: ct,
+              })),
+            ]}
+          />
+
+          <Select
             value={protocolFilter}
             onChange={setProtocolFilter}
-            style={{ width: 136 }}
-            options={[
-              { label: '全部协议', value: 'all' },
-              { label: 'VLESS', value: 'vless' },
-              { label: 'Trojan', value: 'trojan' },
-              { label: 'VMess', value: 'vmess' },
-              { label: 'Shadowsocks', value: 'shadowsocks' },
-            ]}
+            style={{ width: 132 }}
+            options={protocolFilterOptions}
           />
 
           <Input
@@ -442,20 +747,25 @@ export default function InboundsPage() {
             placeholder="搜索备注 / 端口"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            style={{ width: 175 }}
+            style={{ width: 168 }}
           />
 
-          <Button type="primary" icon={<PlusOutlined />} disabled={xrayReadyNodes.length === 0} onClick={openCreate}>
+          <Button type="primary" icon={<PlusOutlined />} disabled={readyNodes.length === 0} onClick={openCreate}>
             新建入站
           </Button>
         </div>
       </div>
 
-      {xrayReadyNodes.length === 0 && (
+      {readyNodes.length === 0 && (
         <Alert
           type="warning"
           showIcon
-          title="尚无已安装 Xray 内核的节点。请先在「节点与内核」页面点击节点安装 Xray，安装完成后即可创建入站。"
+          title="尚无已安装任何代理内核的节点。请先在「节点与内核」页面点击节点并安装代理内核，安装完成后即可创建入站。"
+          action={
+            <Button size="small" type="link" onClick={() => navigate('/nodes')}>
+              前往节点管理
+            </Button>
+          }
         />
       )}
 
@@ -465,7 +775,7 @@ export default function InboundsPage() {
           size="small"
           loading={isLoading}
           dataSource={filtered}
-          scroll={{ x: 820 }}
+          scroll={{ x: 840 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
@@ -496,20 +806,21 @@ export default function InboundsPage() {
             {
               title: '内核 / 协议',
               render: (_, r) => {
+                const meta = getCoreDescriptor(r.coreType);
                 let sec = 'none';
-                let net = 'tcp';
+                let net = '';
                 try {
                   const st = JSON.parse(r.streamSettings || '{}');
                   sec = st.security || 'none';
-                  net = st.network || 'tcp';
+                  net = st.network || '';
                 } catch {
                   // ignore
                 }
                 return (
                   <Space size={4} wrap>
-                    <Tag>{r.coreType.toUpperCase()}</Tag>
-                    <Tag color="geekblue">{r.protocol.toUpperCase()}</Tag>
-                    <Tag>{net}</Tag>
+                    <Tag color={meta.tagColor}>{meta.name}</Tag>
+                    <Tag color="blue">{formatProtocolLabel(r.protocol)}</Tag>
+                    {net && <Tag>{net}</Tag>}
                     {sec !== 'none' && <Tag color="purple">{sec.toUpperCase()}</Tag>}
                   </Space>
                 );
@@ -557,41 +868,84 @@ export default function InboundsPage() {
       </Card>
 
       <Modal
-        title={editing ? '编辑入站' : '新建 Xray 入站'}
+        title={
+          <Space size={8}>
+            <span>{editing ? '编辑入站' : '新建入站'}</span>
+            <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0 }}>
+              {coreMeta.name}
+              {currentCoreSlot?.installedVersion ? ` ${currentCoreSlot.installedVersion}` : ''}
+            </Tag>
+          </Space>
+        }
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={saveMutation.isPending}
-        width={640}
+        width={680}
       >
         <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
           <div className="mcui-form-section">
             <div className="mcui-form-grid-2">
-              <Form.Item name="nodeId" label="目标节点 (已装 Xray)" rules={[{ required: true }]}>
+              <Form.Item name="nodeId" label="目标节点" rules={[{ required: true, message: '请选择目标节点' }]}>
                 <Select
                   showSearch
-                  optionFilterProp="label"
-                  options={xrayReadyNodes.map((n) => ({
-                    label: `${n.name} (${n.publicHost || n.publicIpv4 || '无地址'})`,
-                    value: n.id,
-                  }))}
+                  onChange={handleNodeChange}
+                  filterOption={(input, option) =>
+                    String(option?.label ?? '').toLowerCase().includes(input.trim().toLowerCase())
+                  }
+                  options={selectableNodes.map((n) => {
+                    const installed = getInstalledCores(n);
+                    const coreNames = installed.map((c) => getCoreDescriptor(c.coreType).name).join(' / ');
+                    return {
+                      label: `${n.name} (${n.publicHost || n.publicIpv4 || '无地址'})${coreNames ? ` · ${coreNames}` : ''}`,
+                      value: n.id,
+                    };
+                  })}
                 />
               </Form.Item>
-              <Form.Item name="remark" label="入站备注" rules={[{ required: true, message: '请输入备注' }]}>
-                <Input placeholder="例如: HK-Reality-主力" />
+
+              <Form.Item name="coreType" label="代理内核 (Core)" rules={[{ required: true, message: '请选择代理内核' }]}>
+                <Select
+                  onChange={handleCoreChange}
+                  options={availableCoresForNode.map((c) => {
+                    const desc = getCoreDescriptor(c.coreType);
+                    return {
+                      value: c.coreType,
+                      label: c.installed
+                        ? `${desc.fullName} (${c.installedVersion || '已安装'})`
+                        : `${desc.fullName} (未安装)`,
+                    };
+                  })}
+                  optionRender={(option) => {
+                    const slot = availableCoresForNode.find((c) => c.coreType === option.value);
+                    const desc = getCoreDescriptor(String(option.value));
+                    return (
+                      <Space size={8}>
+                        <CoreSlotEmblem coreType={desc.type} size={20} />
+                        <span style={{ fontWeight: 500 }}>{desc.fullName}</span>
+                        {slot?.installedVersion ? (
+                          <Tag className="mono" style={{ marginInlineEnd: 0 }}>
+                            {slot.installedVersion}
+                          </Tag>
+                        ) : (
+                          <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                            未安装
+                          </Tag>
+                        )}
+                      </Space>
+                    );
+                  }}
+                />
               </Form.Item>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 84px', gap: 12 }}>
+            <Form.Item name="remark" label="入站备注" rules={[{ required: true, message: '请输入备注' }]}>
+              <Input placeholder="例如: HK-Reality-主力" />
+            </Form.Item>
+
+            <div className="mcui-form-grid-4">
               <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
-                <Select
-                  options={[
-                    { label: 'VLESS', value: 'vless' },
-                    { label: 'Trojan', value: 'trojan' },
-                    { label: 'VMess', value: 'vmess' },
-                    { label: 'Shadowsocks', value: 'shadowsocks' },
-                  ]}
-                />
+                <Select onChange={handleProtocolChange} options={protocolOptions} />
               </Form.Item>
               <Form.Item name="listen" label="监听 IP">
                 <Input placeholder="0.0.0.0" />
@@ -605,154 +959,329 @@ export default function InboundsPage() {
             </div>
           </div>
 
-          {protocol === 'shadowsocks' ? (
-            <><Form.Item name="ssMethod" label="加密方式">
-              <Select
-                onChange={() => form.setFieldValue('ssPassword', '')}
-                options={[
-                  { label: 'chacha20-ietf-poly1305', value: 'chacha20-ietf-poly1305' },
-                  { label: 'aes-256-gcm', value: 'aes-256-gcm' },
-                  { label: 'aes-128-gcm', value: 'aes-128-gcm' },
-                  { label: '2022-blake3-aes-128-gcm', value: '2022-blake3-aes-128-gcm' },
-                  { label: '2022-blake3-aes-256-gcm', value: '2022-blake3-aes-256-gcm' },
-                  { label: '2022-blake3-chacha20-poly1305', value: '2022-blake3-chacha20-poly1305' },
-                ]}
-              />
-            </Form.Item>
-            {ssMethod?.startsWith('2022-blake3-') && (
-              <Form.Item name="ssPassword" label="入站密钥（Base64）" extra={`留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`} rules={[{ validator: (_, value?: string) => {
-                if (!value) return Promise.resolve();
-                try {
-                  const decoded = atob(value);
-                  if (decoded.length === (ssMethod === '2022-blake3-aes-128-gcm' ? 16 : 32) && btoa(decoded) === value) return Promise.resolve();
-                } catch { /* invalid Base64 */ }
-                return Promise.reject(new Error(`请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`));
-              } }]}>
-                <Input className="mono" placeholder="留空自动生成，或点击右侧按钮生成" addonAfter={<Button type="text" size="small" onClick={fillSS2022Password}>生成</Button>} />
-              </Form.Item>
-            )}
-            {ssMethod === '2022-blake3-chacha20-poly1305' && (
-              <Alert type="warning" showIcon title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。" />
-            )}</>
-          ) : (
-            <div className="mcui-form-grid-2">
-              <Form.Item name="network" label="传输层 (Network)">
-                <Select
-                  options={[
-                    { label: 'TCP (Raw)', value: 'tcp' },
-                    { label: 'WebSocket (WS)', value: 'ws' },
-                    { label: 'gRPC', value: 'grpc' },
-                    { label: 'XHTTP (SplitHTTP)', value: 'xhttp' },
-                  ]}
-                />
-              </Form.Item>
-              <Form.Item name="security" label="安全层 (Security)">
-                <Select
-                  options={[
-                    { label: 'REALITY (免证书推荐)', value: 'reality' },
-                    { label: 'TLS', value: 'tls' },
-                    { label: '无加密 (None)', value: 'none' },
-                  ]}
-                />
-              </Form.Item>
-            </div>
-          )}
+          <div className="mcui-section-header">
+            <Space size={8}>
+              <CoreSlotEmblem coreType={activeCoreType} size={22} />
+              <Typography.Text strong style={{ fontSize: 13.5 }}>
+                {coreMeta.fullName} · {formatProtocolLabel(protocol)} 配置
+              </Typography.Text>
+            </Space>
+            <Segmented
+              size="small"
+              value={effectiveMode}
+              onChange={(val) => handleConfigModeChange(val as 'form' | 'json')}
+              options={[
+                { label: '可视化表单', value: 'form', disabled: !supportsStructured },
+                { label: 'JSON 配置', value: 'json' },
+              ]}
+            />
+          </div>
 
-          {protocol === 'vless' && (
-            <Card size="small" title="VLESS Encryption" extra={<Button size="small" onClick={fillVlessEncryption}>生成加密参数</Button>}>
-              <Form.Item name="vlessDecryption" label="服务端解密参数 (decryption)" rules={[{ required: true }]}>
-                <Input.TextArea autoSize placeholder="none" />
-              </Form.Item>
-              <Form.Item name="vlessEncryption" label="客户端加密参数 (encryption / enc)" dependencies={['vlessDecryption']} rules={[{ required: true }, ({ getFieldValue }) => ({ validator(_, value) {
-                const decryption = getFieldValue('vlessDecryption');
-                return (decryption === 'none') === (value === 'none') ? Promise.resolve() : Promise.reject(new Error('服务端和客户端参数必须同时启用或同时为 none'));
-              } })]}>
-                <Input.TextArea autoSize placeholder="none" />
-              </Form.Item>
-            </Card>
-          )}
-
-          {protocol !== 'shadowsocks' && network === 'ws' && (
-            <div className="mcui-form-grid-2">
-              <Form.Item name="wsPath" label="WebSocket Path">
-                <Input placeholder="/ws" />
-              </Form.Item>
-              <Form.Item name="wsHost" label="Host Header">
-                <Input placeholder="cdn.example.com" />
-              </Form.Item>
-            </div>
-          )}
-
-          {protocol !== 'shadowsocks' && network === 'grpc' && (
-            <Form.Item name="grpcServiceName" label="gRPC ServiceName">
-              <Input placeholder="grpc" />
-            </Form.Item>
-          )}
-
-          {protocol !== 'shadowsocks' && network === 'xhttp' && (
-            <Form.Item name="xhttpPath" label="XHTTP Path">
-              <Input placeholder="/xhttp" />
-            </Form.Item>
-          )}
-
-          {protocol !== 'shadowsocks' && security === 'reality' && (
+          {effectiveMode === 'json' ? (
             <Card
               size="small"
-              title="REALITY 参数"
+              title="原始协议参数 (JSON)"
               extra={
-                <Button size="small" icon={<KeyOutlined />} onClick={fillRealityKeys}>
-                  重新生成密钥对
+                <Button size="small" icon={<CodeOutlined />} onClick={formatRawJsonFields}>
+                  格式化 JSON
                 </Button>
               }
             >
-              <div className="mcui-form-grid-2">
-                <Form.Item name="realityDest" label="回落目标 (Dest)" rules={[{ required: true }]}>
-                  <Input placeholder="www.microsoft.com:443" />
-                </Form.Item>
-                <Form.Item name="realityServerName" label="伪装域名 (SNI)" rules={[{ required: true }]}>
-                  <Input placeholder="www.microsoft.com" />
-                </Form.Item>
-              </div>
-              <Form.Item name="realityPrivateKey" label="私钥 (PrivateKey)" rules={[{ required: true }]}>
-                <Input className="mono" />
+              {!supportsStructured && (
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 12 }}
+                  title={`${coreMeta.fullName} 的 ${formatProtocolLabel(protocol)} 当前使用通用 JSON 配置模式，直接下发至对应内核驱动。`}
+                />
+              )}
+              <Form.Item
+                name="rawSettingsJson"
+                label="Settings (JSON)"
+                rules={[
+                  {
+                    validator: (_, val?: string) => {
+                      try {
+                        JSON.parse(val || '{}');
+                        return Promise.resolve();
+                      } catch {
+                        return Promise.reject(new Error('Settings JSON 格式无效'));
+                      }
+                    },
+                  },
+                ]}
+              >
+                <Input.TextArea className="mono" rows={5} placeholder="{}" />
               </Form.Item>
-                <Form.Item name="realityPublicKey" label="公钥 (PublicKey — 下发给订阅)" rules={[{ required: true }]}>
-                  <Input className="mono" />
-                </Form.Item>
-                <Form.Item name="realityShortIds" label="Short IDs（输入后按回车，可添加多个）" rules={[{ validator: (_, ids: string[] = []) => ids.every((id) => /^(?:[0-9a-fA-F]{2}){0,8}$/.test(id)) ? Promise.resolve() : Promise.reject(new Error('每个 Short ID 必须是 2 至 16 位偶数长度的十六进制字符')) }]}>
-                  <Select mode="tags" tokenSeparators={[',', ' ']} />
-                </Form.Item>
-              <div className="mcui-form-grid-2">
-                <Form.Item name="realityFingerprint" label="uTLS 指纹（客户端）">
-                  <Select options={['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'].map((value) => ({ value, label: value }))} />
-                </Form.Item>
-                <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限制）">
-                  <InputNumber min={0} precision={0} style={{ width: '100%' }} />
-                </Form.Item>
-                <Form.Item name="realitySpiderX" label="SpiderX（客户端）" rules={[{ pattern: /^\//, message: '路径须以 / 开头' }]}>
-                  <Input placeholder="/" />
-                </Form.Item>
-                <Form.Item name="realityShow" label="Show（调试日志）" valuePropName="checked">
-                  <Switch />
-                </Form.Item>
-              </div>
+              <Form.Item
+                name="rawStreamSettingsJson"
+                label="StreamSettings (JSON)"
+                style={{ marginBottom: 0 }}
+                rules={[
+                  {
+                    validator: (_, val?: string) => {
+                      try {
+                        JSON.parse(val || '{}');
+                        return Promise.resolve();
+                      } catch {
+                        return Promise.reject(new Error('StreamSettings JSON 格式无效'));
+                      }
+                    },
+                  },
+                ]}
+              >
+                <Input.TextArea className="mono" rows={5} placeholder='{"network":"tcp","security":"none"}' />
+              </Form.Item>
             </Card>
-          )}
+          ) : (
+            <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+              {protocol === 'shadowsocks' ? (
+                <>
+                  <Form.Item name="ssMethod" label="加密方式" style={{ marginBottom: 0 }}>
+                    <Select
+                      onChange={() => form.setFieldValue('ssPassword', '')}
+                      options={[
+                        { label: 'chacha20-ietf-poly1305', value: 'chacha20-ietf-poly1305' },
+                        { label: 'aes-256-gcm', value: 'aes-256-gcm' },
+                        { label: 'aes-128-gcm', value: 'aes-128-gcm' },
+                        ...(coreMeta.features.ss2022
+                          ? [
+                              { label: '2022-blake3-aes-128-gcm', value: '2022-blake3-aes-128-gcm' },
+                              { label: '2022-blake3-aes-256-gcm', value: '2022-blake3-aes-256-gcm' },
+                              { label: '2022-blake3-chacha20-poly1305', value: '2022-blake3-chacha20-poly1305' },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </Form.Item>
+                  {coreMeta.features.ss2022 && ssMethod?.startsWith('2022-blake3-') && (
+                    <Form.Item
+                      name="ssPassword"
+                      label="入站密钥（Base64）"
+                      extra={`留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`}
+                      rules={[
+                        {
+                          validator: (_, value?: string) => {
+                            if (!value) return Promise.resolve();
+                            try {
+                              const decoded = atob(value);
+                              if (
+                                decoded.length === (ssMethod === '2022-blake3-aes-128-gcm' ? 16 : 32) &&
+                                btoa(decoded) === value
+                              ) {
+                                return Promise.resolve();
+                              }
+                            } catch {
+                              /* invalid Base64 */
+                            }
+                            return Promise.reject(
+                              new Error(
+                                `请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`,
+                              ),
+                            );
+                          },
+                        },
+                      ]}
+                    >
+                      <Input
+                        className="mono"
+                        placeholder="留空自动生成，或点击右侧按钮生成"
+                        addonAfter={
+                          coreMeta.features.ss2022KeyGen ? (
+                            <Button type="text" size="small" onClick={fillSS2022Password}>
+                              生成
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    </Form.Item>
+                  )}
+                  {coreMeta.features.ss2022SingleUserChaCha && ssMethod === '2022-blake3-chacha20-poly1305' && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。"
+                    />
+                  )}
+                </>
+              ) : (
+                <div className="mcui-form-grid-2">
+                  <Form.Item name="network" label="传输层 (Network)" style={{ marginBottom: 0 }}>
+                    <Select options={coreMeta.transports} />
+                  </Form.Item>
+                  <Form.Item name="security" label="安全层 (Security)" style={{ marginBottom: 0 }}>
+                    <Select onChange={handleSecurityChange} options={coreMeta.securities} />
+                  </Form.Item>
+                </div>
+              )}
 
-          {protocol !== 'shadowsocks' && security === 'tls' && (
-            <Card size="small" title="TLS 证书配置 (节点本地路径)">
-              <Form.Item name="tlsServerName" label="SNI 域名">
-                <Input placeholder="node.example.com" />
-              </Form.Item>
-              <div className="mcui-form-grid-2">
-                <Form.Item name="tlsCertFile" label="证书路径 (fullchain.pem)">
-                  <Input placeholder="/etc/ssl/certs/node.pem" />
+              {protocol === 'vless' && coreMeta.features.vlessEncryption && (
+                <Collapse
+                  size="small"
+                  activeKey={vlessEncExpanded ? ['vless-enc'] : []}
+                  onChange={(keys) => setVlessEncExpanded(keys.includes('vless-enc'))}
+                  items={[
+                    {
+                      key: 'vless-enc',
+                      forceRender: true,
+                      label: 'VLESS Encryption（默认 none）',
+                      extra: (
+                        <Button
+                          size="small"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void fillVlessEncryption();
+                          }}
+                        >
+                          生成加密参数
+                        </Button>
+                      ),
+                      children: (
+                        <>
+                          <Form.Item
+                            name="vlessDecryption"
+                            label="服务端解密参数 (decryption)"
+                            rules={[{ required: true }]}
+                          >
+                            <Input.TextArea className="mono" autoSize placeholder="none" />
+                          </Form.Item>
+                          <Form.Item
+                            name="vlessEncryption"
+                            label="客户端加密参数 (encryption / enc)"
+                            dependencies={['vlessDecryption']}
+                            style={{ marginBottom: 0 }}
+                            rules={[
+                              { required: true },
+                              ({ getFieldValue }) => ({
+                                validator(_, value) {
+                                  const decryption = getFieldValue('vlessDecryption');
+                                  return (decryption === 'none') === (value === 'none')
+                                    ? Promise.resolve()
+                                    : Promise.reject(new Error('服务端和客户端参数必须同时启用或同时为 none'));
+                                },
+                              }),
+                            ]}
+                          >
+                            <Input.TextArea className="mono" autoSize placeholder="none" />
+                          </Form.Item>
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {protocol !== 'shadowsocks' && network === 'ws' && (
+                <div className="mcui-form-grid-2">
+                  <Form.Item name="wsPath" label="WebSocket Path">
+                    <Input placeholder="/ws" />
+                  </Form.Item>
+                  <Form.Item name="wsHost" label="Host Header">
+                    <Input placeholder="cdn.example.com" />
+                  </Form.Item>
+                </div>
+              )}
+
+              {protocol !== 'shadowsocks' && network === 'grpc' && (
+                <Form.Item name="grpcServiceName" label="gRPC ServiceName">
+                  <Input placeholder="grpc" />
                 </Form.Item>
-                <Form.Item name="tlsKeyFile" label="私钥路径 (privkey.key)">
-                  <Input placeholder="/etc/ssl/private/node.key" />
+              )}
+
+              {protocol !== 'shadowsocks' && network === 'xhttp' && (
+                <Form.Item name="xhttpPath" label="XHTTP Path">
+                  <Input placeholder="/xhttp" />
                 </Form.Item>
-              </div>
-            </Card>
+              )}
+
+              {protocol !== 'shadowsocks' && network === 'httpupgrade' && (
+                <div className="mcui-form-grid-2">
+                  <Form.Item name="httpupgradePath" label="HTTPUpgrade Path">
+                    <Input placeholder="/" />
+                  </Form.Item>
+                  <Form.Item name="httpupgradeHost" label="Host">
+                    <Input placeholder="example.com" />
+                  </Form.Item>
+                </div>
+              )}
+
+              {protocol !== 'shadowsocks' && security === 'reality' && coreMeta.features.reality && (
+                <Card
+                  size="small"
+                  title="REALITY 参数"
+                  extra={
+                    coreMeta.features.realityKeyGen && (
+                      <Button size="small" icon={<KeyOutlined />} onClick={fillRealityKeys}>
+                        重新生成密钥对
+                      </Button>
+                    )
+                  }
+                >
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="realityDest" label="回落目标 (Dest)" rules={[{ required: true }]}>
+                      <Input placeholder="www.microsoft.com:443" />
+                    </Form.Item>
+                    <Form.Item name="realityServerName" label="伪装域名 (SNI)" rules={[{ required: true }]}>
+                      <Input placeholder="www.microsoft.com" />
+                    </Form.Item>
+                  </div>
+                  <Form.Item name="realityPrivateKey" label="私钥 (PrivateKey)" rules={[{ required: true }]}>
+                    <Input className="mono" />
+                  </Form.Item>
+                  <Form.Item name="realityPublicKey" label="公钥 (PublicKey — 下发给订阅)" rules={[{ required: true }]}>
+                    <Input className="mono" />
+                  </Form.Item>
+                  <Form.Item
+                    name="realityShortIds"
+                    label="Short IDs（输入后按回车，可添加多个）"
+                    rules={[
+                      {
+                        validator: (_, ids: string[] = []) =>
+                          ids.every((id) => /^(?:[0-9a-fA-F]{2}){0,8}$/.test(id))
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('每个 Short ID 必须是 2 至 16 位偶数长度的十六进制字符')),
+                      },
+                    ]}
+                  >
+                    <Select mode="tags" tokenSeparators={[',', ' ']} />
+                  </Form.Item>
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="realityFingerprint" label="uTLS 指纹（客户端）">
+                      <Select
+                        options={['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'].map(
+                          (value) => ({ value, label: value }),
+                        )}
+                      />
+                    </Form.Item>
+                    <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限制）">
+                      <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+                    </Form.Item>
+                    <Form.Item name="realitySpiderX" label="SpiderX（客户端）" rules={[{ pattern: /^\//, message: '路径须以 / 开头' }]}>
+                      <Input placeholder="/" />
+                    </Form.Item>
+                    <Form.Item name="realityShow" label="Show（调试日志）" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                  </div>
+                </Card>
+              )}
+
+              {protocol !== 'shadowsocks' && security === 'tls' && (
+                <Card size="small" title="TLS 证书配置 (节点本地路径)">
+                  <Form.Item name="tlsServerName" label="SNI 域名">
+                    <Input placeholder="node.example.com" />
+                  </Form.Item>
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="tlsCertFile" label="证书路径 (fullchain.pem)">
+                      <Input placeholder="/etc/ssl/certs/node.pem" />
+                    </Form.Item>
+                    <Form.Item name="tlsKeyFile" label="私钥路径 (privkey.key)">
+                      <Input placeholder="/etc/ssl/private/node.key" />
+                    </Form.Item>
+                  </div>
+                </Card>
+              )}
+            </Space>
           )}
         </Form>
       </Modal>

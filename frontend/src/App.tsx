@@ -57,7 +57,7 @@ const NAV_ROUTES: NavRouteMeta[] = [
     key: '/nodes',
     path: '/nodes',
     label: '节点与内核',
-    subtitle: '零端口 Agent 接入与 Xray 内核生命周期',
+    subtitle: '零端口 Agent 接入与多代理内核生命周期',
     icon: <ClusterOutlined />,
   },
   {

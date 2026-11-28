@@ -1,6 +1,6 @@
-export type CoreType = 'xray';
+export type CoreType = 'xray' | 'sing-box' | 'mita' | (string & {});
 export type CoreState = 'uninstalled' | 'installing' | 'stopped' | 'running' | 'error';
-export type ProtocolType = 'vless' | 'vmess' | 'trojan' | 'shadowsocks';
+export type ProtocolType = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | (string & {});
 
 export interface User {
   id: number;
@@ -108,6 +108,7 @@ export interface ShareLinkItem {
   nodeName: string;
   inboundId: number;
   inboundRemark: string;
+  coreType?: CoreType;
   protocol: ProtocolType;
   port: number;
   link: string;
@@ -188,4 +189,29 @@ export function generateUUID(): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export async function copyToClipboard(text: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand when clipboard API is blocked on plain HTTP origins.
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) return;
+  }
+  throw new Error('复制失败，请手动复制');
 }

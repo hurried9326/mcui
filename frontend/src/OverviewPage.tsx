@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Button, Card, Progress, Space, Table, Tag, Typography } from 'antd';
 import {
   ApartmentOutlined,
@@ -12,6 +13,8 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { apiRequest, formatBytes, formatSpeed, formatUptime, type NodeItem, type OverviewStats } from './api';
+import { NodeCoreSummary } from './CoreWidgets';
+import { compareCoreType, getCoreDescriptor } from './cores';
 
 function resourceStrokeColor(percent: number, baseColor: string): string {
   if (percent >= 85) return '#ef4444';
@@ -33,6 +36,20 @@ export default function OverviewPage() {
     queryFn: () => apiRequest<NodeItem[]>('/api/nodes'),
     refetchInterval: 5000,
   });
+
+  const installedCoreSummary = useMemo(() => {
+    const types = new Set<string>();
+    for (const n of nodes) {
+      for (const c of n.cores ?? []) {
+        if (c.installed) types.add(c.coreType);
+      }
+    }
+    if (types.size === 0) return '多代理内核按需部署托管';
+    const names = Array.from(types)
+      .sort(compareCoreType)
+      .map((ct) => getCoreDescriptor(ct).name);
+    return `已部署 ${names.join(' · ')}`;
+  }, [nodes]);
 
   return (
     <Space orientation="vertical" size={20} style={{ width: '100%' }}>
@@ -91,7 +108,7 @@ export default function OverviewPage() {
                 </Typography.Text>
               </div>
               <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
-                Xray-core 按需部署托管
+                {installedCoreSummary}
               </Typography.Text>
             </div>
             <div className="mcui-kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#10b981' }}>
@@ -195,22 +212,7 @@ export default function OverviewPage() {
             {
               title: '内核状态',
               key: 'cores',
-              render: (_, r) => {
-                const xray = r.cores?.find((c) => c.coreType === 'xray');
-                if (!xray || !xray.installed) {
-                  return (
-                    <Tag color={xray?.state === 'installing' ? 'processing' : 'default'}>
-                      {xray?.state === 'installing' ? `安装中 ${xray.progressPct}%` : '未安装 Core'}
-                    </Tag>
-                  );
-                }
-                const color = xray.state === 'running' ? 'success' : xray.state === 'error' ? 'error' : 'default';
-                return (
-                  <Tag color={color}>
-                    Xray {xray.installedVersion} · {xray.state}
-                  </Tag>
-                );
-              },
+              render: (_, r) => <NodeCoreSummary cores={r.cores} emptyText="未安装内核" maxInline={2} />,
             },
             {
               title: 'CPU / 内存',
