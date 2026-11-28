@@ -21,6 +21,16 @@ make build
 make test
 ```
 
+仅构建和检查 Agent 时，可以运行 `go build ./cmd/agent` 和 `go test ./internal/agent/...`。
+Xray 配置下发的真实内核回归测试需要指定 Xray 可执行文件路径，并确保同一目录中有 `geoip.dat`：
+
+```bash
+MCUI_TEST_XRAY_BINARY=/path/to/xray go test ./internal/agent/core/xray -run TestApplyStateWithRealXray -v
+```
+
+未设置该环境变量时此测试会跳过。Agent 会先用临时的 `config.candidate.json` 校验配置，
+通过后才应用并启动 Xray；启用的入站首次同步成功前，刚安装的 Xray 保持停止状态。
+
 ## Docker Compose 部署
 
 需要已安装 Docker Engine 和 Docker Compose v2。在首次启动前，可在项目根目录创建 `.env` 设置初始管理员账号密码和对外端口：
