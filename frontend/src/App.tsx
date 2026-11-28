@@ -70,7 +70,7 @@ const NAV_ROUTES: NavRouteMeta[] = [
   {
     key: '/clients',
     path: '/clients',
-    label: '全局客户端',
+    label: '客户端',
     subtitle: '一次定义账号、跨节点绑定与聚合订阅',
     icon: <TeamOutlined />,
   },

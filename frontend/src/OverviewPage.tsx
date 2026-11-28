@@ -50,7 +50,7 @@ export default function OverviewPage() {
             节点管理
           </Button>
           <Button type="primary" icon={<ApartmentOutlined />} onClick={() => navigate('/inbounds')}>
-            入站编排
+            入站管理
           </Button>
         </Space>
       </div>
