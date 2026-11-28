@@ -36,12 +36,13 @@ MCUI_TEST_XRAY_BINARY=/path/to/xray go test ./internal/agent/core/xray -run Test
 
 ## Docker Compose 部署
 
-需要已安装 Docker Engine 和 Docker Compose v2。在首次启动前，可在项目根目录创建 `.env` 设置初始管理员账号密码和对外端口：
+需要已安装 Docker Engine 和 Docker Compose v2。在首次启动前，可在项目根目录创建 `.env` 设置对外端口，也可选填初始管理员账号密码：
 
 ```dotenv
-MCUI_ADMIN_USER=admin
-MCUI_ADMIN_PASS=请替换为强密码
 MCUI_PORT=2053
+# 可选：不设置时分别随机生成
+# MCUI_ADMIN_USER=自定义用户名
+# MCUI_ADMIN_PASS=自定义密码
 ```
 
 拉取并启动主控面板：
@@ -53,12 +54,12 @@ docker compose logs -f master
 
 首次将镜像发布到 GHCR 后，请在 GitHub Packages 设置中将 `mcui` 镜像设为 **Public**，这样服务器无需登录即可拉取。
 
-浏览器访问 `http://服务器地址:2053`（或 `.env` 中配置的端口）。未设置 `.env` 时，初始账号密码为 `admin / admin`；管理员环境变量仅在数据库首次初始化时读取。数据库保存在 Docker 命名卷 `mcui-data` 中，容器重建或升级不会丢失数据；停止服务可运行 `docker compose down`。请确保节点服务器能通过该地址访问主控的 TCP 端口。
+浏览器访问 `http://服务器地址:2053`（或 `.env` 中配置的端口）。数据库首次初始化时，未设置的管理员用户名和密码分别随机生成，长度分别为 8 位和 12 位；初始凭据仅在创建账号后输出一次，可通过 `docker compose logs master` 查看。请妥善保管日志并在登录后修改凭据。管理员环境变量仅在数据库首次初始化时读取，已有账号升级后保持不变。数据库保存在 Docker 命名卷 `mcui-data` 中，容器重建或升级不会丢失数据；停止服务可运行 `docker compose down`。请确保节点服务器能通过该地址访问主控的 TCP 端口。
 
 ## 快速启动
 
 ```bash
-# 启动主控（默认监听 :2053，初始账号密码 admin / admin，可通过 MCUI_ADMIN_USER / MCUI_ADMIN_PASS 指定）
+# 启动主控（默认监听 :2053，首次初始化的账号密码输出在启动日志中）
 ./bin/mcui-master -addr :2053 -db ./data/mcui.db -bin-dir ./bin
 ```
 
@@ -72,6 +73,8 @@ docker compose logs -f master
 ### Agent 操作命令
 
 节点卡片的「操作命令」提供安装、更新和卸载命令，均需在对应节点上以 root 身份执行。安装使用 24 小时内有效的一次性注册令牌；重新打开操作命令会生成新令牌，使此前未使用的令牌失效。已有 Agent 配置时安装会拒绝覆盖，更新会从当前主控下载 Agent 并重启服务，同时保留节点配置、凭证和数据。卸载会停止并移除 systemd 服务、Agent 程序、配置，以及 `/var/lib/mcui-agent` 下的全部内核和数据；主控中的节点记录不会被删除。没有 systemd 时需自行停止或重启手动运行的进程。
+
+操作命令顶部的「关闭证书校验（insecure）」默认关闭，开启后会同步更新三条命令：下载脚本时跳过 TLS 证书校验，安装和更新时下载 Agent 也跳过校验；安装时还会让 Agent 连接主控时跳过校验。更新保留已有 Agent 的连接配置，不会修改此前保存的证书校验设置。仅在确需使用自签名等无法验证的证书时开启。
 
 脚本也支持直接调用（`install` 可省略以兼容旧命令）：
 

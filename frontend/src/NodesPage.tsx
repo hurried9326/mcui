@@ -16,6 +16,7 @@ import {
   Select,
   Space,
   Spin,
+  Switch,
   Tag,
   Tooltip,
   Typography,
@@ -50,6 +51,7 @@ export default function NodesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
   const [enrollModal, setEnrollModal] = useState<{ nodeName: string; token: string } | null>(null);
+  const [insecure, setInsecure] = useState(false);
   const [selectedVer, setSelectedVer] = useState<string>('');
   const [logsModal, setLogsModal] = useState<{ open: boolean; lines: string[] }>({ open: false, lines: [] });
   const [form] = Form.useForm();
@@ -196,9 +198,10 @@ export default function NodesPage() {
 
   const buildAgentCmd = (action: 'install' | 'update' | 'uninstall', token: string) => {
     const origin = window.location.origin;
-    const insecure = origin.startsWith('https://') && action !== 'uninstall' ? ' --insecure' : '';
+    const curlInsecure = insecure ? ' -k' : '';
+    const scriptInsecure = insecure && action !== 'uninstall' ? ' --insecure' : '';
     const enroll = action === 'install' ? ` --token ${token}` : '';
-    return `curl -fsSL ${origin}/install-agent.sh | sh -s -- ${action}${enroll}${insecure}`;
+    return `curl -fsSL${curlInsecure} ${origin}/install-agent.sh | sh -s -- ${action}${enroll}${scriptInsecure}`;
   };
 
   return (
@@ -423,11 +426,20 @@ export default function NodesPage() {
       <Modal
         title={`Agent 操作命令 — ${enrollModal?.nodeName ?? ''}`}
         open={!!enrollModal}
-        onCancel={() => setEnrollModal(null)}
+        onCancel={() => { setEnrollModal(null); setInsecure(false); }}
         footer={null}
         width={720}
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          <div>
+            <Typography.Text strong>配置选项</Typography.Text>
+            <div style={{ marginTop: 8 }}>
+              <Space>
+                <Switch checked={insecure} onChange={setInsecure} aria-label="关闭证书校验" />
+                <Typography.Text>关闭证书校验（insecure）</Typography.Text>
+              </Space>
+            </div>
+          </div>
           <Alert
             type="info"
             showIcon
