@@ -385,7 +385,7 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	if err := os.MkdirAll(d.baseDir, 0o755); err != nil {
 		return proto.ApplyStateResponse{}, err
 	}
-	testCfgPath := d.configPath() + ".candidate"
+	testCfgPath := filepath.Join(d.baseDir, "config.candidate.json")
 	if err := os.WriteFile(testCfgPath, rawCfg, 0o600); err != nil {
 		return proto.ApplyStateResponse{}, err
 	}
