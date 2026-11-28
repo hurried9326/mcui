@@ -6,9 +6,9 @@
 
 - **双静态单二进制**：纯 Go 编译（`CGO_ENABLED=0`），仅 `mcui-master`（内嵌前端 SPA + 管理 API + 聚合订阅）与 `mcui-agent`（无状态执行面）。
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放任何额外管理端口，天然穿透 NAT 与防火墙。
-- **按需安装 Core**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面一键下发指定版本 `Xray-core` 安装指令（自动校验 SHA-256 与冒烟测试），随后再配置入站节点。
-- **全局客户端跨节点绑定**：对齐 `3x-ui` 多节点体验，客户端仅在 Master 定义一次，自由勾选绑定多台节点的入站，统一统计配额/到期时间并生成单一聚合订阅链接（`/sub/{subId}`）。
-- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送，以及标准路径路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`），支持浏览器前进/后退与刷新直达；入站页支持按节点折叠搜索筛选以适配大规模 Agent 集群。
+- **按需安装 Core（多内核插槽架构）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发指定版本内核安装指令（自动校验 SHA-256 与冒烟测试，当前内置 `Xray-core` 驱动并原生适配多内核扩展），随后再按内核编排入站节点。
+- **全局客户端跨节点绑定**：对齐 `3x-ui` 多节点体验，客户端仅在 Master 定义一次，自由勾选绑定多台节点、多个内核的入站，统一统计配额/到期时间并生成单一聚合订阅链接（`/sub/{subId}`）。
+- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送，以及标准路径路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`），支持浏览器前进/后退与刷新直达；内置多内核能力注册表，支持多内核插槽管理、按节点与内核筛选入站（同步 `?node=` 与 `?core=` 参数），以及表单/JSON 双模式入站编排。
 - **平滑的节点 CPU 状态**：Agent 对至少间隔 3 秒的 CPU 采样按 12 秒时间常数做指数平滑；首次采集建立基线，下一次有效采样后显示使用率。概览与节点页面显示同一上报值，Agent 重启后重新建立基线。
 
 ## 支持的系统与架构
@@ -77,13 +77,15 @@ docker compose logs -f master
 
 登录面板后（侧栏或直接访问对应页面路径）：
 1. 在 **「节点与内核」**（`/nodes`）点击「添加节点」，在弹出的「操作命令」中复制安装命令，以 root 身份在节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
-2. 点击在线节点（跳转至 `/nodes/:id`）打开详情抽屉，选择官方版本点击 **「下发安装 Xray」**。
-3. 在 **「入站管理」**（`/inbounds`，支持通过折叠下拉菜单按节点搜索过滤并同步 `?node=` 参数）为该节点创建 VLESS-Reality / Trojan / VMess / Shadowsocks 入站。
-4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。
+2. 点击在线节点（跳转至 `/nodes/:id`）打开详情抽屉，在对应的 **「内核插槽 (Core Slots)」** 中选择官方版本并点击安装（如安装 `Xray`）。
+3. 在 **「入站管理」**（`/inbounds`，支持按节点与内核过滤并同步 `?node=`、`?core=` 参数）选择目标节点与已安装内核后创建入站（如 VLESS-Reality / Trojan / VMess / Shadowsocks，并支持切换 JSON 模式直接编辑原始参数）。
+4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点/内核的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。
 
 ### 入站协议参数
 
-- VLESS Encryption 默认为 `none`。点击「生成加密参数」可生成 X25519 认证参数，也可填写 `xray vlessenc` 生成的匹配参数：`decryption` 下发至 Xray，`encryption` 写入客户端分享链接。需要使用支持 VLESS Encryption 的 Xray 和客户端；重新生成后需更新客户端订阅。
+入站表单会根据所选代理内核的能力动态展示可用协议、传输层、安全层与密钥生成工具，也可随时切换至 **「JSON 配置」** 模式直接编辑 `settings` 与 `streamSettings`（适用于扩展内核或自定义协议）：
+
+- VLESS Encryption（`Xray` 支持）默认为 `none`。点击「生成加密参数」可生成 X25519 认证参数，也可填写 `xray vlessenc` 生成的匹配参数：`decryption` 下发至 Xray，`encryption` 写入客户端分享链接。需要使用支持 VLESS Encryption 的 Xray 和客户端；重新生成后需更新客户端订阅。
 - REALITY 支持 Show 调试日志、uTLS 客户端指纹、最大时间差（毫秒，0 表示不限制）、SpiderX 和多个 Short ID。新建或重新生成密钥时生成四个随机 Short ID；也可自行增删，分享链接使用第一个。修改密钥或 Short ID 后需更新客户端订阅。
 - Shadowsocks 支持传统 AEAD 及 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。SS 2022 入站密钥可在入站表单中查看、修改或生成；新建时留空会自动生成，已有入站留空则保留原密钥。密钥须为标准 Base64：AES-128 使用 16 字节，AES-256 和 ChaCha20 使用 32 字节。修改密钥后需要所有客户更新订阅。AES 多用户模式从客户密码派生各自的密钥，并在订阅中组合服务端与客户密钥。请为客户设置高强度密码。
 - Xray 的 SS 2022 ChaCha20 只支持单用户模式：绑定客户共享同一个入站密钥，无法单独撤销某一客户或统计其流量；当没有启用的客户时该入站不会启动。需要独立客户控制时请选择 SS 2022 AES。切换加密方法会更换服务端密钥，需要更新订阅。
