@@ -90,10 +90,10 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
 
         <Form layout="vertical" onFinish={handleFinish} requiredMark={false}>
           <Form.Item name="username" rules={[{ required: true, message: '请输入管理员账号' }]}>
-            <Input size="large" prefix={<UserOutlined />} placeholder="用户名 (默认 admin)" autoFocus />
+            <Input size="large" prefix={<UserOutlined />} placeholder="用户名" autoFocus />
           </Form.Item>
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码 (默认 admin)" />
+            <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码" />
           </Form.Item>
           <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 6, height: 42 }}>
             登 录

@@ -1,7 +1,10 @@
 package db
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -52,19 +55,39 @@ func seedDefaultAdmin(gdb *gorm.DB) error {
 	}
 	initialUser := os.Getenv("MCUI_ADMIN_USER")
 	if initialUser == "" {
-		initialUser = "admin"
+		var err error
+		initialUser, err = randomCredential(6)
+		if err != nil {
+			return fmt.Errorf("generate initial admin username: %w", err)
+		}
 	}
 	initialPass := os.Getenv("MCUI_ADMIN_PASS")
 	if initialPass == "" {
-		initialPass = "admin"
+		var err error
+		initialPass, err = randomCredential(9)
+		if err != nil {
+			return fmt.Errorf("generate initial admin password: %w", err)
+		}
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(initialPass), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	return gdb.Create(&model.User{
+	if err := gdb.Create(&model.User{
 		Username:     initialUser,
 		PasswordHash: string(hash),
 		SessionEpoch: 1,
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	slog.Info("initial administrator credentials", "username", initialUser, "password", initialPass)
+	return nil
+}
+
+func randomCredential(size int) (string, error) {
+	buf := make([]byte, size)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }

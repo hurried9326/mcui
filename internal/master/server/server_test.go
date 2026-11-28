@@ -114,6 +114,8 @@ func pickFreePort(t *testing.T) int {
 }
 
 func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testing.T) {
+	t.Setenv("MCUI_ADMIN_USER", "admin")
+	t.Setenv("MCUI_ADMIN_PASS", "admin")
 	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -371,6 +373,8 @@ func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
 }
 
 func TestGetClientLinks_IncludesNodeName(t *testing.T) {
+	t.Setenv("MCUI_ADMIN_USER", "admin")
+	t.Setenv("MCUI_ADMIN_PASS", "admin")
 	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)

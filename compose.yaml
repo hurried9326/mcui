@@ -6,8 +6,8 @@ services:
     ports:
       - "${MCUI_PORT:-2053}:2053"
     environment:
-      MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-admin}
-      MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-admin}
+      MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-}
+      MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-}
     volumes:
       - mcui-data:/data
 
