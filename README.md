@@ -60,7 +60,20 @@ docker compose logs -f master
 ```
 
 登录面板后（侧栏或直接访问对应页面路径）：
-1. 在 **「节点与内核」**（`/nodes`）点击「添加节点」，复制生成的一键命令到节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
+1. 在 **「节点与内核」**（`/nodes`）点击「添加节点」，在弹出的「操作命令」中复制安装命令，以 root 身份在节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
 2. 点击在线节点（跳转至 `/nodes/:id`）打开详情抽屉，选择官方版本点击 **「下发安装 Xray」**。
 3. 在 **「入站管理」**（`/inbounds`，支持通过折叠下拉菜单按节点搜索过滤并同步 `?node=` 参数）为该节点创建 VLESS-Reality / Trojan / VMess / Shadowsocks 入站。
 4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。
+
+
+### Agent 操作命令
+
+节点卡片的「操作命令」提供安装、更新和卸载命令，均需在对应节点上以 root 身份执行。安装使用 24 小时内有效的一次性注册令牌；重新打开操作命令会生成新令牌，使此前未使用的令牌失效。已有 Agent 配置时安装会拒绝覆盖，更新会从当前主控下载 Agent 并重启服务，同时保留节点配置、凭证和数据。卸载会停止并移除 systemd 服务、Agent 程序和配置，但保留 `/var/lib/mcui-agent` 下的内核及数据，也不会删除主控中的节点记录。没有 systemd 时需自行停止或重启手动运行的进程。
+
+脚本也支持直接调用（`install` 可省略以兼容旧命令）：
+
+```sh
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- update
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- uninstall
+```

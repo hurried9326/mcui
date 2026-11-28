@@ -194,10 +194,11 @@ export default function NodesPage() {
     }
   };
 
-  const buildInstallCmd = (token: string) => {
+  const buildAgentCmd = (action: 'install' | 'update' | 'uninstall', token: string) => {
     const origin = window.location.origin;
-    const insecure = origin.startsWith('https://') ? ' --insecure' : '';
-    return `curl -fsSL ${origin}/install-agent.sh | sh -s -- --token ${token}${insecure}`;
+    const insecure = origin.startsWith('https://') && action !== 'uninstall' ? ' --insecure' : '';
+    const enroll = action === 'install' ? ` --token ${token}` : '';
+    return `curl -fsSL ${origin}/install-agent.sh | sh -s -- ${action}${enroll}${insecure}`;
   };
 
   return (
@@ -287,7 +288,7 @@ export default function NodesPage() {
                         onClick={() => navigate(`/inbounds?node=${n.id}`)}
                       />
                     </Tooltip>
-                    <Tooltip title="获取安装命令">
+                    <Tooltip title="操作命令">
                       <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => rotateToken(n)} />
                     </Tooltip>
                     <Tooltip title="编辑节点">
@@ -418,36 +419,39 @@ export default function NodesPage() {
         </Form>
       </Modal>
 
-      {/* One-liner Enrollment Command Modal */}
+      {/* Agent operation commands */}
       <Modal
-        title={`安装裸 Agent — ${enrollModal?.nodeName ?? ''}`}
+        title={`Agent 操作命令 — ${enrollModal?.nodeName ?? ''}`}
         open={!!enrollModal}
         onCancel={() => setEnrollModal(null)}
-        footer={[
-          <Button
-            key="copy"
-            type="primary"
-            icon={<CopyOutlined />}
-            onClick={() => {
-              if (enrollModal) {
-                navigator.clipboard.writeText(buildInstallCmd(enrollModal.token));
-                message.success('一键安装命令已复制');
-              }
-            }}
-          >
-            复制安装命令
-          </Button>,
-        ]}
+        footer={null}
+        width={720}
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
-            title="零端口反向连接模式：Agent 仅主动出站连接主控，不监听任何入站管理端口，且默认不安装任何代理内核。"
+            title="请在节点服务器上以 root 身份执行。Agent 主动连接主控，默认不安装代理内核。"
           />
-          <div className="code-box mono">{enrollModal ? buildInstallCmd(enrollModal.token) : ''}</div>
+          {([['install', '安装'], ['update', '更新'], ['uninstall', '卸载']] as const).map(([action, label]) => (
+            <div key={action}>
+              <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}>
+                <Typography.Text strong>{label} Agent</Typography.Text>
+                <Button size="small" icon={<CopyOutlined />} onClick={async () => {
+                  if (!enrollModal) return;
+                  try {
+                    await navigator.clipboard.writeText(buildAgentCmd(action, enrollModal.token));
+                    message.success(`${label}命令已复制`);
+                  } catch {
+                    message.error('复制失败，请手动复制命令');
+                  }
+                }}>复制</Button>
+              </Space>
+              <div className="code-box mono">{enrollModal ? buildAgentCmd(action, enrollModal.token) : ''}</div>
+            </div>
+          ))}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            注：该注册令牌为一次性有效（24 小时内），首次握手后自动换取持久化节点凭证。
+            安装令牌仅可使用一次，有效期 24 小时。更新保留节点配置和凭证；卸载移除 Agent 程序、服务与配置，保留 /var/lib/mcui-agent 中的数据和内核文件。
           </Typography.Text>
         </Space>
       </Modal>
