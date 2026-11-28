@@ -61,15 +61,12 @@ jobs:
           mkdir -p release
           go build -trimpath -ldflags="-s -w" -o "release/mcui-master-linux-${GOARCH}" ./cmd/master
           go build -trimpath -ldflags="-s -w" -o "release/mcui-agent-linux-${GOARCH}" ./cmd/agent
-          tar -czf "release/mcui-linux-${GOARCH}.tar.gz" -C release \
-            "mcui-master-linux-${GOARCH}" \
-            "mcui-agent-linux-${GOARCH}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: binaries-linux-${{ matrix.goarch }}
-          path: release/mcui-linux-${{ matrix.goarch }}.tar.gz
+          path: release/mcui-*-linux-${{ matrix.goarch }}
           if-no-files-found: error
 
   publish-release:
@@ -86,7 +83,8 @@ jobs:
           merge-multiple: true
 
       - name: Generate checksums
-        run: sha256sum release-assets/*.tar.gz > release-assets/SHA256SUMS
+        working-directory: release-assets
+        run: sha256sum mcui-{master,agent}-linux-{amd64,arm64} > SHA256SUMS
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
