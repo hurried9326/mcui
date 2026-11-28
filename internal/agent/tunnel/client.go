@@ -27,7 +27,8 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-const AgentVersion = "v0.1.0"
+// AgentVersion is set from the release tag at build time.
+var AgentVersion = "dev"
 
 type Client struct {
 	cfgPath   string

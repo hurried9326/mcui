@@ -22,6 +22,9 @@ make test
 ```
 
 仅构建和检查 Agent 时，可以运行 `go build ./cmd/agent` 和 `go test ./internal/agent/...`。
+Agent 会向面板上报自身的构建版本：GitHub Release 和 GHCR 镜像使用发布标签，
+未注入版本的本地构建显示 `dev`。手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。
+更新镜像不会自动更新已安装在节点上的 Agent，请在节点执行面板提供的更新命令；该命令会重启 Agent 服务。
 Xray 配置下发的真实内核回归测试需要指定 Xray 可执行文件路径，并确保同一目录中有 `geoip.dat`：
 
 ```bash
