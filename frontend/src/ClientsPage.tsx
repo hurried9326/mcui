@@ -436,7 +436,7 @@ export default function ClientsPage() {
       >
         <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
           <div className="mcui-form-grid-3">
-            <Form.Item name="email" label="客户端标识 (Email / 唯一名)" rules={[{ required: true }]}>
+            <Form.Item name="email" label="客户端标识 (Email / Mieru 用户名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
             <Form.Item name="subId" label="订阅 ID (SubID)" rules={[{ required: true }]}>
@@ -450,7 +450,7 @@ export default function ClientsPage() {
           <Form.Item
             name="inboundIds"
             label="绑定节点入站 (支持跨多台 Agent 节点及多内核多选)"
-            extra="保存后主控会自动将该客户端下发到所选入站对应的所有在线 Agent"
+            extra="保存后自动下发至所选入站；同节点 Mieru 入站共享用户凭证"
           >
             <Select
               mode="multiple"
@@ -495,7 +495,7 @@ export default function ClientsPage() {
             </Form.Item>
           </div>
 
-          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks 等)">
+          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks / Mieru)">
             <Input className="mono" />
           </Form.Item>
 

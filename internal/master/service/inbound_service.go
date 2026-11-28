@@ -9,6 +9,7 @@ import (
 
 	"github.com/ACnoway/mcui/internal/master/model"
 	"github.com/ACnoway/mcui/pkg/crypto"
+	"github.com/ACnoway/mcui/pkg/mieru"
 	"github.com/ACnoway/mcui/pkg/proto"
 	"gorm.io/gorm"
 )
@@ -43,13 +44,57 @@ func validateInboundInput(in InboundInput) error {
 		return errors.New("port must be between 1 and 65535")
 	}
 	switch in.Protocol {
-	case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks:
+	case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks, proto.ProtocolMieru:
 	default:
 		return fmt.Errorf("unsupported protocol %q", in.Protocol)
 	}
 	for _, raw := range []json.RawMessage{in.Settings, in.StreamSettings, in.Sniffing} {
 		if len(raw) > 0 && !json.Valid(raw) {
 			return errors.New("invalid JSON in inbound settings/streamSettings/sniffing")
+		}
+	}
+	ct := in.CoreType
+	if ct == "" {
+		ct = proto.CoreXray
+	}
+	if (ct == proto.CoreMita) != (in.Protocol == proto.ProtocolMieru) || (ct != proto.CoreMita && ct != proto.CoreXray) {
+		return fmt.Errorf("protocol %q is incompatible with core %q", in.Protocol, ct)
+	}
+	if ct == proto.CoreMita {
+		_, _, _, _, err := mieru.Parse(in.Settings, in.StreamSettings, in.Port)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keep the indexed port equal to the first port of a Mieru range.
+func normalizeMieruPort(in *InboundInput) {
+	if in.CoreType == proto.CoreMita {
+		_, _, first, _, err := mieru.Parse(in.Settings, in.StreamSettings, in.Port)
+		if err == nil {
+			in.Port = first
+		}
+	}
+}
+
+func (s *InboundService) checkPortConflicts(in InboundInput, exclude uint) error {
+	var existing []model.Inbound
+	if err := s.db.Where("node_id = ? AND id <> ?", in.NodeID, exclude).Find(&existing).Error; err != nil {
+		return err
+	}
+	start, end := in.Port, in.Port
+	if in.CoreType == proto.CoreMita {
+		_, _, start, end, _ = mieru.Parse(in.Settings, in.StreamSettings, in.Port)
+	}
+	for _, ib := range existing {
+		a, b := ib.Port, ib.Port
+		if ib.CoreType == proto.CoreMita {
+			_, _, a, b, _ = mieru.Parse(json.RawMessage(ib.Settings), json.RawMessage(ib.StreamSettings), ib.Port)
+		}
+		if start <= b && a <= end {
+			return fmt.Errorf("port range conflicts with inbound %q", ib.Remark)
 		}
 	}
 	return nil
@@ -103,6 +148,7 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 	if err := validateInboundInput(in); err != nil {
 		return nil, err
 	}
+	normalizeMieruPort(&in)
 	if err := prepareSS2022Settings(&in, ""); err != nil {
 		return nil, err
 	}
@@ -118,12 +164,8 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 		return nil, fmt.Errorf("core %q is not installed on node %q yet; install the core first", in.CoreType, node.Name)
 	}
 
-	var existing int64
-	if err := s.db.Model(&model.Inbound{}).Where("node_id = ? AND port = ?", in.NodeID, in.Port).Count(&existing).Error; err != nil {
+	if err := s.checkPortConflicts(in, 0); err != nil {
 		return nil, err
-	}
-	if existing > 0 {
-		return nil, fmt.Errorf("port %d is already used on node %q", in.Port, node.Name)
 	}
 
 	suffix, _ := crypto.RandomHex(4)
@@ -184,16 +226,24 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 		return nil, err
 	}
 
-	if in.Port != ib.Port || in.NodeID != ib.NodeID {
-		var dup int64
-		if err := s.db.Model(&model.Inbound{}).
-			Where("node_id = ? AND port = ? AND id <> ?", in.NodeID, in.Port, ib.ID).
-			Count(&dup).Error; err != nil {
-			return nil, err
+	if in.NodeID != ib.NodeID || in.CoreType != ib.CoreType {
+		var core model.NodeCore
+		if err := s.db.Where("node_id = ? AND core_type = ? AND installed = ?", in.NodeID, in.CoreType, true).First(&core).Error; err != nil {
+			return nil, fmt.Errorf("core %q is not installed on target node", in.CoreType)
 		}
-		if dup > 0 {
-			return nil, fmt.Errorf("port %d is already in use on target node", in.Port)
-		}
+	}
+	if len(in.Settings) == 0 {
+		in.Settings = json.RawMessage(ib.Settings)
+	}
+	if len(in.StreamSettings) == 0 {
+		in.StreamSettings = json.RawMessage(ib.StreamSettings)
+	}
+	if err := validateInboundInput(in); err != nil {
+		return nil, err
+	}
+	normalizeMieruPort(&in)
+	if err := s.checkPortConflicts(in, ib.ID); err != nil {
+		return nil, err
 	}
 
 	oldNodeID := ib.NodeID

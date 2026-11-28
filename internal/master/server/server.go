@@ -83,7 +83,7 @@ func New(
 				}
 				// Reconcile when a core just finished installing or when a client depleted quota.
 				for _, cs := range rep.Cores {
-					if cs.Installed && (cs.ConfigHash == "" || cs.State == proto.CoreStopped) {
+					if cs.Installed && (cs.ConfigHash == "" || (cs.State == proto.CoreStopped && cs.ConfigHash != "empty")) {
 						go func(nid uint) {
 							ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							defer cancel()

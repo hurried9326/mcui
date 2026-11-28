@@ -122,7 +122,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
     accentBg: 'rgba(124, 58, 237, 0.12)',
     tagColor: 'purple',
     protocols: [{ value: 'mieru', label: 'Mieru', usesTransport: false, usesSecurity: false }],
-    transports: [{ value: 'tcp', label: 'TCP' }],
+    transports: [{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }],
     securities: [{ value: 'none', label: '内置加密 (Native)' }],
     features: {
       vlessEncryption: false,
@@ -131,7 +131,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
       ss2022SingleUserChaCha: false,
       realityKeyGen: false,
       ss2022KeyGen: false,
-      structuredProtocols: [],
+      structuredProtocols: ['mieru'],
     },
   },
 };

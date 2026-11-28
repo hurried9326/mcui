@@ -10,6 +10,7 @@ import (
 
 	"github.com/ACnoway/mcui/internal/agent/config"
 	"github.com/ACnoway/mcui/internal/agent/core"
+	"github.com/ACnoway/mcui/internal/agent/core/mita"
 	"github.com/ACnoway/mcui/internal/agent/core/xray"
 	"github.com/ACnoway/mcui/internal/agent/tunnel"
 )
@@ -60,7 +61,7 @@ func main() {
 	}
 
 	xrayDrv := xray.NewDriver(cfg.DataDir)
-	cores := core.NewManager(xrayDrv)
+	cores := core.NewManager(xrayDrv, mita.NewDriver(cfg.DataDir))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
