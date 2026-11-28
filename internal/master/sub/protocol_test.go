@@ -23,19 +23,29 @@ func TestExtendedProtocolLinks(t *testing.T) {
 		t.Fatalf("unexpected VLESS query: %v", q)
 	}
 	for _, method := range []string{"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"} {
-		ib := model.Inbound{Protocol: proto.ProtocolShadowsocks, Port: 443, Settings: `{"method":"` + method + `","password":"server-key"}`}
+		ib := model.Inbound{Protocol: proto.ProtocolShadowsocks, Port: 443, Settings: `{"method":"` + method + `","password":"server+/="}`}
 		link := buildShareLink(ib, cl, "example.com", "", "test")
-		encoded := strings.Split(strings.TrimPrefix(link, "ss://"), "@")[0]
-		credential, err := base64.RawURLEncoding.DecodeString(encoded)
+		parsed, err := url.Parse(link)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := method + ":server-key"
+		if parsed.User == nil || parsed.User.Username() != method || !strings.Contains(link, "%2B") || !strings.Contains(link, "%2F") || !strings.Contains(link, "%3D") {
+			t.Fatalf("%s: invalid SIP002 userinfo: %s", method, link)
+		}
+		password, present := parsed.User.Password()
+		want := "server+/="
 		if !strings.Contains(method, "chacha20") {
 			want += ":" + crypto.Shadowsocks2022UserKey(method, cl.Password)
 		}
-		if string(credential) != want {
+		if !present || password != want {
 			t.Fatalf("%s: unexpected credential", method)
 		}
+	}
+	legacy := model.Inbound{Protocol: proto.ProtocolShadowsocks, Port: 443, Settings: `{"method":"aes-256-gcm"}`}
+	legacyLink := buildShareLink(legacy, cl, "example.com", "", "test")
+	userinfo := strings.Split(strings.TrimPrefix(legacyLink, "ss://"), "@")[0]
+	decoded, err := base64.RawURLEncoding.DecodeString(userinfo)
+	if err != nil || string(decoded) != "aes-256-gcm:client-password" {
+		t.Fatal("legacy Shadowsocks link format changed")
 	}
 }

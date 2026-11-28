@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 )
 
 type RealityKeyPair struct {
@@ -41,6 +42,29 @@ func RandomBase64(byteLen int) (string, error) {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(buf), nil
+}
+
+func Shadowsocks2022KeySize(method string) (int, error) {
+	switch method {
+	case "2022-blake3-aes-128-gcm":
+		return 16, nil
+	case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+		return 32, nil
+	default:
+		return 0, fmt.Errorf("unsupported Shadowsocks 2022 method %q", method)
+	}
+}
+
+func ValidateShadowsocks2022Key(method, key string) error {
+	n, err := Shadowsocks2022KeySize(method)
+	if err != nil {
+		return err
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(key)
+	if err != nil || len(decoded) != n || base64.StdEncoding.EncodeToString(decoded) != key {
+		return fmt.Errorf("%s requires a standard Base64 key encoding %d bytes", method, n)
+	}
+	return nil
 }
 
 func SHA256Hex(raw string) string {

@@ -213,6 +213,7 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 			} else {
 				pwd = serverKey + ":" + crypto.Shadowsocks2022UserKey(method, pwd)
 			}
+			return fmt.Sprintf("ss://%s:%s@%s:%d#%s", url.QueryEscape(method), url.QueryEscape(pwd), host, ib.Port, url.PathEscape(remark))
 		}
 		cred := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + pwd))
 		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, host, ib.Port, url.PathEscape(remark))
