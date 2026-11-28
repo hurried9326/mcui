@@ -13,7 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -490,5 +492,61 @@ func TestGetClientLinks_IncludesNodeName(t *testing.T) {
 	item := linksEnv.Obj.LinkItems[0]
 	if item.NodeName != "uktest" || item.InboundRemark != "UK-Reality" || item.Link != linksEnv.Obj.Links[0] {
 		t.Fatalf("unexpected link item: %+v", item)
+	}
+}
+
+func TestInstallScript_SupportsSystemdAndOpenRC(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{BinDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://panel.example.com:2053/install-agent.sh", nil)
+	req.Host = "panel.example.com:2053"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /install-agent.sh status = %d, want 200", rec.Code)
+	}
+	script := rec.Body.String()
+	for _, want := range []string{
+		`#!/usr/bin/env sh`,
+		`MASTER_URL="https://panel.example.com:2053"`,
+		`apk add --no-cache ca-certificates`,
+		`curl -fsSL`,
+		`wget -q --no-check-certificate`,
+		`/etc/systemd/system/mcui-agent.service`,
+		`/etc/init.d/mcui-agent`,
+		`rc-service mcui-agent start`,
+		`rc-service mcui-agent restart`,
+		`rc-service mcui-agent stop`,
+		`rc-update add mcui-agent default`,
+		`rc-update del mcui-agent default`,
+		`supervisor="supervise-daemon"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("install script missing %q", want)
+		}
+	}
+
+	if runtime.GOOS == "linux" {
+		if shBin, err := exec.LookPath("sh"); err == nil {
+			cmd := exec.Command(shBin, "-n")
+			cmd.Stdin = strings.NewReader(script)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("sh -n failed: %v: %s", err, string(out))
+			}
+		}
 	}
 }

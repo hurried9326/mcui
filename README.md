@@ -11,6 +11,18 @@
 - **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送，以及标准路径路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`），支持浏览器前进/后退与刷新直达；入站页支持按节点折叠搜索筛选以适配大规模 Agent 集群。
 - **平滑的节点 CPU 状态**：Agent 对至少间隔 3 秒的 CPU 采样按 12 秒时间常数做指数平滑；首次采集建立基线，下一次有效采样后显示使用率。概览与节点页面显示同一上报值，Agent 重启后重新建立基线。
 
+## 支持的系统与架构
+
+- **CPU 架构**：`linux/amd64`（`x86_64`）、`linux/arm64`（`aarch64`）。Master 与 Agent 均采用 `CGO_ENABLED=0` 静态编译，不依赖宿主机 glibc。
+- **Master 主控面板**：
+  - Docker 容器（官方镜像基于 `alpine:3.22`，支持 `linux/amd64`、`linux/arm64`）
+  - 任意主流 64 位 Linux 发行版（`amd64` / `arm64` 二进制直接运行）
+- **Agent 被控节点**：
+  - **systemd 发行版**（自动安装并托管 `mcui-agent.service`）：Debian（11 / 12 / 13 等）、Ubuntu（20.04 / 22.04 / 24.04 等）、RHEL 系（CentOS / AlmaLinux / Rocky Linux / Fedora）、Arch Linux、openSUSE 等
+  - **OpenRC 发行版**（自动安装并托管 `/etc/init.d/mcui-agent`）：Alpine Linux（自动兼容 BusyBox `wget`，缺失 `/etc/ssl/certs/ca-certificates.crt` 时自动尝试通过 `apk` 安装 `ca-certificates`，并使用 `supervise-daemon` 守护进程）
+  - **无 `systemd` / `OpenRC` 环境**（如容器或其它 init 系统）：脚本仍可下载二进制并生成 `/etc/mcui-agent/agent.json`，需自行托管运行 `/usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json`
+  - **节点依赖**：需 root 权限及 `curl` 或 `wget`；通过 HTTPS 连接主控、探测公网 IP 或远程下发 `Xray-core` 时需具备可用根证书（`ca-certificates`）。
+
 ## 构建与测试
 
 ```bash
@@ -72,7 +84,7 @@ docker compose logs -f master
 
 ### Agent 操作命令
 
-节点卡片的「操作命令」提供安装、更新和卸载命令，均需在对应节点上以 root 身份执行。安装使用 24 小时内有效的一次性注册令牌；重新打开操作命令会生成新令牌，使此前未使用的令牌失效。已有 Agent 配置时安装会拒绝覆盖，更新会从当前主控下载 Agent 并重启服务，同时保留节点配置、凭证和数据。卸载会停止并移除 systemd 服务、Agent 程序、配置，以及 `/var/lib/mcui-agent` 下的全部内核和数据；主控中的节点记录不会被删除。没有 systemd 时需自行停止或重启手动运行的进程。
+节点卡片的「操作命令」提供安装、更新和卸载命令，均需在对应节点上以 root 身份执行。安装使用 24 小时内有效的一次性注册令牌；重新打开操作命令会生成新令牌，使此前未使用的令牌失效。已有 Agent 配置时安装会拒绝覆盖，更新会从当前主控下载 Agent 并重启服务，同时保留节点配置、凭证和数据。卸载会停止并移除 systemd 或 OpenRC（Alpine）服务、Agent 程序、配置，以及 `/var/lib/mcui-agent` 下的全部内核和数据；主控中的节点记录不会被删除。若节点既无 `systemd` 也无 `OpenRC`，需自行停止或重启手动运行的进程。
 
 操作命令顶部的「关闭证书校验（insecure）」默认关闭，开启后会同步更新三条命令：下载脚本时跳过 TLS 证书校验，安装和更新时下载 Agent 也跳过校验；安装时还会让 Agent 连接主控时跳过校验。更新保留已有 Agent 的连接配置，不会修改此前保存的证书校验设置。仅在确需使用自签名等无法验证的证书时开启。
 
@@ -82,4 +94,7 @@ docker compose logs -f master
 curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
 curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- update
 curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- uninstall
+
+# 未安装 curl 的最小化环境（如 Alpine Linux）可直接用 wget 拉取执行（跳过 TLS 校验时加 --no-check-certificate 与 --insecure）：
+wget -qO- http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
 ```
