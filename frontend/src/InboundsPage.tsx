@@ -39,6 +39,7 @@ interface InboundFormValues {
   network: 'tcp' | 'ws' | 'grpc' | 'xhttp';
   security: 'none' | 'reality' | 'tls';
   ssMethod?: string;
+  ssPassword?: string;
   vlessDecryption?: string;
   vlessEncryption?: string;
   wsPath?: string;
@@ -181,6 +182,7 @@ export default function InboundsPage() {
       } else if (v.protocol === 'shadowsocks') {
         settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
         settings.network = 'tcp,udp';
+        if (v.ssMethod?.startsWith('2022-blake3-') && v.ssPassword) settings.password = v.ssPassword;
       }
 
       const streamSettings: Record<string, unknown> = {
@@ -287,6 +289,19 @@ export default function InboundsPage() {
     }
   };
 
+  const fillSS2022Password = async () => {
+    const method = form.getFieldValue('ssMethod');
+    if (!method?.startsWith('2022-blake3-')) return;
+    try {
+      const result = await apiRequest<{ password: string }>('/api/xray/shadowsocks-2022-key', {
+        method: 'POST', body: JSON.stringify({ method }),
+      });
+      if (form.getFieldValue('ssMethod') === method) form.setFieldsValue({ ssPassword: result.password });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '生成密钥失败');
+    }
+  };
+
   const openCreate = async () => {
     setEditing(null);
     form.resetFields();
@@ -338,6 +353,7 @@ export default function InboundsPage() {
       network: stream.network || 'tcp',
       security: stream.security || 'none',
       ssMethod: settings.method || 'chacha20-ietf-poly1305',
+      ssPassword: settings.password || '',
       vlessDecryption: settings.decryption || 'none',
       vlessEncryption: settings.encryption || 'none',
       wsPath: stream.wsSettings?.path,
@@ -592,6 +608,7 @@ export default function InboundsPage() {
           {protocol === 'shadowsocks' ? (
             <><Form.Item name="ssMethod" label="加密方式">
               <Select
+                onChange={() => form.setFieldValue('ssPassword', '')}
                 options={[
                   { label: 'chacha20-ietf-poly1305', value: 'chacha20-ietf-poly1305' },
                   { label: 'aes-256-gcm', value: 'aes-256-gcm' },
@@ -602,6 +619,18 @@ export default function InboundsPage() {
                 ]}
               />
             </Form.Item>
+            {ssMethod?.startsWith('2022-blake3-') && (
+              <Form.Item name="ssPassword" label="入站密钥（Base64）" extra={`留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`} rules={[{ validator: (_, value?: string) => {
+                if (!value) return Promise.resolve();
+                try {
+                  const decoded = atob(value);
+                  if (decoded.length === (ssMethod === '2022-blake3-aes-128-gcm' ? 16 : 32) && btoa(decoded) === value) return Promise.resolve();
+                } catch { /* invalid Base64 */ }
+                return Promise.reject(new Error(`请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`));
+              } }]}>
+                <Input className="mono" placeholder="留空自动生成，或点击右侧按钮生成" addonAfter={<Button type="text" size="small" onClick={fillSS2022Password}>生成</Button>} />
+              </Form.Item>
+            )}
             {ssMethod === '2022-blake3-chacha20-poly1305' && (
               <Alert type="warning" showIcon title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。" />
             )}</>

@@ -252,15 +252,17 @@ func prepareSS2022Settings(in *InboundInput, previous string) error {
 		key, _ = old["password"].(string)
 	}
 	if key == "" {
-		n := 32
-		if method == "2022-blake3-aes-128-gcm" {
-			n = 16
+		n, err := crypto.Shadowsocks2022KeySize(method)
+		if err != nil {
+			return err
 		}
-		var err error
 		key, err = crypto.RandomBase64(n)
 		if err != nil {
 			return err
 		}
+	}
+	if err := crypto.ValidateShadowsocks2022Key(method, key); err != nil {
+		return err
 	}
 	settings["password"] = key
 	raw, err := json.Marshal(settings)

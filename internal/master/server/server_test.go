@@ -32,6 +32,7 @@ import (
 	"github.com/ACnoway/mcui/internal/master/service"
 	"github.com/ACnoway/mcui/internal/master/sub"
 	"github.com/ACnoway/mcui/internal/master/tunnel"
+	sscrypto "github.com/ACnoway/mcui/pkg/crypto"
 	"github.com/ACnoway/mcui/pkg/proto"
 )
 
@@ -143,6 +144,15 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	adminToken, _ := loginEnv.Obj["token"].(string)
 	if adminToken == "" {
 		t.Fatal("missing admin session token")
+	}
+	for _, method := range []string{"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"} {
+		status, key := doAdminJSON[map[string]string](t, http.MethodPost, ts.URL+"/api/xray/shadowsocks-2022-key", adminToken, map[string]string{"method": method})
+		if status != http.StatusOK || !key.Success {
+			t.Fatalf("generate %s key: HTTP %d %s", method, status, key.Msg)
+		}
+		if err := sscrypto.ValidateShadowsocks2022Key(method, key.Obj["password"]); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 2. Create Node on Master

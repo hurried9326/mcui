@@ -85,7 +85,7 @@ docker compose logs -f master
 
 - VLESS Encryption 默认为 `none`。点击「生成加密参数」可生成 X25519 认证参数，也可填写 `xray vlessenc` 生成的匹配参数：`decryption` 下发至 Xray，`encryption` 写入客户端分享链接。需要使用支持 VLESS Encryption 的 Xray 和客户端；重新生成后需更新客户端订阅。
 - REALITY 支持 Show 调试日志、uTLS 客户端指纹、最大时间差（毫秒，0 表示不限制）、SpiderX 和多个 Short ID。新建或重新生成密钥时生成四个随机 Short ID；也可自行增删，分享链接使用第一个。修改密钥或 Short ID 后需更新客户端订阅。
-- Shadowsocks 支持传统 AEAD 及 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。SS 2022 自动生成服务端密钥，AES 多用户模式从客户密码派生各自的密钥，并在订阅中组合服务端与客户密钥。请为客户设置高强度密码。
+- Shadowsocks 支持传统 AEAD 及 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。SS 2022 入站密钥可在入站表单中查看、修改或生成；新建时留空会自动生成，已有入站留空则保留原密钥。密钥须为标准 Base64：AES-128 使用 16 字节，AES-256 和 ChaCha20 使用 32 字节。修改密钥后需要所有客户更新订阅。AES 多用户模式从客户密码派生各自的密钥，并在订阅中组合服务端与客户密钥。请为客户设置高强度密码。
 - Xray 的 SS 2022 ChaCha20 只支持单用户模式：绑定客户共享同一个入站密钥，无法单独撤销某一客户或统计其流量；当没有启用的客户时该入站不会启动。需要独立客户控制时请选择 SS 2022 AES。切换加密方法会更换服务端密钥，需要更新订阅。
 
 

@@ -188,6 +188,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/inbounds/{id}", s.requireAdmin(s.handleDeleteInbound))
 	mux.HandleFunc("POST /api/xray/reality-keys", s.requireAdmin(s.handleGenerateRealityKeys))
 	mux.HandleFunc("POST /api/xray/vless-encryption", s.requireAdmin(s.handleGenerateVLESSEncryption))
+	mux.HandleFunc("POST /api/xray/shadowsocks-2022-key", s.requireAdmin(s.handleGenerateSS2022Key))
 
 	// Central Clients (multi-node inbound bindings)
 	mux.HandleFunc("GET /api/clients", s.requireAdmin(s.handleListClients))
@@ -638,6 +639,27 @@ func (s *Server) handleGenerateVLESSEncryption(w http.ResponseWriter, _ *http.Re
 		"decryption": "mlkem768x25519plus.native.600s." + kp.PrivateKey,
 		"encryption": "mlkem768x25519plus.native.0rtt." + kp.PublicKey,
 	}})
+}
+
+func (s *Server) handleGenerateSS2022Key(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	var input struct {
+		Method string `json:"method"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid request"})
+		return
+	}
+	n, err := crypto.Shadowsocks2022KeySize(input.Method)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	key, err := crypto.RandomBase64(n)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{Success: true, Obj: map[string]string{"password": key}})
 }
 
 func (s *Server) handleListClients(w http.ResponseWriter, _ *http.Request, _ *model.User) {
