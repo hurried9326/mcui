@@ -844,17 +844,35 @@ func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Reques
 func (s *Server) spaHandler() http.Handler {
 	fileServer := http.FileServer(http.FS(dist.Assets))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
 			writeJSON(w, http.StatusNotFound, proto.APIEnvelope[any]{Msg: "endpoint not found"})
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/sub/") || r.URL.Path == "/sub" ||
+			strings.HasPrefix(r.URL.Path, "/dl/") || r.URL.Path == "/dl" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
 		cleanPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if cleanPath == "" {
+		if cleanPath == "" || cleanPath == "." {
 			cleanPath = "index.html"
 		}
-		if f, err := fs.Stat(dist.Assets, cleanPath); err == nil && !f.IsDir() {
-			fileServer.ServeHTTP(w, r)
-			return
+		if cleanPath != "index.html" {
+			if f, err := fs.Stat(dist.Assets, cleanPath); err == nil && !f.IsDir() {
+				if strings.HasPrefix(cleanPath, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			if strings.HasPrefix(cleanPath, "assets/") {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		indexBytes, err := fs.ReadFile(dist.Assets, "index.html")
 		if err != nil {
@@ -862,6 +880,11 @@ func (s *Server) spaHandler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		_, _ = w.Write(indexBytes)
 	})
 }
