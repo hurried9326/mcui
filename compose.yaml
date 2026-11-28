@@ -1,7 +1,7 @@
 services:
   master:
-    build: .
-    image: mcui-master:local
+    image: ghcr.io/hurried9326/mcui:latest
+    pull_policy: always
     restart: unless-stopped
     ports:
       - "${MCUI_PORT:-2053}:2053"
