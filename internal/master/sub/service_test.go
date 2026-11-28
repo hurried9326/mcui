@@ -1,0 +1,108 @@
+package sub_test
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ACnoway/mcui/internal/master/db"
+	"github.com/ACnoway/mcui/internal/master/model"
+	"github.com/ACnoway/mcui/internal/master/sub"
+	"github.com/ACnoway/mcui/pkg/proto"
+)
+
+func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "sub.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	nodeA := model.Node{Name: "uktest", PublicHost: "uk.example.com", NodeTokenHash: "token-hash-a", Enabled: true}
+	nodeB := model.Node{Name: "tokyo-01", PublicIPv4: "203.0.113.8", NodeTokenHash: "token-hash-b", Enabled: true}
+	if err := gdb.Create(&nodeA).Error; err != nil {
+		t.Fatalf("create nodeA: %v", err)
+	}
+	if err := gdb.Create(&nodeB).Error; err != nil {
+		t.Fatalf("create nodeB: %v", err)
+	}
+
+	ibA := model.Inbound{
+		NodeID:         nodeA.ID,
+		CoreType:       proto.CoreXray,
+		Tag:            "ib-a",
+		Remark:         "Reality-443",
+		Enable:         true,
+		Listen:         "0.0.0.0",
+		Port:           443,
+		Protocol:       proto.ProtocolVLESS,
+		Settings:       `{"decryption":"none"}`,
+		StreamSettings: `{"network":"tcp","security":"reality"}`,
+	}
+	ibB := model.Inbound{
+		NodeID:         nodeB.ID,
+		CoreType:       proto.CoreXray,
+		Tag:            "ib-b",
+		Remark:         "Trojan-8443",
+		Enable:         true,
+		Listen:         "0.0.0.0",
+		Port:           8443,
+		Protocol:       proto.ProtocolTrojan,
+		Settings:       `{}`,
+		StreamSettings: `{"network":"tcp","security":"tls"}`,
+	}
+	if err := gdb.Create(&ibA).Error; err != nil {
+		t.Fatalf("create ibA: %v", err)
+	}
+	if err := gdb.Create(&ibB).Error; err != nil {
+		t.Fatalf("create ibB: %v", err)
+	}
+
+	cl := model.Client{
+		Email:    "alice@example.com",
+		SubID:    "sub-alice",
+		UUID:     "11111111-1111-4111-8111-111111111111",
+		Password: "secret",
+		Flow:     "xtls-rprx-vision",
+		Enable:   true,
+	}
+	if err := gdb.Create(&cl).Error; err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+	for _, ib := range []model.Inbound{ibA, ibB} {
+		if err := gdb.Create(&model.ClientInbound{ClientID: cl.ID, InboundID: ib.ID}).Error; err != nil {
+			t.Fatalf("bind inbound %d: %v", ib.ID, err)
+		}
+	}
+
+	svc := sub.NewService(gdb)
+	bundle, err := svc.BuildBySubID("sub-alice")
+	if err != nil {
+		t.Fatalf("BuildBySubID: %v", err)
+	}
+	if len(bundle.Links) != 2 || len(bundle.LinkItems) != 2 {
+		t.Fatalf("links=%d linkItems=%d, want 2 each", len(bundle.Links), len(bundle.LinkItems))
+	}
+
+	if bundle.LinkItems[0].NodeName != "uktest" || bundle.LinkItems[0].NodeID != nodeA.ID || bundle.LinkItems[0].InboundID != ibA.ID {
+		t.Fatalf("unexpected first item: %+v", bundle.LinkItems[0])
+	}
+	if bundle.LinkItems[0].InboundRemark != "Reality-443" || bundle.LinkItems[0].Port != 443 || bundle.LinkItems[0].Link != bundle.Links[0] {
+		t.Fatalf("unexpected first item fields: %+v", bundle.LinkItems[0])
+	}
+	if !strings.HasPrefix(bundle.LinkItems[0].Link, fmt.Sprintf("vless://%s@uk.example.com:443", cl.UUID)) {
+		t.Fatalf("unexpected first link: %q", bundle.LinkItems[0].Link)
+	}
+
+	if bundle.LinkItems[1].NodeName != "tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
+		t.Fatalf("unexpected second item: %+v", bundle.LinkItems[1])
+	}
+	if bundle.LinkItems[1].InboundRemark != "Trojan-8443" || bundle.LinkItems[1].Port != 8443 || bundle.LinkItems[1].Link != bundle.Links[1] {
+		t.Fatalf("unexpected second item fields: %+v", bundle.LinkItems[1])
+	}
+}

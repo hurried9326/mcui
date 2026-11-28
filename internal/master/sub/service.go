@@ -21,10 +21,21 @@ func NewService(gdb *gorm.DB) *Service {
 	return &Service{db: gdb}
 }
 
+type ShareLinkItem struct {
+	NodeID        uint               `json:"nodeId"`
+	NodeName      string             `json:"nodeName"`
+	InboundID     uint               `json:"inboundId"`
+	InboundRemark string             `json:"inboundRemark"`
+	Protocol      proto.ProtocolType `json:"protocol"`
+	Port          int                `json:"port"`
+	Link          string             `json:"link"`
+}
+
 type SubscriptionBundle struct {
-	Client model.Client `json:"client"`
-	Links  []string     `json:"links"`
-	RawB64 string       `json:"rawBase64"`
+	Client    model.Client    `json:"client"`
+	Links     []string        `json:"links"`
+	LinkItems []ShareLinkItem `json:"linkItems"`
+	RawB64    string          `json:"rawBase64"`
 }
 
 func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
@@ -33,7 +44,11 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		return nil, err
 	}
 
-	bundle := &SubscriptionBundle{Client: cl, Links: []string{}}
+	bundle := &SubscriptionBundle{
+		Client:    cl,
+		Links:     []string{},
+		LinkItems: []ShareLinkItem{},
+	}
 	now := time.Now().UnixMilli()
 	if !cl.Enable || (cl.TotalBytes > 0 && cl.Up+cl.Down >= cl.TotalBytes) || (cl.ExpiryTime > 0 && now >= cl.ExpiryTime) {
 		return bundle, nil
@@ -85,6 +100,15 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		remark := fmt.Sprintf("%s-%s", ib.Remark, cl.Email)
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
 			bundle.Links = append(bundle.Links, uri)
+			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
+				NodeID:        node.ID,
+				NodeName:      node.Name,
+				InboundID:     ib.ID,
+				InboundRemark: ib.Remark,
+				Protocol:      ib.Protocol,
+				Port:          ib.Port,
+				Link:          uri,
+			})
 		}
 	}
 
