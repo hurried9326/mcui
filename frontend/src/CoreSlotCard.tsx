@@ -211,7 +211,7 @@ export default function CoreSlotCard({
                 <Button
                   size="small"
                   icon={<PoweroffOutlined />}
-                  disabled={!nodeOnline || slot.state === 'installing'}
+                  disabled={!nodeOnline}
                   loading={actionMutation.isPending}
                   onClick={() => actionMutation.mutate('stop')}
                 >
