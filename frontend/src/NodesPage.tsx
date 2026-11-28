@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -12,14 +12,17 @@ import {
   Modal,
   Popconfirm,
   Progress,
+  Segmented,
   Select,
   Space,
+  Spin,
   Tag,
   Tooltip,
   Typography,
   message,
 } from 'antd';
 import {
+  ApartmentOutlined,
   CloudDownloadOutlined,
   CodeOutlined,
   CopyOutlined,
@@ -28,21 +31,36 @@ import {
   PlusOutlined,
   PoweroffOutlined,
   ReloadOutlined,
+  SearchOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatSpeed, formatUptime, type NodeItem, type NodeWithEnroll } from './api';
+
+type StatusFilter = 'all' | 'online' | 'offline';
 
 export default function NodesPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { nodeId } = useParams<{ nodeId?: string }>();
+
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
   const [enrollModal, setEnrollModal] = useState<{ nodeName: string; token: string } | null>(null);
-  const [drawerNodeId, setDrawerNodeId] = useState<number | null>(null);
   const [selectedVer, setSelectedVer] = useState<string>('');
   const [logsModal, setLogsModal] = useState<{ open: boolean; lines: string[] }>({ open: false, lines: [] });
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
+
+  const parsedNodeId = useMemo(() => {
+    if (!nodeId) return null;
+    const n = Number(nodeId);
+    return Number.isInteger(n) && n > 0 ? n : -1;
+  }, [nodeId]);
+  const drawerOpen = parsedNodeId !== null;
 
   const { data: nodes = [], isLoading } = useQuery({
     queryKey: ['nodes'],
@@ -53,12 +71,32 @@ export default function NodesPage() {
   const { data: xrayVersions = [], isFetching: loadingVers } = useQuery({
     queryKey: ['core-versions', 'xray'],
     queryFn: () => apiRequest<string[]>('/api/cores/xray/versions'),
-    enabled: drawerNodeId !== null,
+    enabled: parsedNodeId !== null && parsedNodeId > 0,
     staleTime: 300_000,
   });
 
-  const activeNode = nodes.find((n) => n.id === drawerNodeId) ?? null;
+  const activeNode = useMemo(
+    () => (parsedNodeId && parsedNodeId > 0 ? nodes.find((n) => n.id === parsedNodeId) ?? null : null),
+    [nodes, parsedNodeId],
+  );
   const xraySlot = activeNode?.cores?.find((c) => c.coreType === 'xray');
+
+  const onlineCount = useMemo(() => nodes.filter((n) => n.online).length, [nodes]);
+  const filteredNodes = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return nodes.filter((n) => {
+      if (statusFilter === 'online' && !n.online) return false;
+      if (statusFilter === 'offline' && n.online) return false;
+      if (!q) return true;
+      return (
+        n.name.toLowerCase().includes(q) ||
+        (n.publicHost || '').toLowerCase().includes(q) ||
+        (n.publicIpv4 || '').toLowerCase().includes(q) ||
+        (n.hostname || '').toLowerCase().includes(q) ||
+        (n.remark || '').toLowerCase().includes(q)
+      );
+    });
+  }, [nodes, keyword, statusFilter]);
 
   const createMutation = useMutation({
     mutationFn: (values: { name: string; publicHost: string; remark: string }) =>
@@ -67,6 +105,7 @@ export default function NodesPage() {
       setCreateOpen(false);
       form.resetFields();
       qc.invalidateQueries({ queryKey: ['nodes'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       setEnrollModal({ nodeName: data.node.name, token: data.enrollToken });
     },
     onError: (e: Error) => message.error(e.message),
@@ -89,17 +128,18 @@ export default function NodesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => apiRequest(`/api/nodes/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      setDrawerNodeId(null);
+      navigate('/nodes', { replace: true });
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       message.success('节点已删除');
     },
     onError: (e: Error) => message.error(e.message),
   });
 
   const installCoreMutation = useMutation({
-    mutationFn: ({ nodeId, version }: { nodeId: number; version: string }) =>
-      apiRequest(`/api/nodes/${nodeId}/cores/install`, {
+    mutationFn: ({ targetId, version }: { targetId: number; version: string }) =>
+      apiRequest(`/api/nodes/${targetId}/cores/install`, {
         method: 'POST',
         body: JSON.stringify({ coreType: 'xray', version }),
       }),
@@ -111,8 +151,8 @@ export default function NodesPage() {
   });
 
   const coreActionMutation = useMutation({
-    mutationFn: ({ nodeId, action }: { nodeId: number; action: string }) =>
-      apiRequest(`/api/nodes/${nodeId}/cores/action`, {
+    mutationFn: ({ targetId, action }: { targetId: number; action: string }) =>
+      apiRequest(`/api/nodes/${targetId}/cores/action`, {
         method: 'POST',
         body: JSON.stringify({ coreType: 'xray', action }),
       }),
@@ -124,8 +164,8 @@ export default function NodesPage() {
   });
 
   const uninstallCoreMutation = useMutation({
-    mutationFn: (nodeId: number) =>
-      apiRequest(`/api/nodes/${nodeId}/cores/uninstall`, {
+    mutationFn: (targetId: number) =>
+      apiRequest(`/api/nodes/${targetId}/cores/uninstall`, {
         method: 'POST',
         body: JSON.stringify({ coreType: 'xray' }),
       }),
@@ -145,9 +185,9 @@ export default function NodesPage() {
     }
   };
 
-  const openLogs = async (nodeId: number) => {
+  const openLogs = async (targetId: number) => {
     try {
-      const lines = await apiRequest<string[]>(`/api/nodes/${nodeId}/cores/xray/logs?lines=200`);
+      const lines = await apiRequest<string[]>(`/api/nodes/${targetId}/cores/xray/logs?lines=200`);
       setLogsModal({ open: true, lines: lines ?? [] });
     } catch (e) {
       message.error(e instanceof Error ? e.message : '读取日志失败');
@@ -162,48 +202,91 @@ export default function NodesPage() {
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="mcui-page-header">
         <div>
-          <Typography.Title level={5} style={{ margin: 0 }}>
+          <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             节点与内核管理
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            先在节点裸装零端口 Agent，连接成功后再点击节点下发安装 Xray 内核
+            先部署零端口 Agent 建立反向连接，再按需为节点下发安装 Xray-core
           </Typography.Text>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-          添加节点
-        </Button>
+
+        <div className="mcui-filter-bar">
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索节点名 / IP / 备注"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ width: 210 }}
+          />
+          <Segmented
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as StatusFilter)}
+            options={[
+              { label: `全部 (${nodes.length})`, value: 'all' },
+              { label: `在线 (${onlineCount})`, value: 'online' },
+              { label: `离线 (${nodes.length - onlineCount})`, value: 'offline' },
+            ]}
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+            添加节点
+          </Button>
+        </div>
       </div>
 
       {nodes.length === 0 && !isLoading ? (
-        <Card>
+        <Card className="mcui-card">
           <Empty description="尚未添加任何节点">
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
               创建第一台节点
             </Button>
           </Empty>
         </Card>
+      ) : filteredNodes.length === 0 ? (
+        <Card className="mcui-card">
+          <Empty description="没有符合当前筛选条件的节点">
+            <Button
+              onClick={() => {
+                setKeyword('');
+                setStatusFilter('all');
+              }}
+            >
+              重置筛选
+            </Button>
+          </Empty>
+        </Card>
       ) : (
         <div className="node-grid">
-          {nodes.map((n) => {
+          {filteredNodes.map((n) => {
             const xray = n.cores?.find((c) => c.coreType === 'xray');
-            const memPct = n.memTotal > 0 ? Math.round((n.memUsed / n.memTotal) * 100) : 0;
+            const memPct = n.memTotal > 0 ? Math.min(100, Math.round((n.memUsed / n.memTotal) * 100)) : 0;
+            const cpuPct = Math.min(100, Math.round(n.cpuPercent));
             return (
               <Card
                 key={n.id}
+                className="mcui-node-card"
                 size="small"
                 hoverable
-                onClick={() => setDrawerNodeId(n.id)}
+                onClick={() => navigate(`/nodes/${n.id}`)}
                 title={
-                  <Space>
-                    <Badge status={n.online ? 'success' : 'default'} />
+                  <Space size={8}>
+                    <span className={`mcui-dot ${n.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
                     <span>{n.name}</span>
                     {n.configDirty && <Tag color="warning">待同步</Tag>}
                   </Space>
                 }
                 extra={
-                  <Space onClick={(e) => e.stopPropagation()}>
+                  <Space size={2} onClick={(e) => e.stopPropagation()}>
+                    <Tooltip title="查看该节点入站">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<ApartmentOutlined />}
+                        onClick={() => navigate(`/inbounds?node=${n.id}`)}
+                      />
+                    </Tooltip>
                     <Tooltip title="获取安装命令">
                       <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => rotateToken(n)} />
                     </Tooltip>
@@ -225,8 +308,8 @@ export default function NodesPage() {
                   </Space>
                 }
               >
-                <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
                     <Typography.Text type="secondary">出口地址</Typography.Text>
                     <span className="mono">{n.publicHost || n.publicIpv4 || '等待上报...'}</span>
                   </div>
@@ -246,19 +329,33 @@ export default function NodesPage() {
                     )}
                   </div>
 
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <Typography.Text type="secondary">CPU {n.cpuPercent.toFixed(1)}%</Typography.Text>
-                      <Typography.Text type="secondary">
-                        内存 {formatBytes(n.memUsed)} / {formatBytes(n.memTotal)} ({memPct}%)
-                      </Typography.Text>
+                  <div className="mcui-form-grid-2">
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                        <Typography.Text type="secondary">CPU</Typography.Text>
+                        <span className="mono">{n.cpuPercent.toFixed(1)}%</span>
+                      </div>
+                      <Progress percent={cpuPct} size="small" showInfo={false} />
                     </div>
-                    <Progress percent={Math.round(n.cpuPercent)} size="small" showInfo={false} />
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                        <Typography.Text type="secondary">内存</Typography.Text>
+                        <span className="mono">{memPct}%</span>
+                      </div>
+                      <Progress percent={memPct} size="small" showInfo={false} strokeColor="#10b981" />
+                    </div>
                   </div>
 
                   <div
                     className="mono"
-                    style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, opacity: 0.85 }}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 12,
+                      paddingTop: 6,
+                      borderTop: '1px solid var(--mcui-border)',
+                      color: 'var(--mcui-text-secondary)',
+                    }}
                   >
                     <span>↑ {formatSpeed(n.netUpRate)}</span>
                     <span>↓ {formatSpeed(n.netDownRate)}</span>
@@ -291,7 +388,7 @@ export default function NodesPage() {
             <Input placeholder="例如: hk1.example.com 或 203.0.113.8" />
           </Form.Item>
           <Form.Item name="remark" label="备注">
-            <Input placeholder="机房/带宽备注" />
+            <Input placeholder="机房 / 带宽备注" />
           </Form.Item>
         </Form>
       </Modal>
@@ -350,12 +447,12 @@ export default function NodesPage() {
           />
           <div className="code-box mono">{enrollModal ? buildInstallCmd(enrollModal.token) : ''}</div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            注：该注册令牌为一次性有效（24小时内），首次握手后自动换取持久化节点凭证。
+            注：该注册令牌为一次性有效（24 小时内），首次握手后自动换取持久化节点凭证。
           </Typography.Text>
         </Space>
       </Modal>
 
-      {/* Node Detail & Core Slots Drawer */}
+      {/* Node Detail & Core Slots Drawer (synced with /nodes/:nodeId) */}
       <Drawer
         title={
           activeNode ? (
@@ -369,11 +466,18 @@ export default function NodesPage() {
           )
         }
         size="large"
-        open={!!activeNode}
-        onClose={() => setDrawerNodeId(null)}
+        open={drawerOpen}
+        onClose={() => navigate('/nodes')}
         extra={
           activeNode && (
-            <Space>
+            <Space wrap>
+              <Button
+                size="small"
+                icon={<ApartmentOutlined />}
+                onClick={() => navigate(`/inbounds?node=${activeNode.id}`)}
+              >
+                入站列表
+              </Button>
               <Button
                 size="small"
                 icon={<SyncOutlined />}
@@ -383,7 +487,7 @@ export default function NodesPage() {
                     .catch((e: Error) => message.error(e.message))
                 }
               >
-                强制同步配置
+                强制同步
               </Button>
               <Popconfirm title="确认删除该节点及其关联入站？" onConfirm={() => deleteMutation.mutate(activeNode.id)}>
                 <Button size="small" danger icon={<DeleteOutlined />}>
@@ -394,7 +498,19 @@ export default function NodesPage() {
           )
         }
       >
-        {activeNode && (
+        {!activeNode ? (
+          isLoading ? (
+            <div style={{ padding: 48, textAlign: 'center' }}>
+              <Spin />
+            </div>
+          ) : (
+            <Empty description="未找到该节点，可能已被删除或路径无效">
+              <Button type="primary" onClick={() => navigate('/nodes', { replace: true })}>
+                返回节点列表
+              </Button>
+            </Empty>
+          )
+        ) : (
           <Space orientation="vertical" size={20} style={{ width: '100%' }}>
             <Descriptions size="small" bordered column={2}>
               <Descriptions.Item label="主机名">{activeNode.hostname || '-'}</Descriptions.Item>
@@ -403,11 +519,18 @@ export default function NodesPage() {
               </Descriptions.Item>
               <Descriptions.Item label="公网 IPv4">{activeNode.publicIpv4 || '-'}</Descriptions.Item>
               <Descriptions.Item label="连接地址">{activeNode.publicHost || '自动使用公网 IP'}</Descriptions.Item>
+              <Descriptions.Item label="内存占用">
+                {activeNode.memTotal > 0
+                  ? `${formatBytes(activeNode.memUsed)} / ${formatBytes(activeNode.memTotal)}`
+                  : '-'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Agent 版本">{activeNode.agentVersion || '-'}</Descriptions.Item>
               <Descriptions.Item label="累计上行">{formatBytes(activeNode.netUpTotal)}</Descriptions.Item>
               <Descriptions.Item label="累计下行">{formatBytes(activeNode.netDownTotal)}</Descriptions.Item>
             </Descriptions>
 
             <Card
+              className="mcui-card"
               size="small"
               title="内核插槽 (Core Slots) — Xray-core"
               extra={
@@ -446,7 +569,7 @@ export default function NodesPage() {
                         size="small"
                         icon={<ReloadOutlined />}
                         loading={coreActionMutation.isPending}
-                        onClick={() => coreActionMutation.mutate({ nodeId: activeNode.id, action: 'restart' })}
+                        onClick={() => coreActionMutation.mutate({ targetId: activeNode.id, action: 'restart' })}
                       >
                         重启
                       </Button>
@@ -454,7 +577,7 @@ export default function NodesPage() {
                         <Button
                           size="small"
                           icon={<PoweroffOutlined />}
-                          onClick={() => coreActionMutation.mutate({ nodeId: activeNode.id, action: 'stop' })}
+                          onClick={() => coreActionMutation.mutate({ targetId: activeNode.id, action: 'stop' })}
                         >
                           停止
                         </Button>
@@ -487,7 +610,7 @@ export default function NodesPage() {
                     loading={installCoreMutation.isPending}
                     onClick={() =>
                       installCoreMutation.mutate({
-                        nodeId: activeNode.id,
+                        targetId: activeNode.id,
                         version: selectedVer || xrayVersions[0] || 'latest',
                       })
                     }

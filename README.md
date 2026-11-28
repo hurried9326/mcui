@@ -8,7 +8,7 @@
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放任何额外管理端口，天然穿透 NAT 与防火墙。
 - **按需安装 Core**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面一键下发指定版本 `Xray-core` 安装指令（自动校验 SHA-256 与冒烟测试），随后再配置入站节点。
 - **全局客户端跨节点绑定**：对齐 `3x-ui` 多节点体验，客户端仅在 Master 定义一次，自由勾选绑定多台节点的入站，统一统计配额/到期时间并生成单一聚合订阅链接（`/sub/{subId}`）。
-- **现代轻量前端**：React 19 + Ant Design 6 + TanStack Query + TypeScript，支持亮/暗色模式与 WebSocket 实时状态推送。
+- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送，以及标准路径路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`），支持浏览器前进/后退与刷新直达；入站页支持按节点折叠搜索筛选以适配大规模 Agent 集群。
 - **平滑的节点 CPU 状态**：Agent 对至少间隔 3 秒的 CPU 采样按 12 秒时间常数做指数平滑；首次采集建立基线，下一次有效采样后显示使用率。概览与节点页面显示同一上报值，Agent 重启后重新建立基线。
 
 ## 构建与测试
@@ -59,8 +59,8 @@ docker compose logs -f master
 ./bin/mcui-master -addr :2053 -db ./data/mcui.db -bin-dir ./bin
 ```
 
-登录面板后：
-1. 在 **「节点与内核」** 点击「添加节点」，复制生成的一键命令到节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
-2. 点击在线节点打开详情抽屉，选择官方版本点击 **「下发安装 Xray」**。
-3. 在 **「入站管理」** 为该节点创建 VLESS-Reality / Trojan / VMess / Shadowsocks 入站。
-4. 在 **「全局客户端」** 创建客户并勾选任意节点的入站，一键复制聚合订阅链接或二维码。
+登录面板后（侧栏或直接访问对应页面路径）：
+1. 在 **「节点与内核」**（`/nodes`）点击「添加节点」，复制生成的一键命令到节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
+2. 点击在线节点（跳转至 `/nodes/:id`）打开详情抽屉，选择官方版本点击 **「下发安装 Xray」**。
+3. 在 **「入站管理」**（`/inbounds`，支持通过折叠下拉菜单按节点搜索过滤并同步 `?node=` 参数）为该节点创建 VLESS-Reality / Trojan / VMess / Shadowsocks 入站。
+4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。

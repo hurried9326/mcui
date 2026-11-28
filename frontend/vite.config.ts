@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
+  base: '/',
   plugins: [react()],
   build: {
     outDir: '../internal/master/dist',
@@ -16,6 +17,10 @@ export default defineConfig({
         ws: true,
       },
       '/sub': {
+        target: 'http://127.0.0.1:2053',
+        changeOrigin: true,
+      },
+      '/dl': {
         target: 'http://127.0.0.1:2053',
         changeOrigin: true,
       },

@@ -8,17 +8,25 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
-  Segmented,
   Select,
   Space,
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  ClusterOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  KeyOutlined,
+  PlusOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, formatBytes, type InboundItem, type NodeItem, type ProtocolType } from './api';
 
 interface InboundFormValues {
@@ -45,9 +53,23 @@ interface InboundFormValues {
   realityShortId?: string;
 }
 
+interface NodeFilterOption {
+  value: number;
+  label: string;
+  searchText: string;
+  online: boolean;
+  host?: string;
+  isAll: boolean;
+  count: number;
+}
+
 export default function InboundsPage() {
   const qc = useQueryClient();
-  const [filterNode, setFilterNode] = useState<number>(0);
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [keyword, setKeyword] = useState('');
+  const [protocolFilter, setProtocolFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InboundItem | null>(null);
   const [form] = Form.useForm<InboundFormValues>();
@@ -55,6 +77,21 @@ export default function InboundsPage() {
   const protocol = Form.useWatch('protocol', form) ?? 'vless';
   const network = Form.useWatch('network', form) ?? 'tcp';
   const security = Form.useWatch('security', form) ?? 'reality';
+
+  const filterNode = useMemo(() => {
+    const raw = Number(searchParams.get('node') || '0');
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }, [searchParams]);
+
+  const updateFilterNode = (nextNodeId: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextNodeId > 0) {
+      next.set('node', String(nextNodeId));
+    } else {
+      next.delete('node');
+    }
+    setSearchParams(next);
+  };
 
   const { data: nodes = [] } = useQuery({
     queryKey: ['nodes'],
@@ -72,10 +109,61 @@ export default function InboundsPage() {
     [nodes],
   );
 
-  const filtered = useMemo(
-    () => (filterNode === 0 ? inbounds : inbounds.filter((i) => i.nodeId === filterNode)),
-    [inbounds, filterNode],
-  );
+  const inboundCountByNode = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const ib of inbounds) {
+      counts.set(ib.nodeId, (counts.get(ib.nodeId) ?? 0) + 1);
+    }
+    return counts;
+  }, [inbounds]);
+
+  const nodeFilterOptions = useMemo<NodeFilterOption[]>(() => {
+    const opts: NodeFilterOption[] = [
+      {
+        value: 0,
+        label: `全部节点 (${inbounds.length})`,
+        searchText: '全部节点 all',
+        online: true,
+        isAll: true,
+        count: inbounds.length,
+      },
+      ...nodes.map((n) => ({
+        value: n.id,
+        label: n.name,
+        searchText: `${n.name} ${n.publicHost || ''} ${n.publicIpv4 || ''} ${n.remark || ''}`.toLowerCase(),
+        online: n.online,
+        host: n.publicHost || n.publicIpv4 || '',
+        isAll: false,
+        count: inboundCountByNode.get(n.id) ?? 0,
+      })),
+    ];
+    if (filterNode > 0 && !nodes.some((n) => n.id === filterNode)) {
+      opts.push({
+        value: filterNode,
+        label: `节点 #${filterNode}`,
+        searchText: String(filterNode),
+        online: false,
+        isAll: false,
+        count: inboundCountByNode.get(filterNode) ?? 0,
+      });
+    }
+    return opts;
+  }, [nodes, inbounds.length, inboundCountByNode, filterNode]);
+
+  const filtered = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return inbounds.filter((ib) => {
+      if (filterNode !== 0 && ib.nodeId !== filterNode) return false;
+      if (protocolFilter !== 'all' && ib.protocol !== protocolFilter) return false;
+      if (!q) return true;
+      return (
+        ib.remark.toLowerCase().includes(q) ||
+        (ib.nodeName || '').toLowerCase().includes(q) ||
+        String(ib.port).includes(q) ||
+        ib.protocol.toLowerCase().includes(q)
+      );
+    });
+  }, [inbounds, filterNode, protocolFilter, keyword]);
 
   const saveMutation = useMutation({
     mutationFn: async (v: InboundFormValues) => {
@@ -146,6 +234,7 @@ export default function InboundsPage() {
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['nodes'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       message.success(editing ? '入站已更新并下发' : '入站已创建并启动 Xray');
     },
     onError: (e: Error) => message.error(e.message),
@@ -156,6 +245,7 @@ export default function InboundsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['clients'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       message.success('入站已删除');
     },
     onError: (e: Error) => message.error(e.message),
@@ -180,8 +270,10 @@ export default function InboundsPage() {
   const openCreate = async () => {
     setEditing(null);
     form.resetFields();
+    const defaultNode =
+      filterNode > 0 && xrayReadyNodes.some((n) => n.id === filterNode) ? filterNode : xrayReadyNodes[0]?.id;
     form.setFieldsValue({
-      nodeId: xrayReadyNodes[0]?.id,
+      nodeId: defaultNode,
       protocol: 'vless',
       listen: '0.0.0.0',
       port: Math.floor(10000 + Math.random() * 45000),
@@ -237,23 +329,77 @@ export default function InboundsPage() {
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <Space wrap>
-          <Typography.Title level={5} style={{ margin: 0 }}>
+      <div className="mcui-page-header">
+        <div>
+          <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             入站列表
           </Typography.Title>
-          <Segmented
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+            按节点折叠筛选并集中编排 Xray 入站配置，变更自动同步至在线 Agent
+          </Typography.Text>
+        </div>
+
+        <div className="mcui-filter-bar">
+          <Select<number, NodeFilterOption>
+            showSearch
+            allowClear
             value={filterNode}
-            onChange={(v) => setFilterNode(Number(v))}
+            onChange={(val) => updateFilterNode(val ?? 0)}
+            onClear={() => updateFilterNode(0)}
+            suffixIcon={<ClusterOutlined />}
+            placeholder="筛选所属节点"
+            style={{ minWidth: 230, maxWidth: 300 }}
+            filterOption={(input, option) =>
+              (option?.searchText ?? '').includes(input.trim().toLowerCase())
+            }
+            options={nodeFilterOptions}
+            optionRender={(option) => {
+              const data = option.data;
+              return (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <Space size={8} style={{ minWidth: 0 }}>
+                    {!data.isAll && (
+                      <span className={`mcui-dot ${data.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
+                    )}
+                    <span style={{ fontWeight: data.isAll ? 600 : 500 }}>{data.label}</span>
+                    {data.host && (
+                      <Typography.Text type="secondary" className="mono" style={{ fontSize: 11.5 }}>
+                        {data.host}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                  <Tag style={{ marginInlineEnd: 0 }}>{data.count}</Tag>
+                </div>
+              );
+            }}
+          />
+
+          <Select
+            value={protocolFilter}
+            onChange={setProtocolFilter}
+            style={{ width: 136 }}
             options={[
-              { label: '全部节点', value: 0 },
-              ...nodes.map((n) => ({ label: n.name, value: n.id })),
+              { label: '全部协议', value: 'all' },
+              { label: 'VLESS', value: 'vless' },
+              { label: 'Trojan', value: 'trojan' },
+              { label: 'VMess', value: 'vmess' },
+              { label: 'Shadowsocks', value: 'shadowsocks' },
             ]}
           />
-        </Space>
-        <Button type="primary" icon={<PlusOutlined />} disabled={xrayReadyNodes.length === 0} onClick={openCreate}>
-          新建入站
-        </Button>
+
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索备注 / 端口"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ width: 175 }}
+          />
+
+          <Button type="primary" icon={<PlusOutlined />} disabled={xrayReadyNodes.length === 0} onClick={openCreate}>
+            新建入站
+          </Button>
+        </div>
       </div>
 
       {xrayReadyNodes.length === 0 && (
@@ -264,27 +410,38 @@ export default function InboundsPage() {
         />
       )}
 
-      <Card size="small">
+      <Card className="mcui-card" size="small">
         <Table
           rowKey="id"
           size="small"
           loading={isLoading}
           dataSource={filtered}
+          scroll={{ x: 820 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
               title: '状态',
-              width: 70,
+              width: 72,
               render: (_, r) => <Tag color={r.enable ? 'success' : 'default'}>{r.enable ? '启用' : '停用'}</Tag>,
             },
             {
               title: '所属节点',
               dataIndex: 'nodeName',
-              render: (v, r) => <Tag color="blue">{v || `#${r.nodeId}`}</Tag>,
+              render: (v, r) => (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0 }}
+                  onClick={() => navigate(`/nodes/${r.nodeId}`)}
+                >
+                  {v || `#${r.nodeId}`}
+                </Button>
+              ),
             },
             {
               title: '备注',
               dataIndex: 'remark',
+              ellipsis: true,
               render: (v) => <span style={{ fontWeight: 600 }}>{v}</span>,
             },
             {
@@ -300,7 +457,7 @@ export default function InboundsPage() {
                   // ignore
                 }
                 return (
-                  <Space size={4}>
+                  <Space size={4} wrap>
                     <Tag>{r.coreType.toUpperCase()}</Tag>
                     <Tag color="geekblue">{r.protocol.toUpperCase()}</Tag>
                     <Tag>{net}</Tag>
@@ -312,7 +469,7 @@ export default function InboundsPage() {
             {
               title: '监听端口',
               render: (_, r) => (
-                <span className="mono">
+                <span className="mono" style={{ fontSize: 12.5 }}>
                   {r.listen}:{r.port}
                 </span>
               ),
@@ -320,6 +477,7 @@ export default function InboundsPage() {
             {
               title: '绑定客户数',
               dataIndex: 'clientCount',
+              width: 96,
               render: (v) => <Tag>{v ?? 0} 人</Tag>,
             },
             {
@@ -332,10 +490,13 @@ export default function InboundsPage() {
             },
             {
               title: '操作',
-              width: 110,
+              width: 96,
+              align: 'right',
               render: (_, r) => (
-                <Space>
-                  <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
+                <Space size={2}>
+                  <Tooltip title="编辑入站">
+                    <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
+                  </Tooltip>
                   <Popconfirm title="确认删除此入站？" onConfirm={() => deleteMutation.mutate(r.id)}>
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                   </Popconfirm>
@@ -352,43 +513,47 @@ export default function InboundsPage() {
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={saveMutation.isPending}
-        width={620}
+        width={640}
       >
         <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <Form.Item name="nodeId" label="目标节点 (已装 Xray)" rules={[{ required: true }]}>
-              <Select
-                options={xrayReadyNodes.map((n) => ({
-                  label: `${n.name} (${n.publicHost || n.publicIpv4 || '无地址'})`,
-                  value: n.id,
-                }))}
-              />
-            </Form.Item>
-            <Form.Item name="remark" label="入站备注" rules={[{ required: true, message: '请输入备注' }]}>
-              <Input placeholder="例如: HK-Reality-主力" />
-            </Form.Item>
-          </div>
+          <div className="mcui-form-section">
+            <div className="mcui-form-grid-2">
+              <Form.Item name="nodeId" label="目标节点 (已装 Xray)" rules={[{ required: true }]}>
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  options={xrayReadyNodes.map((n) => ({
+                    label: `${n.name} (${n.publicHost || n.publicIpv4 || '无地址'})`,
+                    value: n.id,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item name="remark" label="入站备注" rules={[{ required: true, message: '请输入备注' }]}>
+                <Input placeholder="例如: HK-Reality-主力" />
+              </Form.Item>
+            </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 90px', gap: 12 }}>
-            <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
-              <Select
-                options={[
-                  { label: 'VLESS', value: 'vless' },
-                  { label: 'Trojan', value: 'trojan' },
-                  { label: 'VMess', value: 'vmess' },
-                  { label: 'Shadowsocks', value: 'shadowsocks' },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item name="listen" label="监听 IP">
-              <Input placeholder="0.0.0.0" />
-            </Form.Item>
-            <Form.Item name="port" label="端口" rules={[{ required: true }]}>
-              <InputNumber min={1} max={65535} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="enable" label="启用" valuePropName="checked">
-              <Switch />
-            </Form.Item>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 84px', gap: 12 }}>
+              <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { label: 'VLESS', value: 'vless' },
+                    { label: 'Trojan', value: 'trojan' },
+                    { label: 'VMess', value: 'vmess' },
+                    { label: 'Shadowsocks', value: 'shadowsocks' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="listen" label="监听 IP">
+                <Input placeholder="0.0.0.0" />
+              </Form.Item>
+              <Form.Item name="port" label="端口" rules={[{ required: true }]}>
+                <InputNumber min={1} max={65535} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="enable" label="启用" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            </div>
           </div>
 
           {protocol === 'shadowsocks' ? (
@@ -402,7 +567,7 @@ export default function InboundsPage() {
               />
             </Form.Item>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mcui-form-grid-2">
               <Form.Item name="network" label="传输层 (Network)">
                 <Select
                   options={[
@@ -426,7 +591,7 @@ export default function InboundsPage() {
           )}
 
           {protocol !== 'shadowsocks' && network === 'ws' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mcui-form-grid-2">
               <Form.Item name="wsPath" label="WebSocket Path">
                 <Input placeholder="/ws" />
               </Form.Item>
@@ -458,7 +623,7 @@ export default function InboundsPage() {
                 </Button>
               }
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="mcui-form-grid-2">
                 <Form.Item name="realityDest" label="回落目标 (Dest)" rules={[{ required: true }]}>
                   <Input placeholder="www.microsoft.com:443" />
                 </Form.Item>
@@ -485,7 +650,7 @@ export default function InboundsPage() {
               <Form.Item name="tlsServerName" label="SNI 域名">
                 <Input placeholder="node.example.com" />
               </Form.Item>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="mcui-form-grid-2">
                 <Form.Item name="tlsCertFile" label="证书路径 (fullchain.pem)">
                   <Input placeholder="/etc/ssl/certs/node.pem" />
                 </Form.Item>
