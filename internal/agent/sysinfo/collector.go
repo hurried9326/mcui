@@ -3,6 +3,7 @@ package sysinfo
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"runtime"
@@ -20,6 +21,10 @@ import (
 
 type Collector struct {
 	mu          sync.Mutex
+	cpuSample   cpu.TimesStat
+	cpuSampleAt time.Time
+	cpuPercent  float64
+	cpuReady    bool
 	lastSample  time.Time
 	lastBytesUp uint64
 	lastBytesDn uint64
@@ -35,11 +40,7 @@ func NewCollector() *Collector {
 func (c *Collector) Collect(ctx context.Context) proto.SystemMetrics {
 	hostname, _ := os.Hostname()
 	cores, _ := cpu.Counts(true)
-	pcts, _ := cpu.PercentWithContext(ctx, 0, false)
-	var cpuPct float64
-	if len(pcts) > 0 {
-		cpuPct = pcts[0]
-	}
+	cpuPct := c.collectCPU(ctx)
 
 	var memUsed, memTotal uint64
 	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil && vm != nil {
@@ -103,6 +104,57 @@ func (c *Collector) Collect(ctx context.Context) proto.SystemMetrics {
 		NetDownTotal: totalDown,
 		Uptime:       uptime,
 	}
+}
+
+// collectCPU keeps the sampling baseline independent of other collectors and
+// ignores rapid reports, which would otherwise measure a very short interval.
+func (c *Collector) collectCPU(ctx context.Context) float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	if !c.shouldSampleCPU(now) {
+		return c.cpuPercent
+	}
+	times, err := cpu.TimesWithContext(ctx, false)
+	if err != nil || len(times) == 0 {
+		return c.cpuPercent
+	}
+	return c.updateCPU(times[0], now)
+}
+
+func (c *Collector) shouldSampleCPU(now time.Time) bool {
+	return c.cpuSampleAt.IsZero() || now.Sub(c.cpuSampleAt) >= 3*time.Second
+}
+
+// updateCPU must be called with c.mu held. The exponential average uses
+// elapsed time so irregular report intervals have a consistent effect.
+func (c *Collector) updateCPU(sample cpu.TimesStat, now time.Time) float64 {
+	if !c.cpuSampleAt.IsZero() {
+		oldTotal, oldBusy := cpuTotals(c.cpuSample)
+		newTotal, newBusy := cpuTotals(sample)
+		total, busy := newTotal-oldTotal, newBusy-oldBusy
+		if total > 0 && busy >= 0 {
+			percent := math.Max(0, math.Min(100, busy/total*100))
+			if c.cpuReady {
+				weight := 1 - math.Exp(-now.Sub(c.cpuSampleAt).Seconds()/12)
+				c.cpuPercent += weight * (percent - c.cpuPercent)
+			} else {
+				c.cpuPercent = percent
+				c.cpuReady = true
+			}
+		}
+	}
+	c.cpuSample, c.cpuSampleAt = sample, now
+	return c.cpuPercent
+}
+
+func cpuTotals(t cpu.TimesStat) (total, busy float64) {
+	total = t.User + t.System + t.Idle + t.Nice + t.Iowait + t.Irq + t.Softirq + t.Steal + t.Guest + t.GuestNice
+	if runtime.GOOS == "linux" {
+		total -= t.Guest + t.GuestNice // Linux already includes guest time in user/nice.
+	}
+	return total, total - t.Idle - t.Iowait
 }
 
 func (c *Collector) resolvePublicIPs(ctx context.Context) (string, string) {
