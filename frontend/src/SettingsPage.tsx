@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Card, Form, Input, Space, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Form, Input, Space, Typography, message } from 'antd';
+import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { apiRequest, type User } from './api';
 
 interface SettingsPageProps {
@@ -28,35 +29,70 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
   };
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 520 }}>
-      <Typography.Title level={5} style={{ margin: 0 }}>
-        面板安全设置
-      </Typography.Title>
+    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 620 }}>
+      <div className="mcui-page-header">
+        <div>
+          <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
+            面板安全设置
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+            管理主控面板登录账号与密码，修改后所有旧会话将立即失效
+          </Typography.Text>
+        </div>
+      </div>
 
-      <Card size="small" title="修改管理员账号与密码">
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={{ newUsername: user.username }}
-          onFinish={onFinish}
-        >
-          <Form.Item name="newUsername" label="管理员用户名" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true }]}>
-            <Input.Password />
-          </Form.Item>
-          <Form.Item
-            name="newPassword"
-            label="新密码 (至少 6 位)"
-            rules={[{ required: true }, { min: 6, message: '密码至少 6 位' }]}
+      <Card className="mcui-card" size="small" title="当前管理员信息">
+        <Descriptions size="small" column={2}>
+          <Descriptions.Item label="账号 ID">#{user.id}</Descriptions.Item>
+          <Descriptions.Item label="当前用户名">
+            <Typography.Text strong>{user.username}</Typography.Text>
+          </Descriptions.Item>
+        </Descriptions>
+      </Card>
+
+      <Card
+        className="mcui-card"
+        size="small"
+        title={
+          <Space size={8}>
+            <SafetyCertificateOutlined />
+            <span>修改管理员账号与密码</span>
+          </Space>
+        }
+      >
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          <Alert
+            type="info"
+            showIcon
+            title="提交后系统会签发新的凭据哈希并吊销当前 Cookie 会话，你需要使用新密码重新登录。"
+          />
+          <Form
+            form={form}
+            layout="vertical"
+            initialValues={{ newUsername: user.username }}
+            onFinish={onFinish}
           >
-            <Input.Password />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={loading}>
-            保存并吊销旧会话
-          </Button>
-        </Form>
+            <Form.Item name="newUsername" label="管理员用户名" rules={[{ required: true, message: '请输入管理员用户名' }]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: '请输入当前密码' }]}>
+              <Input.Password />
+            </Form.Item>
+            <Form.Item
+              name="newPassword"
+              label="新密码 (至少 6 位)"
+              rules={[
+                { required: true, message: '请输入新密码' },
+                { min: 6, message: '密码至少 6 位' },
+              ]}
+            >
+              <Input.Password />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" loading={loading}>
+              保存并吊销旧会话
+            </Button>
+          </Form>
+        </Space>
       </Card>
     </Space>
   );

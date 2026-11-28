@@ -69,5 +69,6 @@ flowchart TD
 - **复杂度**：⭐⭐⭐⭐
 - **依赖**：Phase 5（REST API 与 WebSocket 事件流）
 - **核心交付**：
-  - 对标 `3x-ui` 最新技术栈（React 19 + Ant Design 6 + Vite + TanStack Query + TypeScript），支持亮/暗色主题切换。
-  - 五大核心视图：**概览仪表盘**、**节点与内核插槽管理**、**入站管理**、**全局客户与多节点入站绑定**、**系统设置**。
+  - 对标 `3x-ui` 最新技术栈（React 19 + Ant Design 6 + React Router + Vite + TanStack Query + TypeScript），支持亮/暗色主题切换、中文语言包与自适应桌面/移动端导航布局。
+  - **路径化 SPA 路由**：拆分独立视图路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`、`/login`），配合后端 `spaHandler` 保障浏览器前进/后退、刷新直达与资源缓存策略。
+  - **五大核心视图与多节点体验优化**：**概览仪表盘**、**节点与内核插槽管理**（搜索与在线状态过滤、详情抽屉 URL 同步）、**入站管理**（支持折叠可搜索节点菜单及 `?node=` 参数同步，适配多 Agent 场景）、**全局客户与多节点入站绑定**（支持入站列表折叠聚合与搜索）、**系统设置**。

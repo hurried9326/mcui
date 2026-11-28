@@ -1,16 +1,34 @@
-import { useEffect, useState } from 'react';
-import { Button, ConfigProvider, Layout, Menu, Space, Spin, Tooltip, Typography, theme } from 'antd';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  Button,
+  ConfigProvider,
+  Drawer,
+  Grid,
+  Layout,
+  Menu,
+  Result,
+  Space,
+  Spin,
+  Tooltip,
+  Typography,
+  theme,
+} from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import {
   ApartmentOutlined,
   ClusterOutlined,
   DashboardOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
+  MenuOutlined,
+  MenuUnfoldOutlined,
   MoonOutlined,
   SettingOutlined,
   SunOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, type NodeItem, type User } from './api';
 import LoginView from './LoginView';
 import OverviewPage from './OverviewPage';
@@ -19,22 +37,112 @@ import InboundsPage from './InboundsPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
 
-type TabKey = 'overview' | 'nodes' | 'inbounds' | 'clients' | 'settings';
+interface NavRouteMeta {
+  key: string;
+  path: string;
+  label: string;
+  subtitle: string;
+  icon: ReactNode;
+}
+
+const NAV_ROUTES: NavRouteMeta[] = [
+  {
+    key: '/overview',
+    path: '/overview',
+    label: '概览监控',
+    subtitle: '全网节点运行状态与实时流量分布',
+    icon: <DashboardOutlined />,
+  },
+  {
+    key: '/nodes',
+    path: '/nodes',
+    label: '节点与内核',
+    subtitle: '零端口 Agent 接入与 Xray 内核生命周期',
+    icon: <ClusterOutlined />,
+  },
+  {
+    key: '/inbounds',
+    path: '/inbounds',
+    label: '入站管理',
+    subtitle: '跨节点集中编排与实时配置下发',
+    icon: <ApartmentOutlined />,
+  },
+  {
+    key: '/clients',
+    path: '/clients',
+    label: '全局客户端',
+    subtitle: '一次定义账号、跨节点绑定与聚合订阅',
+    icon: <TeamOutlined />,
+  },
+  {
+    key: '/settings',
+    path: '/settings',
+    label: '系统设置',
+    subtitle: '管理员凭据与面板安全控制',
+    icon: <SettingOutlined />,
+  },
+];
+
+function safeRedirectTarget(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/overview';
+  if (raw === '/' || raw.startsWith('/login')) return '/overview';
+  return raw;
+}
+
+function resolveNavKey(pathname: string): string {
+  if (pathname === '/' || pathname.startsWith('/overview')) return '/overview';
+  if (pathname.startsWith('/nodes')) return '/nodes';
+  if (pathname.startsWith('/inbounds')) return '/inbounds';
+  if (pathname.startsWith('/clients')) return '/clients';
+  if (pathname.startsWith('/settings')) return '/settings';
+  return '';
+}
+
+function isModifiedClick(event: MouseEvent): boolean {
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
+}
 
 export default function App() {
   const qc = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const screens = Grid.useBreakpoint();
+  const isMobile = screens.md === false;
+
   const [isDark, setIsDark] = useState<boolean>(() => {
     const saved = localStorage.getItem('mcui-theme');
     if (saved) return saved === 'dark';
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [siderCollapsed, setSiderCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
+  const [wsConnected, setWsConnected] = useState(false);
+
+  const activeNavKey = resolveNavKey(location.pathname);
+  const activeRouteMeta = useMemo(
+    () => NAV_ROUTES.find((r) => r.key === activeNavKey),
+    [activeNavKey],
+  );
 
   useEffect(() => {
     localStorage.setItem('mcui-theme', isDark ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
   }, [isDark]);
+
+  useEffect(() => {
+    if (!user) {
+      document.title = '登录 · MCUI 控制面板';
+      return;
+    }
+    document.title = activeRouteMeta ? `${activeRouteMeta.label} · MCUI` : 'MCUI 控制面板';
+  }, [user, activeRouteMeta]);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     apiRequest<User>('/api/auth/me')
@@ -47,9 +155,12 @@ export default function App() {
     return () => window.removeEventListener('mcui:unauthorized', onUnauth);
   }, []);
 
-  // Realtime WebSocket bridge (mirrors 3x-ui's websocketBridge.ts pattern)
+  // Realtime WebSocket bridge for live node telemetry updates
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setWsConnected(false);
+      return;
+    }
     let closed = false;
     let ws: WebSocket | null = null;
     let retryTimer: number | undefined;
@@ -58,6 +169,9 @@ export default function App() {
       if (closed) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/api/ws`);
+      ws.onopen = () => {
+        if (!closed) setWsConnected(true);
+      };
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data) as { type: string; data: NodeItem };
@@ -70,6 +184,9 @@ export default function App() {
               next[idx] = msg.data;
               return next;
             });
+            if (msg.type === 'node.online' || msg.type === 'node.offline') {
+              qc.invalidateQueries({ queryKey: ['overview'] });
+            }
           }
         } catch {
           // ignore non-json frames
@@ -77,6 +194,7 @@ export default function App() {
       };
       ws.onclose = () => {
         if (!closed) {
+          setWsConnected(false);
           retryTimer = window.setTimeout(connect, 3000);
         }
       };
@@ -85,6 +203,7 @@ export default function App() {
     connect();
     return () => {
       closed = true;
+      setWsConnected(false);
       if (retryTimer) window.clearTimeout(retryTimer);
       ws?.close();
     };
@@ -94,16 +213,118 @@ export default function App() {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
     qc.clear();
+    navigate('/login', { replace: true });
   };
+
+  const menuItems = useMemo(
+    () =>
+      NAV_ROUTES.map((item) => ({
+        key: item.key,
+        icon: item.icon,
+        label: (
+          <Link
+            to={item.path}
+            onClick={(e) => {
+              if (!isModifiedClick(e)) e.preventDefault();
+            }}
+          >
+            {item.label}
+          </Link>
+        ),
+      })),
+    [],
+  );
+
+  const renderNavBrand = (collapsed: boolean) => (
+    <Link
+      to="/overview"
+      style={{
+        height: 58,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: collapsed ? 'center' : 'flex-start',
+        gap: 10,
+        padding: collapsed ? '0 12px' : '0 18px',
+        borderBottom: '1px solid var(--mcui-border)',
+        textDecoration: 'none',
+        color: 'inherit',
+      }}
+    >
+      <div
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 8,
+          background: 'linear-gradient(135deg, #2563eb, #0ea5e9)',
+          color: '#fff',
+          fontWeight: 700,
+          fontSize: 15,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          boxShadow: '0 4px 12px -4px rgba(37, 99, 235, 0.55)',
+        }}
+      >
+        M
+      </div>
+      {!collapsed && (
+        <div style={{ lineHeight: 1.15, overflow: 'hidden' }}>
+          <Typography.Text strong style={{ fontSize: 15, letterSpacing: 0.3, display: 'block' }}>
+            MCUI
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+            Multi-Core Panel
+          </Typography.Text>
+        </div>
+      )}
+    </Link>
+  );
+
+  const renderMenu = () => (
+    <Menu
+      className="mcui-nav-menu"
+      mode="inline"
+      selectedKeys={activeNavKey ? [activeNavKey] : []}
+      onClick={({ key, domEvent }) => {
+        if (isModifiedClick(domEvent as MouseEvent)) return;
+        navigate(key);
+        setMobileMenuOpen(false);
+      }}
+      style={{ borderInlineEnd: 'none', background: 'transparent', paddingTop: 10 }}
+      items={menuItems}
+    />
+  );
+
+  const loginRedirectTarget = safeRedirectTarget(searchParams.get('redirect'));
+  const currentPathWithQuery = `${location.pathname}${location.search}`;
+  const unauthLoginUrl =
+    currentPathWithQuery && currentPathWithQuery !== '/' && !location.pathname.startsWith('/login')
+      ? `/login?redirect=${encodeURIComponent(currentPathWithQuery)}`
+      : '/login';
 
   return (
     <ConfigProvider
+      locale={zhCN}
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#2563eb',
+          colorPrimary: isDark ? '#3b82f6' : '#2563eb',
           borderRadius: 8,
+          colorBgLayout: isDark ? '#0b0f17' : '#f4f6fa',
+          colorBgContainer: isDark ? '#111827' : '#ffffff',
+          colorBgElevated: isDark ? '#161f31' : '#ffffff',
+          colorBorderSecondary: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
           fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC', sans-serif",
+        },
+        components: {
+          Card: {
+            borderRadiusLG: 12,
+          },
+          Table: {
+            cellPaddingBlockSM: 10,
+            cellPaddingInlineSM: 12,
+          },
         },
       }}
     >
@@ -112,82 +333,88 @@ export default function App() {
           <Spin size="large" />
         </div>
       ) : !user ? (
-        <LoginView isDark={isDark} onSuccess={(u) => setUser(u)} />
-      ) : (
-        <Layout style={{ minHeight: '100vh' }}>
-          <Layout.Sider
-            width={216}
-            breakpoint="lg"
-            collapsedWidth={64}
-            style={{
-              background: isDark ? '#111622' : '#ffffff',
-              borderRight: isDark ? '1px solid rgba(255,255,255,0.07)' : '1px solid rgba(15,23,42,0.06)',
-            }}
-          >
-            <div
-              style={{
-                height: 56,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '0 18px',
-                borderBottom: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid rgba(15,23,42,0.05)',
-              }}
-            >
-              <div
-                style={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: 7,
-                  background: 'linear-gradient(135deg, #2563eb, #0ea5e9)',
-                  color: '#fff',
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              <LoginView
+                isDark={isDark}
+                onToggleTheme={() => setIsDark((d) => !d)}
+                onSuccess={(u) => {
+                  setUser(u);
+                  navigate(loginRedirectTarget, { replace: true });
                 }}
-              >
-                M
-              </div>
-              <Typography.Text strong style={{ fontSize: 15, letterSpacing: 0.3 }}>
-                MCUI
-              </Typography.Text>
-            </div>
-
-            <Menu
-              mode="inline"
-              selectedKeys={[activeTab]}
-              onClick={(e) => setActiveTab(e.key as TabKey)}
-              style={{ borderInlineEnd: 'none', background: 'transparent', paddingTop: 8 }}
-              items={[
-                { key: 'overview', icon: <DashboardOutlined />, label: '概览监控' },
-                { key: 'nodes', icon: <ClusterOutlined />, label: '节点与内核' },
-                { key: 'inbounds', icon: <ApartmentOutlined />, label: '入站管理' },
-                { key: 'clients', icon: <TeamOutlined />, label: '全局客户端' },
-                { key: 'settings', icon: <SettingOutlined />, label: '系统设置' },
-              ]}
-            />
-          </Layout.Sider>
-
-          <Layout style={{ background: isDark ? '#0b0f17' : '#f6f8fb' }}>
-            <Layout.Header
-              style={{
-                height: 56,
-                lineHeight: '56px',
-                padding: '0 24px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                background: isDark ? '#111622' : '#ffffff',
-                borderBottom: isDark ? '1px solid rgba(255,255,255,0.06)' : '1px solid rgba(15,23,42,0.05)',
-              }}
+              />
+            }
+          />
+          <Route path="*" element={<Navigate to={unauthLoginUrl} replace />} />
+        </Routes>
+      ) : (
+        <Layout style={{ minHeight: '100vh', background: 'var(--mcui-bg)' }}>
+          {!isMobile && (
+            <Layout.Sider
+              className="mcui-sider"
+              width={220}
+              collapsedWidth={68}
+              collapsible
+              trigger={null}
+              collapsed={siderCollapsed}
             >
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                分布式零端口 Agent 架构 · 首发内核 Xray
-              </Typography.Text>
+              {renderNavBrand(siderCollapsed)}
+              {renderMenu()}
+            </Layout.Sider>
+          )}
+
+          {isMobile && (
+            <Drawer
+              placement="left"
+              size={240}
+              open={mobileMenuOpen}
+              onClose={() => setMobileMenuOpen(false)}
+              styles={{ body: { padding: 0, background: 'var(--mcui-surface)' }, header: { display: 'none' } }}
+            >
+              {renderNavBrand(false)}
+              {renderMenu()}
+            </Drawer>
+          )}
+
+          <Layout style={{ background: 'var(--mcui-bg)', minWidth: 0 }}>
+            <Layout.Header className="mcui-header">
+              <Space size={10} style={{ minWidth: 0 }}>
+                <Button
+                  type="text"
+                  icon={
+                    isMobile ? (
+                      <MenuOutlined />
+                    ) : siderCollapsed ? (
+                      <MenuUnfoldOutlined />
+                    ) : (
+                      <MenuFoldOutlined />
+                    )
+                  }
+                  onClick={() => (isMobile ? setMobileMenuOpen(true) : setSiderCollapsed((c) => !c))}
+                />
+                <div style={{ lineHeight: 1.25, minWidth: 0 }}>
+                  <Typography.Text strong style={{ fontSize: 14.5, display: 'block' }}>
+                    {activeRouteMeta?.label ?? 'MCUI 控制面板'}
+                  </Typography.Text>
+                  {!isMobile && activeRouteMeta?.subtitle && (
+                    <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
+                      {activeRouteMeta.subtitle}
+                    </Typography.Text>
+                  )}
+                </div>
+              </Space>
 
               <Space size={8}>
+                {!isMobile && (
+                  <Tooltip title={wsConnected ? 'WebSocket 实时状态推送已连接' : '实时通道重连中'}>
+                    <span className="mcui-status-pill">
+                      <span className={`mcui-dot ${wsConnected ? 'mcui-dot-online' : 'mcui-dot-warn'}`} />
+                      {wsConnected ? '实时同步' : '重连中'}
+                    </span>
+                  </Tooltip>
+                )}
                 <Tooltip title={isDark ? '切换浅色模式' : '切换深色模式'}>
                   <Button
                     type="text"
@@ -195,21 +422,53 @@ export default function App() {
                     onClick={() => setIsDark((d) => !d)}
                   />
                 </Tooltip>
-                <Typography.Text style={{ fontSize: 13 }}>{user.username}</Typography.Text>
+                <Typography.Text style={{ fontSize: 13 }} strong>
+                  {user.username}
+                </Typography.Text>
                 <Tooltip title="退出登录">
                   <Button type="text" icon={<LogoutOutlined />} onClick={handleLogout} />
                 </Tooltip>
               </Space>
             </Layout.Header>
 
-            <Layout.Content style={{ padding: 24, maxWidth: 1360, width: '100%', margin: '0 auto' }}>
-              {activeTab === 'overview' && <OverviewPage />}
-              {activeTab === 'nodes' && <NodesPage />}
-              {activeTab === 'inbounds' && <InboundsPage />}
-              {activeTab === 'clients' && <ClientsPage />}
-              {activeTab === 'settings' && (
-                <SettingsPage user={user} onPasswordChanged={() => setUser(null)} />
-              )}
+            <Layout.Content className="mcui-content">
+              <Routes>
+                <Route path="/" element={<Navigate to="/overview" replace />} />
+                <Route path="/login" element={<Navigate to={loginRedirectTarget} replace />} />
+                <Route path="/overview" element={<OverviewPage />} />
+                <Route path="/nodes" element={<NodesPage />} />
+                <Route path="/nodes/:nodeId" element={<NodesPage />} />
+                <Route path="/inbounds" element={<InboundsPage />} />
+                <Route path="/clients" element={<ClientsPage />} />
+                <Route
+                  path="/settings"
+                  element={
+                    <SettingsPage
+                      user={user}
+                      onPasswordChanged={() => {
+                        setUser(null);
+                        qc.clear();
+                        navigate('/login', { replace: true });
+                      }}
+                    />
+                  }
+                />
+                <Route
+                  path="*"
+                  element={
+                    <Result
+                      status="404"
+                      title="页面不存在"
+                      subTitle={`未找到路径 ${location.pathname}，请返回控制面板概览页。`}
+                      extra={
+                        <Button type="primary" onClick={() => navigate('/overview')}>
+                          返回概览
+                        </Button>
+                      }
+                    />
+                  }
+                />
+              </Routes>
             </Layout.Content>
           </Layout>
         </Layout>

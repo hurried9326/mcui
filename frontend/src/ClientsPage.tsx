@@ -8,6 +8,7 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Popover,
   Progress,
   Select,
   Space,
@@ -25,11 +26,19 @@ import {
   PlusOutlined,
   QrcodeOutlined,
   RetweetOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
 import dayjs from 'dayjs';
-import { apiRequest, formatBytes, type ClientItem, type InboundItem, type SubscriptionBundle } from './api';
+import {
+  apiRequest,
+  formatBytes,
+  generateUUID,
+  type ClientItem,
+  type InboundItem,
+  type SubscriptionBundle,
+} from './api';
 
 interface ClientFormValues {
   email: string;
@@ -46,6 +55,8 @@ interface ClientFormValues {
 
 export default function ClientsPage() {
   const qc = useQueryClient();
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClientItem | null>(null);
   const [subModal, setSubModal] = useState<SubscriptionBundle | null>(null);
@@ -82,6 +93,20 @@ export default function ClientsPage() {
     return Array.from(byNode.entries()).map(([label, options]) => ({ label, options }));
   }, [inbounds]);
 
+  const filteredClients = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return clients.filter((cl) => {
+      if (statusFilter === 'enabled' && !cl.enable) return false;
+      if (statusFilter === 'disabled' && cl.enable) return false;
+      if (!q) return true;
+      return (
+        cl.email.toLowerCase().includes(q) ||
+        cl.subId.toLowerCase().includes(q) ||
+        (cl.comment || '').toLowerCase().includes(q)
+      );
+    });
+  }, [clients, keyword, statusFilter]);
+
   const saveMutation = useMutation({
     mutationFn: (v: ClientFormValues) => {
       const payload = {
@@ -106,6 +131,7 @@ export default function ClientsPage() {
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       message.success(editing ? '客户端配置及节点绑定已同步' : '全局客户端已创建并下发至所选节点');
     },
     onError: (e: Error) => message.error(e.message),
@@ -125,6 +151,7 @@ export default function ClientsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
       message.success('客户端已从主控与所有关联节点移除');
     },
     onError: (e: Error) => message.error(e.message),
@@ -136,7 +163,7 @@ export default function ClientsPage() {
     form.setFieldsValue({
       email: '',
       subId: Math.random().toString(36).slice(2, 12),
-      uuid: crypto.randomUUID(),
+      uuid: generateUUID(),
       password: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 10),
       flow: 'xtls-rprx-vision',
       totalGB: 0,
@@ -175,26 +202,47 @@ export default function ClientsPage() {
 
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="mcui-page-header">
         <div>
-          <Typography.Title level={5} style={{ margin: 0 }}>
+          <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             全局客户与跨节点入站绑定
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
             客户端仅在主控定义一次，自由勾选任意节点的入站，自动聚合到同一个订阅地址
           </Typography.Text>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          新建客户端
-        </Button>
+        <div className="mcui-filter-bar">
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="搜索 Email / SubID / 备注"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ width: 210 }}
+          />
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            style={{ width: 124 }}
+            options={[
+              { label: '全部状态', value: 'all' },
+              { label: '已启用', value: 'enabled' },
+              { label: '已停用', value: 'disabled' },
+            ]}
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新建客户端
+          </Button>
+        </div>
       </div>
 
-      <Card size="small">
+      <Card className="mcui-card" size="small">
         <Table
           rowKey="id"
           size="small"
           loading={isLoading}
-          dataSource={clients}
+          dataSource={filteredClients}
+          scroll={{ x: 860 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
@@ -220,19 +268,41 @@ export default function ClientsPage() {
               title: '已绑定节点入站',
               key: 'inbounds',
               render: (_, r) => {
-                if (!r.inboundIds?.length) {
+                const ids = r.inboundIds ?? [];
+                if (!ids.length) {
                   return <Typography.Text type="secondary">未绑定入站</Typography.Text>;
                 }
+                const visible = ids.slice(0, 2);
+                const hidden = ids.slice(2);
+                const formatTagText = (id: number) => {
+                  const ib = inboundMap.get(id);
+                  return ib ? `${ib.nodeName || `#${ib.nodeId}`} · ${ib.remark}` : `Inbound #${id}`;
+                };
                 return (
                   <Space size={[4, 4]} wrap>
-                    {r.inboundIds.map((id) => {
-                      const ib = inboundMap.get(id);
-                      return (
-                        <Tag key={id} color="blue">
-                          {ib ? `${ib.nodeName || `#${ib.nodeId}`} · ${ib.remark}` : `Inbound #${id}`}
-                        </Tag>
-                      );
-                    })}
+                    {visible.map((id) => (
+                      <Tag key={id} color="blue">
+                        {formatTagText(id)}
+                      </Tag>
+                    ))}
+                    {hidden.length > 0 && (
+                      <Popover
+                        title={`全部已绑入站 (${ids.length})`}
+                        content={
+                          <div style={{ maxHeight: 240, overflowY: 'auto', maxWidth: 340 }}>
+                            <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                              {ids.map((id) => (
+                                <Tag key={id} color="blue" style={{ marginInlineEnd: 0 }}>
+                                  {formatTagText(id)}
+                                </Tag>
+                              ))}
+                            </Space>
+                          </div>
+                        }
+                      >
+                        <Tag style={{ cursor: 'pointer' }}>+{hidden.length} 个</Tag>
+                      </Popover>
+                    )}
                   </Space>
                 );
               },
@@ -250,32 +320,46 @@ export default function ClientsPage() {
                   );
                 }
                 const pct = Math.min(100, Math.round((used / r.totalBytes) * 100));
+                const strokeColor = pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#2563eb';
                 return (
                   <div>
                     <div className="mono" style={{ fontSize: 12 }}>
                       {formatBytes(used)} / {formatBytes(r.totalBytes)}
                     </div>
-                    <Progress percent={pct} size="small" showInfo={false} />
+                    <Progress percent={pct} size="small" showInfo={false} strokeColor={strokeColor} />
                   </div>
                 );
               },
             },
             {
               title: '到期时间',
-              width: 150,
-              render: (_, r) => (
-                <span className="mono" style={{ fontSize: 12.5 }}>
-                  {r.expiryTime > 0 ? dayjs(r.expiryTime).format('YYYY-MM-DD HH:mm') : '长期有效'}
-                </span>
-              ),
+              width: 170,
+              render: (_, r) => {
+                if (r.expiryTime <= 0) {
+                  return <Typography.Text type="secondary">长期有效</Typography.Text>;
+                }
+                const now = Date.now();
+                const expired = r.expiryTime <= now;
+                const expiringSoon = !expired && r.expiryTime - now < 7 * 86400 * 1000;
+                return (
+                  <Space size={6}>
+                    <span className="mono" style={{ fontSize: 12.5 }}>
+                      {dayjs(r.expiryTime).format('YYYY-MM-DD HH:mm')}
+                    </span>
+                    {expired && <Tag color="error">已过期</Tag>}
+                    {expiringSoon && <Tag color="warning">临期</Tag>}
+                  </Space>
+                );
+              },
             },
             {
               title: '操作',
               width: 175,
+              align: 'right',
               render: (_, r) => {
                 const subUrl = `${window.location.origin}/sub/${r.subId}`;
                 return (
-                  <Space size={4}>
+                  <Space size={2}>
                     <Tooltip title="复制聚合订阅链接">
                       <Button
                         size="small"
@@ -294,7 +378,9 @@ export default function ClientsPage() {
                       <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
                     </Tooltip>
                     <Popconfirm title="确认清零该客户端已用流量？" onConfirm={() => resetMutation.mutate(r.id)}>
-                      <Button size="small" type="text" icon={<RetweetOutlined />} />
+                      <Tooltip title="重置流量">
+                        <Button size="small" type="text" icon={<RetweetOutlined />} />
+                      </Tooltip>
                     </Popconfirm>
                     <Popconfirm title="确认删除此客户端？" onConfirm={() => deleteMutation.mutate(r.id)}>
                       <Button size="small" type="text" danger icon={<DeleteOutlined />} />
@@ -313,10 +399,10 @@ export default function ClientsPage() {
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={saveMutation.isPending}
-        width={620}
+        width={640}
       >
         <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 90px', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 84px', gap: 12 }}>
             <Form.Item name="email" label="客户端标识 (Email / 唯一名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
@@ -336,7 +422,9 @@ export default function ClientsPage() {
             <Select
               mode="multiple"
               allowClear
-              placeholder="选择要开通的节点入站..."
+              showSearch
+              optionFilterProp="label"
+              placeholder="搜索或选择要开通的节点入站..."
               options={inboundGroupedOptions}
               maxTagCount="responsive"
             />
@@ -361,7 +449,7 @@ export default function ClientsPage() {
             <Input className="mono" />
           </Form.Item>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="mcui-form-grid-2">
             <Form.Item name="totalGB" label="总流量配额 (GB, 0 为不限)">
               <InputNumber min={0} step={10} style={{ width: '100%' }} />
             </Form.Item>
@@ -386,7 +474,7 @@ export default function ClientsPage() {
         {subModal && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ padding: 10, background: '#fff', borderRadius: 10 }}>
+              <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid rgba(15,23,42,0.08)' }}>
                 <QRCodeSVG value={`${window.location.origin}/sub/${subModal.client.subId}`} size={136} />
               </div>
               <div style={{ flex: 1, minWidth: 240 }}>

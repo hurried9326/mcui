@@ -1,14 +1,15 @@
+import { Button, Card, Form, Input, Tooltip, Typography, message } from 'antd';
+import { LockOutlined, MoonOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { Button, Card, Form, Input, Typography, message } from 'antd';
-import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { apiRequest, type User } from './api';
 
 interface LoginViewProps {
   isDark: boolean;
+  onToggleTheme: () => void;
   onSuccess: (user: User) => void;
 }
 
-export default function LoginView({ isDark, onSuccess }: LoginViewProps) {
+export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginViewProps) {
   const [loading, setLoading] = useState(false);
 
   const handleFinish = async (values: { username: string; password: string }) => {
@@ -34,42 +35,56 @@ export default function LoginView({ isDark, onSuccess }: LoginViewProps) {
         alignItems: 'center',
         justifyContent: 'center',
         padding: 24,
+        position: 'relative',
         background: isDark
-          ? 'radial-gradient(circle at 50% 0%, #172033 0%, #0b0f17 70%)'
-          : 'radial-gradient(circle at 50% 0%, #eef4ff 0%, #f7f9fc 70%)',
+          ? 'radial-gradient(circle at 50% 0%, #17233b 0%, #0b0f17 65%)'
+          : 'radial-gradient(circle at 50% 0%, #e8f0fe 0%, #f4f6fa 68%)',
       }}
     >
+      <div style={{ position: 'absolute', top: 20, right: 20 }}>
+        <Tooltip title={isDark ? '切换浅色模式' : '切换深色模式'}>
+          <Button
+            shape="circle"
+            icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+            onClick={onToggleTheme}
+          />
+        </Tooltip>
+      </div>
+
       <Card
+        className="mcui-card"
         style={{
           width: '100%',
-          maxWidth: 380,
-          borderRadius: 14,
-          boxShadow: isDark ? '0 18px 48px rgba(0,0,0,0.45)' : '0 16px 40px rgba(15,23,42,0.07)',
+          maxWidth: 400,
+          borderRadius: 16,
+          boxShadow: isDark ? '0 20px 48px rgba(0,0,0,0.48)' : '0 18px 42px rgba(15,23,42,0.08)',
         }}
+        styles={{ body: { padding: '32px 28px 28px' } }}
       >
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
           <div
             style={{
               display: 'inline-flex',
-              width: 44,
-              height: 44,
-              borderRadius: 11,
+              width: 46,
+              height: 46,
+              borderRadius: 12,
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: 18,
+              fontSize: 19,
               color: '#fff',
               background: 'linear-gradient(135deg, #2563eb, #0ea5e9)',
-              marginBottom: 12,
+              boxShadow: '0 8px 18px -6px rgba(37, 99, 235, 0.55)',
+              marginBottom: 14,
             }}
           >
             M
           </div>
-          <Typography.Title level={4} style={{ margin: 0 }}>
+          <Typography.Title level={4} style={{ margin: '0 0 4px' }}>
             MCUI 分布式面板
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            轻量化多节点 · 多内核集中控制面
+            轻量化多节点 · 零端口 Agent 集中控制面
           </Typography.Text>
         </div>
 
@@ -80,7 +95,7 @@ export default function LoginView({ isDark, onSuccess }: LoginViewProps) {
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
             <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码 (默认 admin)" />
           </Form.Item>
-          <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 8 }}>
+          <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 6, height: 42 }}>
             登 录
           </Button>
         </Form>
