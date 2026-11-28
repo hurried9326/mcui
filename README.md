@@ -20,6 +20,25 @@ make build
 make test
 ```
 
+## Docker Compose 部署
+
+需要已安装 Docker Engine 和 Docker Compose v2。在首次启动前，可在项目根目录创建 `.env` 设置初始管理员账号密码和对外端口：
+
+```dotenv
+MCUI_ADMIN_USER=admin
+MCUI_ADMIN_PASS=请替换为强密码
+MCUI_PORT=2053
+```
+
+构建并启动主控面板：
+
+```bash
+docker compose up -d --build
+docker compose logs -f master
+```
+
+浏览器访问 `http://服务器地址:2053`（或 `.env` 中配置的端口）。未设置 `.env` 时，初始账号密码为 `admin / admin`；管理员环境变量仅在数据库首次初始化时读取。数据库保存在 Docker 命名卷 `mcui-data` 中，容器重建或升级不会丢失数据；停止服务可运行 `docker compose down`。请确保节点服务器能通过该地址访问主控的 TCP 端口。
+
 ## 快速启动
 
 ```bash

@@ -1,0 +1,15 @@
+services:
+  master:
+    build: .
+    image: mcui-master:local
+    restart: unless-stopped
+    ports:
+      - "${MCUI_PORT:-2053}:2053"
+    environment:
+      MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-admin}
+      MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-admin}
+    volumes:
+      - mcui-data:/data
+
+volumes:
+  mcui-data:

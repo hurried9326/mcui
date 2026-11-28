@@ -1,0 +1,11 @@
+.git
+.env
+*.db
+*.db-shm
+*.db-wal
+frontend/node_modules
+frontend/dist
+bin
+internal/master/dist/*
+!internal/master/dist/.gitkeep
+!internal/master/dist/embed.go
