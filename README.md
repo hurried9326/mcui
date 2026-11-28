@@ -6,7 +6,7 @@
 
 - **双静态单二进制**：纯 Go 编译（`CGO_ENABLED=0`），仅 `mcui-master`（内嵌前端 SPA + 管理 API + 聚合订阅）与 `mcui-agent`（无状态执行面）。
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放任何额外管理端口，天然穿透 NAT 与防火墙。
-- **按需安装 Core（多内核插槽架构）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发指定版本内核安装指令（自动校验 SHA-256 与冒烟测试，当前内置 `Xray-core` 驱动并原生适配多内核扩展），随后再按内核编排入站节点。
+- **按需安装 Core（多内核插槽架构）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发指定版本内核安装指令（自动校验 SHA-256 与冒烟测试，当前内置 `Xray-core` 与 `Mieru (mita)` 驱动），随后再按内核编排入站节点。
 - **全局客户端跨节点绑定**：对齐 `3x-ui` 多节点体验，客户端仅在 Master 定义一次，自由勾选绑定多台节点、多个内核的入站，统一统计配额/到期时间并生成单一聚合订阅链接（`/sub/{subId}`）。
 - **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送，以及标准路径路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/clients`、`/settings`），支持浏览器前进/后退与刷新直达；内置多内核能力注册表，支持多内核插槽管理、按节点与内核筛选入站（同步 `?node=` 与 `?core=` 参数），以及表单/JSON 双模式入站编排。
 - **平滑的节点 CPU 状态**：Agent 对至少间隔 3 秒的 CPU 采样按 12 秒时间常数做指数平滑；首次采集建立基线，下一次有效采样后显示使用率。概览与节点页面显示同一上报值，Agent 重启后重新建立基线。
@@ -78,7 +78,7 @@ docker compose logs -f master
 登录面板后（侧栏或直接访问对应页面路径）：
 1. 在 **「节点与内核」**（`/nodes`）点击「添加节点」，在弹出的「操作命令」中复制安装命令，以 root 身份在节点机器执行（自动裸装 `mcui-agent` 并建立零端口反向连接）。
 2. 点击在线节点（跳转至 `/nodes/:id`）打开详情抽屉，在对应的 **「内核插槽 (Core Slots)」** 中选择官方版本并点击安装（如安装 `Xray`）。
-3. 在 **「入站管理」**（`/inbounds`，支持按节点与内核过滤并同步 `?node=`、`?core=` 参数）选择目标节点与已安装内核后创建入站（如 VLESS-Reality / Trojan / VMess / Shadowsocks，并支持切换 JSON 模式直接编辑原始参数）。
+3. 在 **「入站管理」**（`/inbounds`，支持按节点与内核过滤并同步 `?node=`、`?core=` 参数）选择目标节点与已安装内核后创建入站（如 VLESS-Reality / Trojan / VMess / Shadowsocks / Mieru，并支持切换 JSON 模式直接编辑原始参数）。
 4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点/内核的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。
 
 ### 入站协议参数
@@ -90,6 +90,19 @@ docker compose logs -f master
 - Shadowsocks 支持传统 AEAD 及 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。SS 2022 入站密钥可在入站表单中查看、修改或生成；新建时留空会自动生成，已有入站留空则保留原密钥。密钥须为标准 Base64：AES-128 使用 16 字节，AES-256 和 ChaCha20 使用 32 字节。修改密钥后需要所有客户更新订阅。AES 多用户模式从客户密码派生各自的密钥，并在订阅中组合服务端与客户密钥。请为客户设置高强度密码。
 - Xray 的 SS 2022 ChaCha20 只支持单用户模式：绑定客户共享同一个入站密钥，无法单独撤销某一客户或统计其流量；当没有启用的客户时该入站不会启动。需要独立客户控制时请选择 SS 2022 AES。切换加密方法会更换服务端密钥，需要更新订阅。
 
+
+
+- Mieru 使用 `mita`，支持 TCP、UDP 和端口范围；同节点所有 Mieru 入站共用服务端进程与用户，绑定任何启用入站的活跃客户端均可通过该节点所有 Mieru 端口连接。Email 是用户名，连接密码是 Mieru 密码。`mtu`、日志级别、DNS 和服务端流量模式为实例级参数，同节点配置必须一致。未绑定活跃用户时停止该实例。
+- Mieru 分享链接使用 `mierus://` 简单格式，包含用户名、密码、端口或端口范围、协议和客户端连接预设。客户端流量模式可填写 `mieru export traffic-pattern` 输出的编码并写入链接；服务端 `trafficPattern` 不会自动转换。链接可用于原始订阅和 Base64 订阅。
+- `mita get metrics` 为累计值；Agent 使用快照计算用户流量增量，首次无快照时建立基线。上游不提供按监听端口拆分的指标，因此不展示 Mieru 入站独立流量。上游 mita 的指标持久化路径是系统级 `/var/lib/mita/metrics.pb`，同一宿主机上的其他 mita 实例可能共用该文件。
+
+真实 mita 驱动测试可在 Linux 执行（测试会短暂监听一个空闲端口）：
+
+```bash
+MCUI_TEST_MITA_BINARY=/path/to/mita go test ./internal/agent/core/mita -run TestApplyStateWithRealMita -v
+# 同时提供客户端二进制可验证真实代理连接与用户流量（需要 curl 和外网）
+MCUI_TEST_MITA_BINARY=/path/to/mita MCUI_TEST_MIERU_BINARY=/path/to/mieru go test ./internal/agent/core/mita -run TestApplyStateWithRealMita -v
+```
 
 ### Agent 操作命令
 

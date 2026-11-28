@@ -60,6 +60,14 @@ interface InboundFormValues {
   enable: boolean;
   network: TransportType;
   security: SecurityType;
+  mieruPortRange?: string;
+  mieruMtu?: number;
+  mieruMultiplexing?: string;
+  mieruHandshakeMode?: string;
+  mieruLoggingLevel?: string;
+  mieruDualStack?: string;
+  mieruTrafficPattern?: string;
+  mieruClientTrafficPattern?: string;
   ssMethod?: string;
   ssPassword?: string;
   vlessDecryption?: string;
@@ -106,6 +114,15 @@ function buildStructuredPayloads(
       settings.decryption = v.vlessDecryption || 'none';
       settings.encryption = v.vlessEncryption || 'none';
     }
+  } else if (v.protocol === 'mieru') {
+    if (v.mieruPortRange) settings.portRange = v.mieruPortRange;
+    if (v.mieruMtu) settings.mtu = v.mieruMtu;
+    if (v.mieruMultiplexing) settings.multiplexing = v.mieruMultiplexing;
+    if (v.mieruHandshakeMode) settings.handshakeMode = v.mieruHandshakeMode;
+    if (v.mieruLoggingLevel) settings.loggingLevel = v.mieruLoggingLevel;
+    if (v.mieruDualStack) settings.dualStack = v.mieruDualStack;
+    if (v.mieruTrafficPattern?.trim()) settings.trafficPattern = JSON.parse(v.mieruTrafficPattern);
+    if (v.mieruClientTrafficPattern?.trim()) settings.clientTrafficPattern = v.mieruClientTrafficPattern.trim();
   } else if (v.protocol === 'shadowsocks') {
     settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
     settings.network = 'tcp,udp';
@@ -174,7 +191,15 @@ function extractFormFieldsFromPayloads(
   const tls = stream.tlsSettings || {};
   const cert = (tls.certificates && tls.certificates[0]) || {};
   return {
-    network: stream.network || 'tcp',
+    network: (stream.network || 'tcp').toLowerCase(),
+    mieruPortRange: settings.portRange || '',
+    mieruMtu: settings.mtu,
+    mieruMultiplexing: settings.multiplexing,
+    mieruHandshakeMode: settings.handshakeMode,
+    mieruLoggingLevel: settings.loggingLevel,
+    mieruDualStack: settings.dualStack,
+    mieruTrafficPattern: settings.trafficPattern ? JSON.stringify(settings.trafficPattern, null, 2) : '',
+    mieruClientTrafficPattern: settings.clientTrafficPattern || '',
     security: stream.security || 'none',
     ssMethod: settings.method || 'chacha20-ietf-poly1305',
     ssPassword: settings.password || '',
@@ -310,7 +335,7 @@ export default function InboundsPage() {
   }, [coreMeta, protocol]);
 
   const protocolFilterOptions = useMemo(() => {
-    const set = new Set<string>(['vless', 'trojan', 'vmess', 'shadowsocks']);
+    const set = new Set<string>(['vless', 'trojan', 'vmess', 'shadowsocks', 'mieru']);
     for (const ib of inbounds) {
       if (ib.protocol) set.add(ib.protocol);
     }
@@ -830,7 +855,7 @@ export default function InboundsPage() {
               title: '监听端口',
               render: (_, r) => (
                 <span className="mono" style={{ fontSize: 12.5 }}>
-                  {r.listen}:{r.port}
+                  {r.coreType === 'mita' ? '全接口' : r.listen}:{(() => { try { return r.coreType === 'mita' ? JSON.parse(r.settings || '{}').portRange || r.port : r.port; } catch { return r.port; } })()}
                 </span>
               ),
             },
@@ -947,8 +972,8 @@ export default function InboundsPage() {
               <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
                 <Select onChange={handleProtocolChange} options={protocolOptions} />
               </Form.Item>
-              <Form.Item name="listen" label="监听 IP">
-                <Input placeholder="0.0.0.0" />
+              <Form.Item name="listen" label="监听 IP" extra={protocol === 'mieru' ? 'Mieru 监听所有网络接口' : undefined}>
+                <Input placeholder="0.0.0.0" disabled={protocol === 'mieru'} />
               </Form.Item>
               <Form.Item name="port" label="端口" rules={[{ required: true }]}>
                 <InputNumber min={1} max={65535} style={{ width: '100%' }} />
@@ -1035,7 +1060,24 @@ export default function InboundsPage() {
             </Card>
           ) : (
             <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-              {protocol === 'shadowsocks' ? (
+              {protocol === 'mieru' ? (
+                <>
+                  <Alert type="info" showIcon title="同节点所有 Mieru 入站共用服务端配置和用户；全局参数应一致。" />
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="network" label="传输协议"><Select options={coreMeta.transports} /></Form.Item>
+                    <Form.Item name="mieruPortRange" label="端口范围（可选，替代端口）" rules={[{ pattern: /^\d+-\d+$/, message: '格式示例：10000-10010' }]}><Input placeholder="10000-10010" /></Form.Item>
+                    <Form.Item name="mieruMtu" label="MTU"><InputNumber min={1280} max={1400} style={{ width: '100%' }} /></Form.Item>
+                    <Form.Item name="mieruMultiplexing" label="客户端多路复用"><Select allowClear options={['MULTIPLEXING_OFF','MULTIPLEXING_LOW','MULTIPLEXING_MIDDLE','MULTIPLEXING_HIGH'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruHandshakeMode" label="客户端握手模式"><Select allowClear options={['HANDSHAKE_NO_WAIT','HANDSHAKE_STANDARD'].map(value => ({value,label:value}))} /></Form.Item>
+                  </div>
+                  <Collapse size="small" items={[{key:'advanced', label:'高级配置', forceRender:true, children:<>
+                    <Form.Item name="mieruLoggingLevel" label="日志级别"><Select allowClear options={['FATAL','ERROR','WARN','INFO','DEBUG','TRACE'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruDualStack" label="DNS 双栈策略"><Select allowClear options={['USE_FIRST_IP','PREFER_IPv4','PREFER_IPv6','ONLY_IPv4','ONLY_IPv6'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruTrafficPattern" label="服务端流量模式 JSON" extra="服务端配置；不会自动写入客户端分享链接" rules={[{validator: (_,v?:string) => {if (!v?.trim()) return Promise.resolve(); try {const o=JSON.parse(v); if (o && typeof o === 'object' && !Array.isArray(o)) return Promise.resolve();} catch { /* invalid JSON */ } return Promise.reject(new Error('请输入 JSON 对象'));}}]}><Input.TextArea rows={4} /></Form.Item>
+                    <Form.Item name="mieruClientTrafficPattern" label="客户端流量模式（可选）" extra="填写 mieru export traffic-pattern 输出的编码，写入分享链接。"><Input className="mono" /></Form.Item>
+                  </> }]} />
+                </>
+              ) : protocol === 'shadowsocks' ? (
                 <>
                   <Form.Item name="ssMethod" label="加密方式" style={{ marginBottom: 0 }}>
                     <Select

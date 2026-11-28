@@ -23,6 +23,7 @@ func NewService(gdb *gorm.DB) *Service {
 }
 
 type ShareLinkItem struct {
+	CoreType      proto.CoreType     `json:"coreType"`
 	NodeID        uint               `json:"nodeId"`
 	NodeName      string             `json:"nodeName"`
 	InboundID     uint               `json:"inboundId"`
@@ -102,6 +103,7 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
 			bundle.Links = append(bundle.Links, uri)
 			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
+				CoreType:      ib.CoreType,
 				NodeID:        node.ID,
 				NodeName:      node.Name,
 				InboundID:     ib.ID,
@@ -141,6 +143,26 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 	security := strField(stream, "security", "none")
 
 	switch ib.Protocol {
+	case proto.ProtocolMieru:
+		q := url.Values{}
+		port := strField(settings, "portRange", fmt.Sprint(ib.Port))
+		q.Set("port", port)
+		q.Set("protocol", strings.ToUpper(network))
+		q.Set("profile", remark)
+		if mtu, ok := settings["mtu"].(float64); ok && mtu > 0 {
+			q.Set("mtu", fmt.Sprint(int(mtu)))
+		}
+		if v := strField(settings, "multiplexing", ""); v != "" {
+			q.Set("multiplexing", v)
+		}
+		if v := strField(settings, "handshakeMode", ""); v != "" {
+			q.Set("handshake-mode", v)
+		}
+		if v := strField(settings, "clientTrafficPattern", ""); v != "" {
+			q.Set("traffic-pattern", v)
+		}
+		u := url.URL{Scheme: "mierus", User: url.UserPassword(cl.Email, cl.Password), Host: host, RawQuery: q.Encode(), Fragment: remark}
+		return u.String()
 	case proto.ProtocolVLESS:
 		q := url.Values{}
 		q.Set("type", network)

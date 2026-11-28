@@ -10,6 +10,7 @@ import (
 
 	"github.com/hurried9326/mcui/internal/agent/config"
 	"github.com/hurried9326/mcui/internal/agent/core"
+	"github.com/hurried9326/mcui/internal/agent/core/mita"
 	"github.com/hurried9326/mcui/internal/agent/core/xray"
 	"github.com/hurried9326/mcui/internal/agent/tunnel"
 )
@@ -60,7 +61,7 @@ func main() {
 	}
 
 	xrayDrv := xray.NewDriver(cfg.DataDir)
-	cores := core.NewManager(xrayDrv)
+	cores := core.NewManager(xrayDrv, mita.NewDriver(cfg.DataDir))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

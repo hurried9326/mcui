@@ -6,6 +6,7 @@ type CoreType string
 
 const (
 	CoreXray CoreType = "xray"
+	CoreMita CoreType = "mita"
 )
 
 type CoreState string
@@ -21,6 +22,7 @@ const (
 type ProtocolType string
 
 const (
+	ProtocolMieru       ProtocolType = "mieru"
 	ProtocolVLESS       ProtocolType = "vless"
 	ProtocolVMess       ProtocolType = "vmess"
 	ProtocolTrojan      ProtocolType = "trojan"
@@ -28,22 +30,22 @@ const (
 )
 
 type SystemMetrics struct {
-	Hostname    string  `json:"hostname"`
-	OS          string  `json:"os"`
-	Arch        string  `json:"arch"`
-	PublicIPv4  string  `json:"publicIpv4,omitempty"`
-	PublicIPv6  string  `json:"publicIpv6,omitempty"`
-	CPUPercent  float64 `json:"cpuPercent"`
-	CPUCores    int     `json:"cpuCores"`
-	MemUsed     uint64  `json:"memUsed"`
-	MemTotal    uint64  `json:"memTotal"`
-	DiskUsed    uint64  `json:"diskUsed"`
-	DiskTotal   uint64  `json:"diskTotal"`
-	NetUpRate   uint64  `json:"netUpRate"`
-	NetDownRate uint64  `json:"netDownRate"`
-	NetUpTotal  uint64  `json:"netUpTotal"`
-	NetDownTotal uint64 `json:"netDownTotal"`
-	Uptime      uint64  `json:"uptime"`
+	Hostname     string  `json:"hostname"`
+	OS           string  `json:"os"`
+	Arch         string  `json:"arch"`
+	PublicIPv4   string  `json:"publicIpv4,omitempty"`
+	PublicIPv6   string  `json:"publicIpv6,omitempty"`
+	CPUPercent   float64 `json:"cpuPercent"`
+	CPUCores     int     `json:"cpuCores"`
+	MemUsed      uint64  `json:"memUsed"`
+	MemTotal     uint64  `json:"memTotal"`
+	DiskUsed     uint64  `json:"diskUsed"`
+	DiskTotal    uint64  `json:"diskTotal"`
+	NetUpRate    uint64  `json:"netUpRate"`
+	NetDownRate  uint64  `json:"netDownRate"`
+	NetUpTotal   uint64  `json:"netUpTotal"`
+	NetDownTotal uint64  `json:"netDownTotal"`
+	Uptime       uint64  `json:"uptime"`
 }
 
 type CoreStatus struct {
@@ -97,13 +99,13 @@ type InboundUserSpec struct {
 }
 
 type InboundSpec struct {
-	Tag            string           `json:"tag"`
-	Protocol       ProtocolType     `json:"protocol"`
-	Listen         string           `json:"listen"`
-	Port           int              `json:"port"`
-	Settings       json.RawMessage  `json:"settings,omitempty"`
-	StreamSettings json.RawMessage  `json:"streamSettings,omitempty"`
-	Sniffing       json.RawMessage  `json:"sniffing,omitempty"`
+	Tag            string            `json:"tag"`
+	Protocol       ProtocolType      `json:"protocol"`
+	Listen         string            `json:"listen"`
+	Port           int               `json:"port"`
+	Settings       json.RawMessage   `json:"settings,omitempty"`
+	StreamSettings json.RawMessage   `json:"streamSettings,omitempty"`
+	Sniffing       json.RawMessage   `json:"sniffing,omitempty"`
 	Users          []InboundUserSpec `json:"users"`
 }
 

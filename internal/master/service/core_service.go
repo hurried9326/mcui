@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,17 +19,22 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases?per_page=25"
+
 const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=25"
 
 type CoreService struct {
-	db         *gorm.DB
-	tunnels    *tunnel.Manager
-	httpClient *http.Client
+	db          *gorm.DB
+	tunnels     *tunnel.Manager
+	httpClient  *http.Client
 	releasesURL string
 
-	mu            sync.Mutex
+	mu             sync.Mutex
 	cachedVersions []string
-	cachedAt      time.Time
+	cachedAt       time.Time
+	mitaURL        string
+	mitaVersions   []string
+	mitaCachedAt   time.Time
 }
 
 func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
@@ -37,12 +43,15 @@ func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
 		tunnels:     tunnels,
 		httpClient:  &http.Client{Timeout: 20 * time.Second},
 		releasesURL: xrayReleasesAPI,
+		mitaURL:     mitaReleasesAPI,
 	}
 }
 
 func (s *CoreService) SetReleasesURLForTest(url string) {
 	s.releasesURL = url
 }
+
+func (s *CoreService) SetMitaReleasesURLForTest(url string) { s.mitaURL = url }
 
 type githubRelease struct {
 	TagName    string `json:"tag_name"`
@@ -51,20 +60,24 @@ type githubRelease struct {
 }
 
 func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.CoreType, forceRefresh bool) ([]string, error) {
-	if coreType != proto.CoreXray {
+	if coreType != proto.CoreXray && coreType != proto.CoreMita {
 		return nil, fmt.Errorf("unsupported core type %q", coreType)
 	}
 
 	s.mu.Lock()
-	if !forceRefresh && len(s.cachedVersions) > 0 && time.Since(s.cachedAt) < 15*time.Minute {
-		out := make([]string, len(s.cachedVersions))
-		copy(out, s.cachedVersions)
+	cachedVersions, cachedAt, releasesURL := s.cachedVersions, s.cachedAt, s.releasesURL
+	if coreType == proto.CoreMita {
+		cachedVersions, cachedAt, releasesURL = s.mitaVersions, s.mitaCachedAt, s.mitaURL
+	}
+	if !forceRefresh && len(cachedVersions) > 0 && time.Since(cachedAt) < 15*time.Minute {
+		out := make([]string, len(cachedVersions))
+		copy(out, cachedVersions)
 		s.mu.Unlock()
 		return out, nil
 	}
 	s.mu.Unlock()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.releasesURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +86,7 @@ func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch xray releases: %w", err)
+		return nil, fmt.Errorf("fetch core releases: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -97,12 +110,17 @@ func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.
 		versions = append(versions, rel.TagName)
 	}
 	if len(versions) == 0 {
-		return nil, errors.New("no stable xray releases found")
+		return nil, errors.New("no stable core releases found")
 	}
 
 	s.mu.Lock()
-	s.cachedVersions = versions
-	s.cachedAt = time.Now()
+	if coreType == proto.CoreMita {
+		s.mitaVersions = versions
+		s.mitaCachedAt = time.Now()
+	} else {
+		s.cachedVersions = versions
+		s.cachedAt = time.Now()
+	}
 	s.mu.Unlock()
 
 	return versions, nil
@@ -165,6 +183,40 @@ func (s *CoreService) fetchXrayDGST(ctx context.Context, dgstURL string) string 
 	return ""
 }
 
+func MitaAssetName(goos, goarch, version string) (string, error) {
+	if goos != "linux" || (goarch != "amd64" && goarch != "arm64") {
+		return "", fmt.Errorf("unsupported mita platform %s/%s", goos, goarch)
+	}
+	return fmt.Sprintf("mita_%s_linux_%s.tar.gz", strings.TrimPrefix(version, "v"), goarch), nil
+}
+
+func (s *CoreService) fetchMitaSHA256(ctx context.Context, url string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("checksum HTTP %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return "", errors.New("invalid SHA-256 checksum")
+	}
+	if _, err := hex.DecodeString(fields[0]); err != nil {
+		return "", errors.New("invalid SHA-256 checksum")
+	}
+	return fields[0], nil
+}
+
 type InstallNodeCoreInput struct {
 	CoreType   proto.CoreType `json:"coreType"`
 	Version    string         `json:"version"`
@@ -176,7 +228,7 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	if in.CoreType == "" {
 		in.CoreType = proto.CoreXray
 	}
-	if in.CoreType != proto.CoreXray {
+	if in.CoreType != proto.CoreXray && in.CoreType != proto.CoreMita {
 		return proto.CoreStatus{}, fmt.Errorf("unsupported core type %q", in.CoreType)
 	}
 
@@ -203,13 +255,27 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	archiveURL := strings.TrimSpace(in.ArchiveURL)
 	sha256Hex := strings.TrimSpace(in.SHA256)
 	if archiveURL == "" {
-		asset, err := XrayAssetName(node.OS, node.Arch)
-		if err != nil {
-			return proto.CoreStatus{}, err
-		}
-		archiveURL = fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/%s", version, asset)
-		if sha256Hex == "" {
-			sha256Hex = s.fetchXrayDGST(ctx, archiveURL+".dgst")
+		if in.CoreType == proto.CoreMita {
+			asset, err := MitaAssetName(node.OS, node.Arch, version)
+			if err != nil {
+				return proto.CoreStatus{}, err
+			}
+			archiveURL = fmt.Sprintf("https://github.com/enfein/mieru/releases/download/%s/%s", version, asset)
+			if sha256Hex == "" {
+				sha256Hex, err = s.fetchMitaSHA256(ctx, archiveURL+".sha256.txt")
+				if err != nil {
+					return proto.CoreStatus{}, fmt.Errorf("fetch mita checksum: %w", err)
+				}
+			}
+		} else {
+			asset, err := XrayAssetName(node.OS, node.Arch)
+			if err != nil {
+				return proto.CoreStatus{}, err
+			}
+			archiveURL = fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/%s", version, asset)
+			if sha256Hex == "" {
+				sha256Hex = s.fetchXrayDGST(ctx, archiveURL+".dgst")
+			}
 		}
 	}
 
