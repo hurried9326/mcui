@@ -92,9 +92,11 @@ docker compose logs -f master
 
 
 
-- Mieru 使用 `mita`，支持 TCP、UDP 和端口范围；同节点所有 Mieru 入站共用服务端进程与用户，绑定任何启用入站的活跃客户端均可通过该节点所有 Mieru 端口连接。Email 是用户名，连接密码是 Mieru 密码。`mtu`、日志级别、DNS 和服务端流量模式为实例级参数，同节点配置必须一致。未绑定活跃用户时停止该实例。
-- Mieru 分享链接使用 `mierus://` 简单格式，包含用户名、密码、端口或端口范围、协议和客户端连接预设。客户端流量模式可填写 `mieru export traffic-pattern` 输出的编码并写入链接；服务端 `trafficPattern` 不会自动转换。链接可用于原始订阅和 Base64 订阅。
-- `mita get metrics` 为累计值；Agent 使用快照计算用户流量增量，首次无快照时建立基线。上游不提供按监听端口拆分的指标，因此不展示 Mieru 入站独立流量。上游 mita 的指标持久化路径是系统级 `/var/lib/mita/metrics.pb`，同一宿主机上的其他 mita 实例可能共用该文件。
+- Mieru 使用 `mita`，支持 TCP、UDP 和端口范围；同节点所有 Mieru 入站共用服务端进程与用户，绑定任一启用 Mieru 入站的客户端可通过该节点所有 Mieru 端口连接。Email 是 Mieru 用户名，连接密码是 Mieru 密码。新增入站可选用 NoBrand v3.2.6 的 Profile 参数思路：`IPLC / 专线性能`（TCP、MTU 1400、关闭流量模式）、`普通公网`（保守 Traffic Pattern）、`强化伪装`（TCP 分片和更多填充）或 `高级自定义`。三个预设默认使用 TCP、MTU 1400、关闭多路复用、无等待握手、关闭低熵；编辑这些参数后 Profile 自动转为自定义。服务端流量模式是 Mieru 实例级配置，同节点入站需保持一致。Traffic Pattern 需要 mita 3.28.0 或更新版本。
+- Mieru 分享链接使用 `mierus://` 简单格式，包含用户名、密码、端口或端口范围、协议和客户端连接预设。预设中的客户端多路复用及握手参数用于分享链接；客户端流量模式仍需填写 `mieru export traffic-pattern` 输出的编码。服务端 `trafficPattern` 与客户端编码相互独立，不会自动转换。链接可用于原始订阅和 Base64 订阅。
+- mita 的 `get metrics` 提供累计的每用户上传和下载字节数；Agent 保存原子化快照并上报相邻采样间的增量，重启后从快照继续计算，也会处理计数器归零。首次没有快照时以当前值建立基线，不会把此前累计值补记到 MCUI。MCUI 按客户端 Email 汇总该用户在不同节点的流量；Mieru 上游不按监听端口拆分用户计数，因此不展示 Mieru 入站独立流量。mita 指标还会持久化在系统级 `/var/lib/mita/metrics.pb`。
+
+Mieru Profile 的参数与 traffic-pattern 结构参考 [NoBrand-OneClick v3.2.6](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v3.2.6)；traffic-pattern 字段见 [Mieru 官方文档](https://github.com/enfein/mieru/blob/main/docs/traffic-pattern.md)。
 
 真实 mita 驱动测试可在 Linux 执行（测试会短暂监听一个空闲端口）：
 

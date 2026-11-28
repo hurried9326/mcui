@@ -61,6 +61,7 @@ interface InboundFormValues {
   network: TransportType;
   security: SecurityType;
   mieruPortRange?: string;
+  mieruProfile?: MieruProfile;
   mieruMtu?: number;
   mieruMultiplexing?: string;
   mieruHandshakeMode?: string;
@@ -104,6 +105,115 @@ interface NodeFilterOption {
   count: number;
 }
 
+type MieruProfile = 'iplc' | 'balanced' | 'stealth' | 'custom';
+
+function randomMieruSeed(): number {
+  try {
+    const value = new Uint32Array(1);
+    window.crypto.getRandomValues(value);
+    return value[0] & 0x7fffffff;
+  } catch {
+    return Math.floor(Math.random() * 0x80000000);
+  }
+}
+
+function mieruTrafficPattern(profile: 'balanced' | 'stealth', seed: number): Record<string, unknown> {
+  const stealth = profile === 'stealth';
+  return {
+    seed,
+    unlockAll: false,
+    ...(stealth ? { tcpFragment: { enable: true, maxSleepMs: 8 } } : {}),
+    nonce: {
+      type: 'NONCE_TYPE_PRINTABLE',
+      applyToAllUDPPacket: true,
+      minLen: stealth ? 6 : 4,
+      maxLen: stealth ? 12 : 8,
+    },
+    padding: {
+      maxMiddlePaddingLen: stealth ? 64 : 0,
+      maxEndPaddingLen: stealth ? 255 : 128,
+    },
+  };
+}
+
+function inferMieruProfile(values: Partial<InboundFormValues>): MieruProfile {
+  const network = (values.network || 'tcp').toLowerCase();
+  if (
+    network !== 'tcp' ||
+    (values.mieruMtu !== undefined && values.mieruMtu !== 1400) ||
+    (values.mieruMultiplexing && values.mieruMultiplexing !== 'MULTIPLEXING_OFF') ||
+    (values.mieruHandshakeMode && values.mieruHandshakeMode !== 'HANDSHAKE_NO_WAIT')
+  ) {
+    return 'custom';
+  }
+  if (!values.mieruTrafficPattern?.trim()) return 'iplc';
+  try {
+    const pattern = JSON.parse(values.mieruTrafficPattern) as Record<string, any>;
+    const nonce = pattern.nonce || {};
+    const padding = pattern.padding || {};
+    const tcpFragment = pattern.tcpFragment || {};
+    if (
+      nonce.type === 'NONCE_TYPE_PRINTABLE' &&
+      nonce.applyToAllUDPPacket === true &&
+      nonce.minLen === 4 && nonce.maxLen === 8 &&
+      padding.maxMiddlePaddingLen === 0 && padding.maxEndPaddingLen === 128 &&
+      tcpFragment.enable !== true
+    ) {
+      return 'balanced';
+    }
+    if (
+      nonce.type === 'NONCE_TYPE_PRINTABLE' &&
+      nonce.applyToAllUDPPacket === true &&
+      nonce.minLen === 6 && nonce.maxLen === 12 &&
+      padding.maxMiddlePaddingLen === 64 && padding.maxEndPaddingLen === 255 &&
+      tcpFragment.enable === true
+    ) {
+      return 'stealth';
+    }
+  } catch {
+    return 'custom';
+  }
+  return 'custom';
+}
+
+function mieruProfileForInbound(inbound: InboundItem): MieruProfile {
+  try {
+    const settings = JSON.parse(inbound.settings || '{}');
+    if (['iplc', 'balanced', 'stealth', 'custom'].includes(settings.profile)) return settings.profile;
+    const stream = JSON.parse(inbound.streamSettings || '{}');
+    return inferMieruProfile({
+      network: (stream.network || 'tcp').toLowerCase() as TransportType,
+      mieruMtu: settings.mtu,
+      mieruMultiplexing: settings.multiplexing,
+      mieruHandshakeMode: settings.handshakeMode,
+      mieruTrafficPattern: settings.trafficPattern ? JSON.stringify(settings.trafficPattern) : '',
+    });
+  } catch {
+    return 'custom';
+  }
+}
+
+function mieruTrafficPatternForInbound(inbound: InboundItem): Record<string, unknown> | undefined {
+  try {
+    const settings = JSON.parse(inbound.settings || '{}');
+    return settings.trafficPattern;
+  } catch {
+    return undefined;
+  }
+}
+
+function mieruTrafficPresetForInbound(inbound: InboundItem): MieruProfile {
+  const pattern = mieruTrafficPatternForInbound(inbound);
+  if (!pattern) return 'custom';
+  return inferMieruProfile({
+    network: 'tcp',
+    mieruMtu: 1400,
+    mieruMultiplexing: 'MULTIPLEXING_OFF',
+    mieruHandshakeMode: 'HANDSHAKE_NO_WAIT',
+    mieruTrafficPattern: JSON.stringify(pattern),
+  });
+}
+
 function buildStructuredPayloads(
   v: Partial<InboundFormValues>,
   coreMeta: CoreDescriptor,
@@ -115,6 +225,7 @@ function buildStructuredPayloads(
       settings.encryption = v.vlessEncryption || 'none';
     }
   } else if (v.protocol === 'mieru') {
+    settings.profile = v.mieruProfile || 'custom';
     if (v.mieruPortRange) settings.portRange = v.mieruPortRange;
     if (v.mieruMtu) settings.mtu = v.mieruMtu;
     if (v.mieruMultiplexing) settings.multiplexing = v.mieruMultiplexing;
@@ -192,6 +303,15 @@ function extractFormFieldsFromPayloads(
   const cert = (tls.certificates && tls.certificates[0]) || {};
   return {
     network: (stream.network || 'tcp').toLowerCase(),
+    mieruProfile: ['iplc', 'balanced', 'stealth', 'custom'].includes(settings.profile)
+      ? settings.profile
+      : inferMieruProfile({
+          network: (stream.network || 'tcp').toLowerCase() as TransportType,
+          mieruMtu: settings.mtu,
+          mieruMultiplexing: settings.multiplexing,
+          mieruHandshakeMode: settings.handshakeMode,
+          mieruTrafficPattern: settings.trafficPattern ? JSON.stringify(settings.trafficPattern) : '',
+        }),
     mieruPortRange: settings.portRange || '',
     mieruMtu: settings.mtu,
     mieruMultiplexing: settings.multiplexing,
@@ -449,6 +569,84 @@ export default function InboundsPage() {
     }
   };
 
+  const mieruPeersForNode = (nodeId: number, excludeInboundId = editing?.id) =>
+    inbounds.filter(
+      (ib) => ib.nodeId === nodeId && ib.coreType === 'mita' && ib.protocol === 'mieru' && ib.id !== excludeInboundId,
+    );
+
+  const applyMieruProfile = (
+    profile: MieruProfile,
+    nodeId = Number(form.getFieldValue('nodeId') || 0),
+    excludeInboundId = editing?.id,
+  ) => {
+    if (profile === 'custom') {
+      form.setFieldsValue({ mieruProfile: 'custom' });
+      return;
+    }
+    let seed: number | undefined;
+    try {
+      const currentPattern = JSON.parse(form.getFieldValue('mieruTrafficPattern') || '{}');
+      if (Number.isInteger(currentPattern.seed)) seed = Number(currentPattern.seed);
+    } catch {
+      // Generate a new seed when the current pattern is custom or malformed.
+    }
+    const matchingPeer = mieruPeersForNode(nodeId, excludeInboundId).find(
+      (ib) => mieruProfileForInbound(ib) === profile || mieruTrafficPresetForInbound(ib) === profile,
+    );
+    if (seed === undefined && matchingPeer) {
+      const pattern = mieruTrafficPatternForInbound(matchingPeer) as { seed?: number } | undefined;
+      if (Number.isInteger(pattern?.seed)) seed = Number(pattern?.seed);
+    }
+    seed ??= randomMieruSeed();
+    form.setFieldsValue({
+      mieruProfile: profile,
+      network: 'tcp',
+      mieruMtu: 1400,
+      mieruMultiplexing: 'MULTIPLEXING_OFF',
+      mieruHandshakeMode: 'HANDSHAKE_NO_WAIT',
+      mieruTrafficPattern:
+        profile === 'iplc' ? '' : JSON.stringify(mieruTrafficPattern(profile, seed), null, 2),
+    });
+  };
+
+  const syncMieruDefaultsFromNode = (nodeId: number, excludeInboundId = editing?.id) => {
+    const peers = mieruPeersForNode(nodeId, excludeInboundId);
+    if (peers.length === 0) {
+      applyMieruProfile('balanced', nodeId, excludeInboundId);
+      return;
+    }
+    const peer = peers[0];
+    let settings: Record<string, any> = {};
+    let stream: Record<string, any> = {};
+    try {
+      settings = JSON.parse(peer.settings || '{}');
+      stream = JSON.parse(peer.streamSettings || '{}');
+    } catch {
+      // Keep malformed legacy settings in custom mode for manual correction.
+    }
+    const fields = extractFormFieldsFromPayloads(settings, stream);
+    form.setFieldsValue({
+      mieruProfile: mieruProfileForInbound(peer),
+      network: fields.network || 'tcp',
+      mieruMtu: fields.mieruMtu,
+      mieruMultiplexing: fields.mieruMultiplexing,
+      mieruHandshakeMode: fields.mieruHandshakeMode,
+      mieruLoggingLevel: fields.mieruLoggingLevel,
+      mieruDualStack: fields.mieruDualStack,
+      mieruTrafficPattern: fields.mieruTrafficPattern,
+    });
+  };
+
+  const handleMieruFormValuesChange = (changed: Partial<InboundFormValues>) => {
+    if (form.getFieldValue('protocol') !== 'mieru') return;
+    if (
+      ['network', 'mieruMtu', 'mieruMultiplexing', 'mieruHandshakeMode', 'mieruTrafficPattern']
+        .some((key) => Object.prototype.hasOwnProperty.call(changed, key))
+    ) {
+      form.setFieldsValue({ mieruProfile: inferMieruProfile(form.getFieldsValue()) });
+    }
+  };
+
   const handleCoreChange = (nextCoreType: CoreType) => {
     const nextMeta = getCoreDescriptor(nextCoreType);
     const curProto = form.getFieldValue('protocol');
@@ -472,6 +670,8 @@ export default function InboundsPage() {
       security: nextSec as SecurityType,
     });
 
+    if (nextProto === 'mieru') syncMieruDefaultsFromNode(Number(form.getFieldValue('nodeId') || 0));
+
     if (!nextMeta.features.structuredProtocols.includes(nextProto)) {
       setConfigMode('json');
     } else {
@@ -485,10 +685,15 @@ export default function InboundsPage() {
     const curCore = form.getFieldValue('coreType');
     if (nextCores.length > 0 && !nextCores.some((c) => c.coreType === curCore)) {
       handleCoreChange(nextCores[0].coreType);
+    } else if (form.getFieldValue('protocol') === 'mieru') {
+      syncMieruDefaultsFromNode(nextNodeId);
     }
   };
 
   const handleProtocolChange = (nextProto: ProtocolType) => {
+    if (nextProto === 'mieru') {
+      syncMieruDefaultsFromNode(Number(form.getFieldValue('nodeId') || 0));
+    }
     if (!coreMeta.features.structuredProtocols.includes(nextProto)) {
       const { settings, streamSettings } = buildStructuredPayloads(form.getFieldsValue(), coreMeta);
       form.setFieldsValue({
@@ -640,6 +845,7 @@ export default function InboundsPage() {
       rawSettingsJson: '{}',
       rawStreamSettingsJson: JSON.stringify({ network: defaultNet, security: defaultSec }, null, 2),
     });
+    if (defaultProto === 'mieru') syncMieruDefaultsFromNode(Number(defaultNode?.id || 0), 0);
     setModalOpen(true);
     if (defaultSec === 'reality' && meta.features.realityKeyGen) {
       await fillRealityKeys();
@@ -908,7 +1114,7 @@ export default function InboundsPage() {
         confirmLoading={saveMutation.isPending}
         width={680}
       >
-        <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
+        <Form form={form} layout="vertical" onValuesChange={handleMieruFormValuesChange} onFinish={(v) => saveMutation.mutate(v)}>
           <div className="mcui-form-section">
             <div className="mcui-form-grid-2">
               <Form.Item name="nodeId" label="目标节点" rules={[{ required: true, message: '请选择目标节点' }]}>
@@ -1062,8 +1268,48 @@ export default function InboundsPage() {
             <Space orientation="vertical" size={12} style={{ width: '100%' }}>
               {protocol === 'mieru' ? (
                 <>
-                  <Alert type="info" showIcon title="同节点所有 Mieru 入站共用服务端配置和用户；全局参数应一致。" />
+                  <Form.Item
+                    noStyle
+                    shouldUpdate={(previous, current) =>
+                      previous.mieruProfile !== current.mieruProfile || previous.nodeId !== current.nodeId
+                    }
+                  >
+                    {() => {
+                      const profile = (form.getFieldValue('mieruProfile') || 'custom') as MieruProfile;
+                      const peer = mieruPeersForNode(Number(form.getFieldValue('nodeId') || 0)).find((ib) => {
+                        const peerProfile = mieruProfileForInbound(ib);
+                        return peerProfile !== 'custom' && profile !== 'custom' && peerProfile !== profile;
+                      });
+                      const profileName: Record<MieruProfile, string> = {
+                        iplc: 'IPLC / 专线性能',
+                        balanced: '普通公网',
+                        stealth: '强化伪装',
+                        custom: '高级自定义',
+                      };
+                      return (
+                        <Alert
+                          type={peer ? 'warning' : 'info'}
+                          showIcon
+                          title={peer
+                            ? `所选预设与同节点入站「${peer.remark}」的 ${profileName[mieruProfileForInbound(peer)]} 配置不同。`
+                            : '同节点所有 Mieru 入站共用服务端参数和用户；预设及服务端流量模式应保持一致。'}
+                          description="MTU、日志、DNS 和服务端流量模式属于节点级设置；新入站默认沿用节点当前预设。"
+                        />
+                      );
+                    }}
+                  </Form.Item>
                   <div className="mcui-form-grid-2">
+                    <Form.Item name="mieruProfile" label="配置方式 / Profile">
+                      <Select<MieruProfile>
+                        onChange={(value) => applyMieruProfile(value)}
+                        options={[
+                          { value: 'iplc', label: 'IPLC / 专线性能' },
+                          { value: 'balanced', label: '普通公网' },
+                          { value: 'stealth', label: '强化伪装' },
+                          { value: 'custom', label: '高级自定义' },
+                        ]}
+                      />
+                    </Form.Item>
                     <Form.Item name="network" label="传输协议"><Select options={coreMeta.transports} /></Form.Item>
                     <Form.Item name="mieruPortRange" label="端口范围（可选，替代端口）" rules={[{ pattern: /^\d+-\d+$/, message: '格式示例：10000-10010' }]}><Input placeholder="10000-10010" /></Form.Item>
                     <Form.Item name="mieruMtu" label="MTU"><InputNumber min={1280} max={1400} style={{ width: '100%' }} /></Form.Item>

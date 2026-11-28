@@ -9,6 +9,7 @@ import (
 )
 
 type Settings struct {
+	Profile              string          `json:"profile,omitempty"`
 	PortRange            string          `json:"portRange,omitempty"`
 	MTU                  int             `json:"mtu,omitempty"`
 	LoggingLevel         string          `json:"loggingLevel,omitempty"`
@@ -27,6 +28,11 @@ func Parse(settings, stream json.RawMessage, port int) (Settings, string, int, i
 			return s, "", 0, 0, fmt.Errorf("invalid Mieru settings: %w", err)
 		}
 	}
+	switch s.Profile {
+	case "", "iplc", "balanced", "stealth", "custom":
+	default:
+		return s, "", 0, 0, errors.New("invalid Mieru profile")
+	}
 	var st struct {
 		Network string `json:"network"`
 	}
@@ -41,6 +47,13 @@ func Parse(settings, stream json.RawMessage, port int) (Settings, string, int, i
 	}
 	if network != "TCP" && network != "UDP" {
 		return s, "", 0, 0, errors.New("Mieru network must be TCP or UDP")
+	}
+	if s.Profile != "" && s.Profile != "custom" {
+		preset := s
+		preset.Profile = ""
+		if InferProfile(preset, network) != s.Profile {
+			return s, "", 0, 0, errors.New("Mieru profile does not match its settings")
+		}
 	}
 	start, end := port, port
 	if s.PortRange != "" {
@@ -74,4 +87,46 @@ func Parse(settings, stream json.RawMessage, port int) (Settings, string, int, i
 		}
 	}
 	return s, network, start, end, nil
+}
+
+// InferProfile recognizes the built-in Mieru presets from the effective
+// server/client values. It also understands profile metadata written by MCUI.
+func InferProfile(s Settings, network string) string {
+	if s.Profile != "" {
+		return s.Profile
+	}
+	network = strings.ToUpper(network)
+	if network != "TCP" || (s.MTU != 0 && s.MTU != 1400) ||
+		(s.Multiplexing != "" && s.Multiplexing != "MULTIPLEXING_OFF") ||
+		(s.HandshakeMode != "" && s.HandshakeMode != "HANDSHAKE_NO_WAIT") {
+		return "custom"
+	}
+	if len(s.TrafficPattern) == 0 || string(s.TrafficPattern) == "null" {
+		return "iplc"
+	}
+	var p struct {
+		Nonce struct {
+			Type    string `json:"type"`
+			MinLen  int    `json:"minLen"`
+			MaxLen  int    `json:"maxLen"`
+			ApplyUD bool   `json:"applyToAllUDPPacket"`
+		} `json:"nonce"`
+		Padding struct {
+			Middle int `json:"maxMiddlePaddingLen"`
+			End    int `json:"maxEndPaddingLen"`
+		} `json:"padding"`
+		TCPFragment struct {
+			Enable bool `json:"enable"`
+		} `json:"tcpFragment"`
+	}
+	if json.Unmarshal(s.TrafficPattern, &p) != nil || p.Nonce.Type != "NONCE_TYPE_PRINTABLE" || !p.Nonce.ApplyUD {
+		return "custom"
+	}
+	if p.Nonce.MinLen == 4 && p.Nonce.MaxLen == 8 && p.Padding.Middle == 0 && p.Padding.End == 128 && !p.TCPFragment.Enable {
+		return "balanced"
+	}
+	if p.Nonce.MinLen == 6 && p.Nonce.MaxLen == 12 && p.Padding.Middle == 64 && p.Padding.End == 255 && p.TCPFragment.Enable {
+		return "stealth"
+	}
+	return "custom"
 }

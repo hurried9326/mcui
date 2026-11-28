@@ -15,11 +15,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ACnoway/mcui/internal/agent/core"
+	"github.com/ACnoway/mcui/pkg/mieru"
 	"github.com/ACnoway/mcui/pkg/proto"
 )
 
@@ -379,6 +381,15 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 		d.state = proto.CoreStopped
 		return proto.ApplyStateResponse{Applied: true, ConfigHash: "empty"}, nil
 	}
+	for _, inbound := range spec.Inbounds {
+		settings, _, _, _, parseErr := mieru.Parse(inbound.Settings, inbound.StreamSettings, inbound.Port)
+		if parseErr != nil {
+			return proto.ApplyStateResponse{}, parseErr
+		}
+		if len(settings.TrafficPattern) > 0 && string(settings.TrafficPattern) != "null" && !mitaVersionAtLeast(d.version, "3.28.0") {
+			return proto.ApplyStateResponse{}, fmt.Errorf("Mieru traffic patterns require mita 3.28.0 or newer; installed version is %s", d.version)
+		}
+	}
 	raw, hash, err := RenderConfig(spec)
 	if err != nil {
 		// A rejected configuration must not keep serving credentials that were
@@ -509,6 +520,46 @@ func parseMetrics(raw []byte) (map[string]proto.TrafficCounter, error) {
 	}
 	return out, nil
 }
+
+func mitaVersionAtLeast(current, minimum string) bool {
+	parse := func(value string) ([3]int, bool) {
+		var parts [3]int
+		value = strings.TrimPrefix(strings.TrimPrefix(value, "v"), "V")
+		match := versionRE.FindString(value)
+		if match == "" {
+			return parts, false
+		}
+		match = strings.SplitN(match, "-", 2)[0]
+		match = strings.SplitN(match, "+", 2)[0]
+		fields := strings.Split(match, ".")
+		if len(fields) != len(parts) {
+			return parts, false
+		}
+		for i, field := range fields {
+			n, err := strconv.Atoi(field)
+			if err != nil {
+				return parts, false
+			}
+			parts[i] = n
+		}
+		return parts, true
+	}
+	got, ok := parse(current)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return got[i] > want[i]
+		}
+	}
+	return true
+}
+
 func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -525,25 +576,53 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 	if err != nil {
 		return nil, nil, err
 	}
-	if d.previous == nil {
-		d.previous = map[string]proto.TrafficCounter{}
-		b, e := os.ReadFile(filepath.Join(d.dir, "metrics-snapshot.json"))
-		if e == nil {
-			_ = json.Unmarshal(b, &d.previous)
+	previous := d.previous
+	if previous == nil {
+		b, readErr := os.ReadFile(filepath.Join(d.dir, "metrics-snapshot.json"))
+		if readErr == nil {
+			if err = json.Unmarshal(b, &previous); err != nil || previous == nil {
+				return nil, nil, errors.New("invalid persisted mita metrics snapshot")
+			}
+		} else if os.IsNotExist(readErr) {
+			previous = current
 		} else {
-			d.previous = current
+			return nil, nil, fmt.Errorf("read mita metrics snapshot: %w", readErr)
 		}
 	}
-	delta := trafficDelta(d.previous, current)
+	delta := trafficDelta(previous, current)
 	b, err := json.Marshal(current)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = os.WriteFile(filepath.Join(d.dir, "metrics-snapshot.json"), b, 0600); err != nil {
+	if err = writeMetricsSnapshot(d.dir, b); err != nil {
 		return nil, nil, err
 	}
 	d.previous = current
 	return delta, nil, nil
+}
+
+func writeMetricsSnapshot(dir string, raw []byte) (retErr error) {
+	file, err := os.CreateTemp(dir, ".metrics-snapshot-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = os.Remove(file.Name())
+	}()
+	if err = file.Chmod(0600); err == nil {
+		_, err = file.Write(raw)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), filepath.Join(dir, "metrics-snapshot.json"))
 }
 
 func trafficDelta(previous, current map[string]proto.TrafficCounter) map[string]proto.TrafficCounter {
