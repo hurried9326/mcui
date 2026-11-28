@@ -743,22 +743,53 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	script := fmt.Sprintf(`#!/usr/bin/env sh
 set -eu
 
+ACTION="install"
 ENROLL_TOKEN=""
 MASTER_URL="%s"
 INSECURE_FLAG=""
 
+if [ $# -gt 0 ]; then
+  case "$1" in install|update|uninstall) ACTION="$1"; shift ;; esac
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
-    --token) ENROLL_TOKEN="$2"; shift 2 ;;
-    --master) MASTER_URL="$2"; shift 2 ;;
-    --insecure) INSECURE_FLAG="--insecure"; shift 1 ;;
-    *) shift 1 ;;
+    --token|--master)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then echo "Error: $1 requires a value" >&2; exit 1; fi
+      if [ "$1" = "--token" ]; then ENROLL_TOKEN="$2"; else MASTER_URL="$2"; fi
+      shift 2 ;;
+    --insecure) INSECURE_FLAG="--insecure"; shift ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
-if [ -z "$ENROLL_TOKEN" ]; then
-  echo "Error: --token <ENROLL_TOKEN> is required" >&2
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Error: run this script as root" >&2
   exit 1
+fi
+
+if [ "$ACTION" = "uninstall" ]; then
+  if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/mcui-agent.service ]; then
+    systemctl disable --now mcui-agent.service
+    rm -f /etc/systemd/system/mcui-agent.service
+    systemctl daemon-reload
+  fi
+  rm -f /usr/local/bin/mcui-agent /usr/local/bin/mcui-agent.tmp /etc/mcui-agent/agent.json
+  rmdir /etc/mcui-agent 2>/dev/null || true
+  echo "mcui-agent uninstalled. /var/lib/mcui-agent is preserved."
+  exit 0
+fi
+
+if [ "$ACTION" = "install" ]; then
+  if [ -z "$ENROLL_TOKEN" ]; then echo "Error: --token <ENROLL_TOKEN> is required" >&2; exit 1; fi
+  if [ -e /etc/mcui-agent/agent.json ]; then
+    echo "Error: Agent configuration already exists; use update or uninstall first" >&2
+    exit 1
+  fi
+else
+  if [ ! -f /etc/mcui-agent/agent.json ] || [ ! -f /usr/local/bin/mcui-agent ]; then
+    echo "Error: Agent is not installed; use install first" >&2
+    exit 1
+  fi
 fi
 
 ARCH="$(uname -m)"
@@ -770,11 +801,14 @@ esac
 
 mkdir -p /usr/local/bin /etc/mcui-agent /var/lib/mcui-agent
 echo "Downloading mcui-agent (linux-${GO_ARCH}) from ${MASTER_URL}..."
+trap 'rm -f /usr/local/bin/mcui-agent.tmp' EXIT HUP INT TERM
 curl -fsSL ${INSECURE_FLAG:+-k} "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}" -o /usr/local/bin/mcui-agent.tmp
 chmod +x /usr/local/bin/mcui-agent.tmp
 mv /usr/local/bin/mcui-agent.tmp /usr/local/bin/mcui-agent
+trap - EXIT HUP INT TERM
 
-cat >/etc/mcui-agent/agent.json <<EOF
+if [ "$ACTION" = "install" ]; then
+  cat >/etc/mcui-agent/agent.json <<EOF
 {
   "masterUrl": "${MASTER_URL}",
   "enrollToken": "${ENROLL_TOKEN}",
@@ -782,10 +816,12 @@ cat >/etc/mcui-agent/agent.json <<EOF
   "insecureTls": $( [ -n "$INSECURE_FLAG" ] && echo "true" || echo "false" )
 }
 EOF
-chmod 600 /etc/mcui-agent/agent.json
+  chmod 600 /etc/mcui-agent/agent.json
+fi
 
 if command -v systemctl >/dev/null 2>&1; then
-  cat >/etc/systemd/system/mcui-agent.service <<'UNIT'
+  if [ "$ACTION" = "install" ]; then
+    cat >/etc/systemd/system/mcui-agent.service <<'UNIT'
 [Unit]
 Description=MCUI Zero-Port Node Agent
 After=network-online.target
@@ -801,11 +837,14 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload
-  systemctl enable --now mcui-agent.service
-  echo "mcui-agent installed and started (0 listening ports; no proxy cores installed yet)."
+    systemctl daemon-reload
+    systemctl enable --now mcui-agent.service
+  else
+    systemctl restart mcui-agent.service
+  fi
+  echo "mcui-agent ${ACTION} complete."
 else
-  echo "systemd not detected. Run manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
+  echo "systemd not detected. Start or restart manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
 fi
 `, masterOrigin)
 	_, _ = w.Write([]byte(script))
