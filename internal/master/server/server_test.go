@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -27,6 +28,7 @@ import (
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/internal/master/server"
 	"github.com/hurried9326/mcui/internal/master/service"
+	"github.com/hurried9326/mcui/internal/master/sub"
 	"github.com/hurried9326/mcui/internal/master/tunnel"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
@@ -298,6 +300,15 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	if !strings.HasPrefix(subText, "vless://"+clEnv.Obj.UUID+"@tyo.example.com:") || !strings.Contains(subText, "security=reality") {
 		t.Fatalf("unexpected subscription output: %q", subText)
 	}
+
+	// 9. Fetch Admin client links endpoint and verify node metadata is included
+	code, linksEnv := doAdminJSON[sub.SubscriptionBundle](t, http.MethodGet, ts.URL+"/api/clients/1/links", adminToken, nil)
+	if code != http.StatusOK || !linksEnv.Success {
+		t.Fatalf("GET /api/clients/1/links failed: HTTP %d %+v", code, linksEnv)
+	}
+	if len(linksEnv.Obj.LinkItems) != 1 || linksEnv.Obj.LinkItems[0].NodeName != "tokyo-01" || linksEnv.Obj.LinkItems[0].Link != subText {
+		t.Fatalf("unexpected linkItems in client links response: %+v", linksEnv.Obj.LinkItems)
+	}
 }
 
 func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
@@ -356,5 +367,124 @@ func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
 		if !bytes.Equal(rec.Body.Bytes(), indexBytes) {
 			t.Fatalf("GET %s body did not match embedded index.html", spaPath)
 		}
+	}
+}
+
+func TestGetClientLinks_IncludesNodeName(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{BinDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	handler := srv.Handler()
+
+	doReq := func(method, target, token string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var reader io.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatalf("marshal body: %v", err)
+			}
+			reader = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, target, reader)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginRec := doReq(http.MethodPost, "/api/auth/login", "", map[string]string{
+		"username": "admin",
+		"password": "admin",
+	})
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login HTTP %d: %s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginEnv proto.APIEnvelope[map[string]any]
+	if err := json.NewDecoder(loginRec.Body).Decode(&loginEnv); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+	token, _ := loginEnv.Obj["token"].(string)
+
+	nodeRec := doReq(http.MethodPost, "/api/nodes", token, service.CreateNodeInput{
+		Name:       "uktest",
+		PublicHost: "uk.example.com",
+	})
+	if nodeRec.Code != http.StatusCreated {
+		t.Fatalf("create node HTTP %d: %s", nodeRec.Code, nodeRec.Body.String())
+	}
+	var nodeEnv proto.APIEnvelope[service.NodeWithEnroll]
+	if err := json.NewDecoder(nodeRec.Body).Decode(&nodeEnv); err != nil {
+		t.Fatalf("decode node: %v", err)
+	}
+	nodeID := nodeEnv.Obj.Node.ID
+
+	if err := gdb.Create(&model.NodeCore{
+		NodeID:           nodeID,
+		CoreType:         proto.CoreXray,
+		Installed:        true,
+		InstalledVersion: "v26.10.31",
+		State:            proto.CoreStopped,
+	}).Error; err != nil {
+		t.Fatalf("seed node core: %v", err)
+	}
+
+	ibRec := doReq(http.MethodPost, "/api/inbounds", token, service.InboundInput{
+		NodeID:   nodeID,
+		CoreType: proto.CoreXray,
+		Remark:   "UK-Reality",
+		Port:     443,
+		Protocol: proto.ProtocolVLESS,
+	})
+	if ibRec.Code != http.StatusCreated {
+		t.Fatalf("create inbound HTTP %d: %s", ibRec.Code, ibRec.Body.String())
+	}
+	var ibEnv proto.APIEnvelope[model.Inbound]
+	if err := json.NewDecoder(ibRec.Body).Decode(&ibEnv); err != nil {
+		t.Fatalf("decode inbound: %v", err)
+	}
+
+	clRec := doReq(http.MethodPost, "/api/clients", token, service.ClientInput{
+		Email:      "bob@example.com",
+		SubID:      "bob-sub-01",
+		InboundIDs: []uint{ibEnv.Obj.ID},
+	})
+	if clRec.Code != http.StatusCreated {
+		t.Fatalf("create client HTTP %d: %s", clRec.Code, clRec.Body.String())
+	}
+	var clEnv proto.APIEnvelope[model.Client]
+	if err := json.NewDecoder(clRec.Body).Decode(&clEnv); err != nil {
+		t.Fatalf("decode client: %v", err)
+	}
+
+	linksRec := doReq(http.MethodGet, fmt.Sprintf("/api/clients/%d/links", clEnv.Obj.ID), token, nil)
+	if linksRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/clients/1/links HTTP %d: %s", linksRec.Code, linksRec.Body.String())
+	}
+	var linksEnv proto.APIEnvelope[sub.SubscriptionBundle]
+	if err := json.NewDecoder(linksRec.Body).Decode(&linksEnv); err != nil {
+		t.Fatalf("decode links: %v", err)
+	}
+	if !linksEnv.Success || len(linksEnv.Obj.LinkItems) != 1 || len(linksEnv.Obj.Links) != 1 {
+		t.Fatalf("unexpected bundle: %+v", linksEnv.Obj)
+	}
+	item := linksEnv.Obj.LinkItems[0]
+	if item.NodeName != "uktest" || item.InboundRemark != "UK-Reality" || item.Link != linksEnv.Obj.Links[0] {
+		t.Fatalf("unexpected link item: %+v", item)
 	}
 }

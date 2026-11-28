@@ -103,9 +103,20 @@ export interface OverviewStats {
   totalTrafficDn: number;
 }
 
+export interface ShareLinkItem {
+  nodeId: number;
+  nodeName: string;
+  inboundId: number;
+  inboundRemark: string;
+  protocol: ProtocolType;
+  port: number;
+  link: string;
+}
+
 export interface SubscriptionBundle {
   client: ClientItem;
   links: string[];
+  linkItems?: ShareLinkItem[];
   rawBase64: string;
 }
 

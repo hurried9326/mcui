@@ -37,6 +37,7 @@ import {
   generateUUID,
   type ClientItem,
   type InboundItem,
+  type ShareLinkItem,
   type SubscriptionBundle,
 } from './api';
 
@@ -61,6 +62,22 @@ export default function ClientsPage() {
   const [editing, setEditing] = useState<ClientItem | null>(null);
   const [subModal, setSubModal] = useState<SubscriptionBundle | null>(null);
   const [form] = Form.useForm<ClientFormValues>();
+
+  const subLinkItems = useMemo<ShareLinkItem[]>(() => {
+    if (!subModal) return [];
+    if (subModal.linkItems !== undefined && (subModal.linkItems.length > 0 || subModal.links.length === 0)) {
+      return subModal.linkItems;
+    }
+    return subModal.links.map((link, idx) => ({
+      nodeId: 0,
+      nodeName: `节点 #${idx + 1}`,
+      inboundId: 0,
+      inboundRemark: '',
+      protocol: 'vless',
+      port: 0,
+      link,
+    }));
+  }, [subModal]);
 
   const { data: clients = [], isLoading } = useQuery({
     queryKey: ['clients'],
@@ -132,7 +149,7 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success(editing ? '客户端配置及节点绑定已同步' : '全局客户端已创建并下发至所选节点');
+      message.success(editing ? '客户端配置及节点绑定已同步' : '客户端已创建并下发至所选节点');
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -394,7 +411,7 @@ export default function ClientsPage() {
       </Card>
 
       <Modal
-        title={editing ? `编辑客户端 — ${editing.email}` : '新建全局客户端'}
+        title={editing ? `编辑客户端 — ${editing.email}` : '新建客户端'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
@@ -497,8 +514,8 @@ export default function ClientsPage() {
             </div>
 
             <div>
-              <Typography.Text strong>单节点直连分享链接 ({subModal.links.length}):</Typography.Text>
-              {subModal.links.length === 0 ? (
+              <Typography.Text strong>单节点直连分享链接 ({subLinkItems.length}):</Typography.Text>
+              {subLinkItems.length === 0 ? (
                 <div style={{ marginTop: 8 }}>
                   <Typography.Text type="secondary">
                     当前无可用链接（请确认已绑定启用的入站，且对应节点已有公网 IP 或连接域名）
@@ -506,20 +523,62 @@ export default function ClientsPage() {
                 </div>
               ) : (
                 <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
-                  {subModal.links.map((lk, idx) => (
-                    <div key={idx} className="code-box mono" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{lk}</span>
-                      <Button
-                        size="small"
-                        type="link"
-                        icon={<CopyOutlined />}
-                        onClick={() => {
-                          navigator.clipboard.writeText(lk);
-                          message.success('节点链接已复制');
-                        }}
-                      />
-                    </div>
-                  ))}
+                  {subLinkItems.map((item, idx) => {
+                    const nodeLabel = item.nodeName || (item.nodeId ? `节点 #${item.nodeId}` : `节点 #${idx + 1}`);
+                    return (
+                      <div
+                        key={item.inboundId || idx}
+                        className="code-box"
+                        style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px' }}
+                      >
+                        <Tooltip
+                          title={
+                            item.inboundRemark
+                              ? `${nodeLabel} · ${item.inboundRemark} (${item.protocol.toUpperCase()} :${item.port})`
+                              : nodeLabel
+                          }
+                        >
+                          <Tag
+                            color="blue"
+                            style={{
+                              marginInlineEnd: 0,
+                              flexShrink: 0,
+                              maxWidth: 180,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {nodeLabel}
+                          </Tag>
+                        </Tooltip>
+                        <span
+                          className="mono"
+                          title={item.link}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.link}
+                        </span>
+                        <Tooltip title="复制节点链接">
+                          <Button
+                            size="small"
+                            type="link"
+                            style={{ flexShrink: 0 }}
+                            icon={<CopyOutlined />}
+                            onClick={() => {
+                              navigator.clipboard.writeText(item.link);
+                              message.success('节点链接已复制');
+                            }}
+                          />
+                        </Tooltip>
+                      </div>
+                    );
+                  })}
                 </Space>
               )}
             </div>
