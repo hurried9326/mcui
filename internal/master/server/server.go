@@ -773,9 +773,9 @@ if [ "$ACTION" = "uninstall" ]; then
     rm -f /etc/systemd/system/mcui-agent.service
     systemctl daemon-reload
   fi
-  rm -f /usr/local/bin/mcui-agent /usr/local/bin/mcui-agent.tmp /etc/mcui-agent/agent.json
-  rmdir /etc/mcui-agent 2>/dev/null || true
-  echo "mcui-agent uninstalled. /var/lib/mcui-agent is preserved."
+  rm -f /usr/local/bin/mcui-agent /usr/local/bin/mcui-agent.tmp
+  rm -rf /etc/mcui-agent /var/lib/mcui-agent
+  echo "mcui-agent, configuration, data and core files removed."
   exit 0
 fi
 
