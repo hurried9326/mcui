@@ -3,6 +3,8 @@ package mita
 import (
 	"encoding/json"
 	"github.com/hurried9326/mcui/pkg/proto"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -32,6 +34,38 @@ func TestRenderConfigAggregatesAndRejectsConflicts(t *testing.T) {
 		t.Fatal("expected conflicting MTU rejection")
 	}
 }
+
+func TestRenderConfigAcceptsMatchingProfilesAndRejectsMixing(t *testing.T) {
+	balanced := json.RawMessage(`{"profile":"balanced","mtu":1400,"multiplexing":"MULTIPLEXING_OFF","handshakeMode":"HANDSHAKE_NO_WAIT","trafficPattern":{"seed":42,"unlockAll":false,"nonce":{"type":"NONCE_TYPE_PRINTABLE","applyToAllUDPPacket":true,"minLen":4,"maxLen":8},"padding":{"maxMiddlePaddingLen":0,"maxEndPaddingLen":128}}}`)
+	spec := proto.DesiredCoreSpec{CoreType: proto.CoreMita, Inbounds: []proto.InboundSpec{
+		{Protocol: proto.ProtocolMieru, Port: 2000, Settings: balanced, StreamSettings: json.RawMessage(`{"network":"tcp"}`), Users: []proto.InboundUserSpec{{Email: "alice", Password: "secret"}}},
+		{Protocol: proto.ProtocolMieru, Port: 3000, Settings: balanced, StreamSettings: json.RawMessage(`{"network":"tcp"}`), Users: []proto.InboundUserSpec{{Email: "bob", Password: "secret"}}},
+	}}
+	if _, _, err := RenderConfig(spec); err != nil {
+		t.Fatalf("matching profile rejected: %v", err)
+	}
+	spec.Inbounds[0].Settings = json.RawMessage(`{"profile":"iplc","mtu":1400,"multiplexing":"MULTIPLEXING_OFF","handshakeMode":"HANDSHAKE_NO_WAIT"}`)
+	if _, _, err := RenderConfig(spec); err == nil {
+		t.Fatal("mixed Mieru profiles accepted")
+	}
+}
+
+func TestMitaVersionAtLeast(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    bool
+	}{
+		{version: "v3.27.9", want: false},
+		{version: "v3.28.0", want: true},
+		{version: "3.40.0", want: true},
+		{version: "unknown", want: false},
+	} {
+		if got := mitaVersionAtLeast(tc.version, "3.28.0"); got != tc.want {
+			t.Errorf("mitaVersionAtLeast(%q) = %v, want %v", tc.version, got, tc.want)
+		}
+	}
+}
+
 func TestMetricsAndSafeRollback(t *testing.T) {
 	got, err := parseMetrics([]byte(`{"user - alice":{"UploadBytes":12,"DownloadBytes":34},"traffic":{"UploadBytes":99}}`))
 	if err != nil || got["alice"].Up != 12 || got["alice"].Down != 34 {
@@ -61,6 +95,20 @@ func TestTrafficDeltaHandlesReset(t *testing.T) {
 	for name, want := range map[string]proto.TrafficCounter{"a": {Up: 20, Down: 50}, "b": {Up: 3, Down: 7}, "c": {Up: 2, Down: 4}} {
 		if got[name] != want {
 			t.Fatalf("%s: got %+v want %+v", name, got[name], want)
+		}
+	}
+}
+
+func TestMetricsSnapshotReplacesPreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "metrics-snapshot.json")
+	for _, value := range []string{`{"alice":{"up":1,"down":2}}`, `{"alice":{"up":3,"down":4}}`} {
+		if err := writeMetricsSnapshot(dir, []byte(value)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != value {
+			t.Fatalf("snapshot %q, %v; want %q", got, err, value)
 		}
 	}
 }

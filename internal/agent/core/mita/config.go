@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -17,6 +18,7 @@ func RenderConfig(spec proto.DesiredCoreSpec) ([]byte, string, error) {
 	bindings := make([]map[string]any, 0, len(spec.Inbounds))
 	users := map[string]string{}
 	globals := map[string]json.RawMessage{}
+	globalProfile := ""
 	for _, ib := range spec.Inbounds {
 		if ib.Protocol != proto.ProtocolMieru {
 			return nil, "", fmt.Errorf("unsupported mita protocol %q", ib.Protocol)
@@ -24,6 +26,13 @@ func RenderConfig(spec proto.DesiredCoreSpec) ([]byte, string, error) {
 		s, network, _, _, err := mieru.Parse(ib.Settings, ib.StreamSettings, ib.Port)
 		if err != nil {
 			return nil, "", err
+		}
+		profile := mieru.InferProfile(s, network)
+		if profile != "custom" {
+			if globalProfile != "" && globalProfile != profile {
+				return nil, "", fmt.Errorf("conflicting Mieru profiles %s and %s", globalProfile, profile)
+			}
+			globalProfile = profile
 		}
 		binding := map[string]any{"protocol": network}
 		if s.PortRange != "" {
@@ -79,6 +88,11 @@ func RenderConfig(spec proto.DesiredCoreSpec) ([]byte, string, error) {
 				return nil, "", fmt.Errorf("conflicting Mieru global setting %s", key)
 			}
 			globals[key] = v
+		}
+	}
+	if globalProfile == "iplc" {
+		if _, configured := globals["trafficPattern"]; configured {
+			return nil, "", errors.New("Mieru IPLC profile conflicts with an enabled traffic pattern")
 		}
 	}
 	names := make([]string, 0, len(users))
