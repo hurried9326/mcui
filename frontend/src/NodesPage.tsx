@@ -463,7 +463,7 @@ export default function NodesPage() {
             </div>
           ))}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            安装令牌仅可使用一次，有效期 24 小时。更新保留节点配置和凭证；卸载会删除 Agent 程序、服务、配置以及节点上的全部 Agent 数据和内核文件。
+            安装令牌仅可使用一次，有效期 24 小时。更新保留节点配置和凭证；卸载会删除 Agent 程序、服务、配置以及节点上的全部 Agent 数据和内核文件。支持 systemd（Debian / Ubuntu / RHEL 等）与 OpenRC（Alpine Linux）；若无 curl 可先安装 curl 或改用 wget -qO- 拉取脚本。
           </Typography.Text>
         </Space>
       </Modal>

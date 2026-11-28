@@ -773,6 +773,13 @@ if [ "$ACTION" = "uninstall" ]; then
     rm -f /etc/systemd/system/mcui-agent.service
     systemctl daemon-reload
   fi
+  if command -v rc-service >/dev/null 2>&1 && [ -f /etc/init.d/mcui-agent ]; then
+    rc-service mcui-agent stop >/dev/null 2>&1 || true
+    if command -v rc-update >/dev/null 2>&1; then
+      rc-update del mcui-agent default >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/init.d/mcui-agent /run/mcui-agent.pid /var/log/mcui-agent.log
+  fi
   rm -f /usr/local/bin/mcui-agent /usr/local/bin/mcui-agent.tmp
   rm -rf /etc/mcui-agent /var/lib/mcui-agent
   echo "mcui-agent, configuration, data and core files removed."
@@ -799,10 +806,40 @@ case "$ARCH" in
   *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
+if command -v apk >/dev/null 2>&1 && [ ! -f /etc/ssl/certs/ca-certificates.crt ]; then
+  echo "Installing ca-certificates on Alpine..."
+  apk add --no-cache ca-certificates >/dev/null 2>&1 || echo "Warning: failed to install ca-certificates; HTTPS connections may fail." >&2
+fi
+
+download_file() {
+  url="$1"
+  dest="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL ${INSECURE_FLAG:+-k} "$url" -o "$dest"
+    return $?
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    if [ -n "$INSECURE_FLAG" ] && wget --help 2>&1 | grep -q -- '--no-check-certificate'; then
+      if ! wget -q --no-check-certificate -O "$dest" "$url"; then
+        echo "Error: failed to download ${url} with wget (try installing curl: apk add --no-cache curl)" >&2
+        return 1
+      fi
+    else
+      if ! wget -q -O "$dest" "$url"; then
+        echo "Error: failed to download ${url} with wget (try installing curl: apk add --no-cache curl)" >&2
+        return 1
+      fi
+    fi
+    return 0
+  fi
+  echo "Error: neither curl nor wget is installed" >&2
+  return 1
+}
+
 mkdir -p /usr/local/bin /etc/mcui-agent /var/lib/mcui-agent
 echo "Downloading mcui-agent (linux-${GO_ARCH}) from ${MASTER_URL}..."
 trap 'rm -f /usr/local/bin/mcui-agent.tmp' EXIT HUP INT TERM
-curl -fsSL ${INSECURE_FLAG:+-k} "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}" -o /usr/local/bin/mcui-agent.tmp
+download_file "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}" /usr/local/bin/mcui-agent.tmp
 chmod +x /usr/local/bin/mcui-agent.tmp
 mv /usr/local/bin/mcui-agent.tmp /usr/local/bin/mcui-agent
 trap - EXIT HUP INT TERM
@@ -843,8 +880,45 @@ UNIT
     systemctl restart mcui-agent.service
   fi
   echo "mcui-agent ${ACTION} complete."
+elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1 && [ -d /run/openrc ]; then
+  if [ "$ACTION" = "install" ]; then
+    cat >/etc/init.d/mcui-agent <<'OPENRC'
+#!/sbin/openrc-run
+
+name="mcui-agent"
+description="MCUI Zero-Port Node Agent"
+command="/usr/local/bin/mcui-agent"
+command_args="-config /etc/mcui-agent/agent.json"
+pidfile="/run/${RC_SVCNAME}.pid"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+output_log="/var/log/mcui-agent.log"
+error_log="/var/log/mcui-agent.log"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	if [ "$(ulimit -n 2>/dev/null || echo 0)" -lt 1048576 ] 2>/dev/null; then
+		ulimit -n 1048576 2>/dev/null || true
+	fi
+}
+OPENRC
+    chmod 755 /etc/init.d/mcui-agent
+    rc-update add mcui-agent default
+    rc-service mcui-agent start
+    echo "mcui-agent ${ACTION} complete."
+  elif [ -f /etc/init.d/mcui-agent ]; then
+    rc-service mcui-agent restart
+    echo "mcui-agent ${ACTION} complete."
+  else
+    echo "OpenRC service /etc/init.d/mcui-agent not found. Restart manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
+  fi
 else
-  echo "systemd not detected. Start or restart manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
+  echo "No supported service manager (systemd/OpenRC) detected. Start or restart manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
 fi
 `, masterOrigin)
 	_, _ = w.Write([]byte(script))
