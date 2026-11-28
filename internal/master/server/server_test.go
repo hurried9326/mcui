@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/hurried9326/mcui/internal/agent/core/xray"
 	agenttunnel "github.com/hurried9326/mcui/internal/agent/tunnel"
 	"github.com/hurried9326/mcui/internal/master/db"
+	"github.com/hurried9326/mcui/internal/master/dist"
 	"github.com/hurried9326/mcui/internal/master/hub"
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/internal/master/server"
@@ -295,5 +297,64 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	subText := string(subBody)
 	if !strings.HasPrefix(subText, "vless://"+clEnv.Obj.UUID+"@tyo.example.com:") || !strings.Contains(subText, "security=reality") {
 		t.Fatalf("unexpected subscription output: %q", subText)
+	}
+}
+
+func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{BinDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+
+	handler := srv.Handler()
+
+	// API, missing assets, and invalid /sub or /dl paths must not fall back to SPA HTML.
+	for _, tc := range []struct {
+		path       string
+		wantStatus int
+	}{
+		{"/api/does-not-exist", http.StatusNotFound},
+		{"/assets/nonexistent-bundle.js", http.StatusNotFound},
+		{"/sub/", http.StatusNotFound},
+		{"/dl/", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.wantStatus {
+			t.Fatalf("GET %s status = %d, want %d", tc.path, rec.Code, tc.wantStatus)
+		}
+	}
+
+	indexBytes, err := fs.ReadFile(dist.Assets, "index.html")
+	if err != nil {
+		t.Skip("internal/master/dist/index.html not embedded (run via make test)")
+	}
+
+	for _, spaPath := range []string{"/", "/overview", "/nodes", "/nodes/1", "/inbounds", "/clients", "/settings", "/login"} {
+		req := httptest.NewRequest(http.MethodGet, spaPath, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", spaPath, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("GET %s Content-Type = %q, want text/html", spaPath, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("GET %s Cache-Control = %q, want no-cache", spaPath, cc)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), indexBytes) {
+			t.Fatalf("GET %s body did not match embedded index.html", spaPath)
+		}
 	}
 }
