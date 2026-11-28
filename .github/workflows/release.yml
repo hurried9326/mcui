@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha)?$ ]]; then
+            echo "Unsupported release tag: $GITHUB_REF_NAME" >&2
+            echo "Expected vX.Y.Z or vX.Y.Z-alpha" >&2
+            exit 1
+          fi
+
+  build:
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build master and agent binaries
+        env:
+          CGO_ENABLED: 0
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p release
+          go build -trimpath -ldflags="-s -w" -o "release/mcui-master-linux-${GOARCH}" ./cmd/master
+          go build -trimpath -ldflags="-s -w" -o "release/mcui-agent-linux-${GOARCH}" ./cmd/agent
+          tar -czf "release/mcui-linux-${GOARCH}.tar.gz" -C release \
+            "mcui-master-linux-${GOARCH}" \
+            "mcui-agent-linux-${GOARCH}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-linux-${{ matrix.goarch }}
+          path: release/mcui-linux-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-linux-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: sha256sum release-assets/*.tar.gz > release-assets/SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-alpha') }}
+          make_latest: ${{ !contains(github.ref_name, '-alpha') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
