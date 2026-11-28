@@ -47,3 +47,12 @@ func SHA256Hex(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
+
+// Shadowsocks2022UserKey converts a client credential into a method-sized PSK.
+func Shadowsocks2022UserKey(method, password string) string {
+	sum := sha256.Sum256([]byte("mcui:ss2022:user:" + password))
+	if method == "2022-blake3-aes-128-gcm" {
+		return base64.StdEncoding.EncodeToString(sum[:16])
+	}
+	return base64.StdEncoding.EncodeToString(sum[:])
+}

@@ -103,6 +103,9 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 	if err := validateInboundInput(in); err != nil {
 		return nil, err
 	}
+	if err := prepareSS2022Settings(&in, ""); err != nil {
+		return nil, err
+	}
 
 	var node model.Node
 	if err := s.db.First(&node, in.NodeID).Error; err != nil {
@@ -177,6 +180,9 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 	if err := validateInboundInput(in); err != nil {
 		return nil, err
 	}
+	if err := prepareSS2022Settings(&in, ib.Settings); err != nil {
+		return nil, err
+	}
 
 	if in.Port != ib.Port || in.NodeID != ib.NodeID {
 		var dup int64
@@ -225,6 +231,43 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 		_ = s.reconcile.ReconcileNode(ctx, ib.NodeID)
 	}
 	return &ib, nil
+}
+
+func prepareSS2022Settings(in *InboundInput, previous string) error {
+	if in.Protocol != proto.ProtocolShadowsocks || len(in.Settings) == 0 {
+		return nil
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(in.Settings, &settings); err != nil || settings == nil {
+		return errors.New("invalid Shadowsocks settings")
+	}
+	method, _ := settings["method"].(string)
+	if !strings.HasPrefix(method, "2022-blake3-") {
+		return nil
+	}
+	var old map[string]any
+	_ = json.Unmarshal([]byte(previous), &old)
+	key, _ := settings["password"].(string)
+	if key == "" && old["method"] == method {
+		key, _ = old["password"].(string)
+	}
+	if key == "" {
+		n := 32
+		if method == "2022-blake3-aes-128-gcm" {
+			n = 16
+		}
+		var err error
+		key, err = crypto.RandomBase64(n)
+		if err != nil {
+			return err
+		}
+	}
+	settings["password"] = key
+	raw, err := json.Marshal(settings)
+	if err == nil {
+		in.Settings = raw
+	}
+	return err
 }
 
 func (s *InboundService) DeleteInbound(ctx context.Context, id uint) error {

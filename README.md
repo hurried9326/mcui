@@ -81,6 +81,13 @@ docker compose logs -f master
 3. 在 **「入站管理」**（`/inbounds`，支持通过折叠下拉菜单按节点搜索过滤并同步 `?node=` 参数）为该节点创建 VLESS-Reality / Trojan / VMess / Shadowsocks 入站。
 4. 在 **「全局客户端」**（`/clients`）创建客户并勾选任意节点的入站，一键复制聚合订阅链接或二维码；如需修改管理员账号密码可前往 **「系统设置」**（`/settings`）。
 
+### 入站协议参数
+
+- VLESS Encryption 默认为 `none`。点击「生成加密参数」可生成 X25519 认证参数，也可填写 `xray vlessenc` 生成的匹配参数：`decryption` 下发至 Xray，`encryption` 写入客户端分享链接。需要使用支持 VLESS Encryption 的 Xray 和客户端；重新生成后需更新客户端订阅。
+- REALITY 支持 Show 调试日志、uTLS 客户端指纹、最大时间差（毫秒，0 表示不限制）、SpiderX 和多个 Short ID。新建或重新生成密钥时生成四个随机 Short ID；也可自行增删，分享链接使用第一个。修改密钥或 Short ID 后需更新客户端订阅。
+- Shadowsocks 支持传统 AEAD 及 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`。SS 2022 自动生成服务端密钥，AES 多用户模式从客户密码派生各自的密钥，并在订阅中组合服务端与客户密钥。请为客户设置高强度密码。
+- Xray 的 SS 2022 ChaCha20 只支持单用户模式：绑定客户共享同一个入站密钥，无法单独撤销某一客户或统计其流量；当没有启用的客户时该入站不会启动。需要独立客户控制时请选择 SS 2022 AES。切换加密方法会更换服务端密钥，需要更新订阅。
+
 
 ### Agent 操作命令
 

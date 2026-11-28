@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/ACnoway/mcui/pkg/crypto"
 	"github.com/ACnoway/mcui/pkg/proto"
 )
 
@@ -33,6 +35,15 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 	})
 
 	for _, ib := range spec.Inbounds {
+		// Xray falls back to single-user SS2022 when no clients are present.
+		if ib.Protocol == proto.ProtocolShadowsocks && len(ib.Users) == 0 {
+			var settings map[string]any
+			if json.Unmarshal(ib.Settings, &settings) == nil {
+				if method, ok := settings["method"].(string); ok && strings.HasPrefix(method, "2022-blake3-") {
+					continue
+				}
+			}
+		}
 		entry, err := renderInbound(ib)
 		if err != nil {
 			return nil, "", fmt.Errorf("inbound %q: %w", ib.Tag, err)
@@ -168,10 +179,17 @@ func renderInbound(ib proto.InboundSpec) (map[string]any, error) {
 			baseSettings["network"] = "tcp,udp"
 		}
 		is2022 := len(method) >= 4 && method[:4] == "2022"
+		if method == "2022-blake3-chacha20-poly1305" {
+			// Xray only supports single-user mode for SS2022 ChaCha20.
+			break
+		}
 		for _, u := range ib.Users {
 			pwd := u.Password
 			if pwd == "" {
 				pwd = u.UUID
+			}
+			if is2022 {
+				pwd = crypto.Shadowsocks2022UserKey(method, pwd)
 			}
 			c := map[string]any{
 				"password": pwd,
