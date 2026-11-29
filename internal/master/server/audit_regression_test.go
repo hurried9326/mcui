@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -139,6 +140,38 @@ func TestAuditLoginRateLimit(t *testing.T) {
 		var body proto.APIEnvelope[any]
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestAuditInstallArgumentValidation(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires POSIX shell")
+	}
+	srv, _ := auditServer(t)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "http://panel.example.com/install-agent.sh", nil))
+	// Execute only argument parsing, before any root check, download or file write.
+	validation, _, found := strings.Cut(rec.Body.String(), `if [ "$(id -u)"`)
+	if !found {
+		t.Fatal("missing argument validation boundary")
+	}
+	for _, tc := range []struct {
+		master, token string
+		valid         bool
+	}{
+		{"https://panel.example.com:2053", strings.Repeat("a", 40), true},
+		{"http://[::1]:2053/", strings.Repeat("a", 40), true},
+		{"http://panel.example.com\n\",\"dataDir\":\"/tmp", strings.Repeat("a", 40), false},
+		{"http://panel.example.com/\"bad", strings.Repeat("a", 40), false},
+		{"http://panel.example.com", strings.Repeat("a", 39) + "\n", false},
+	} {
+		cmd := exec.Command(sh, "-s", "--", "--master", tc.master, "--token", tc.token)
+		cmd.Stdin = strings.NewReader(validation)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != tc.valid {
+			t.Errorf("master %q token %q: %v %s", tc.master, tc.token, err, out)
 		}
 	}
 }

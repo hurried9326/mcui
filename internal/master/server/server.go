@@ -841,11 +841,12 @@ done
 
 # Only an HTTP(S) origin and a hexadecimal enrollment token are written to JSON.
 MASTER_URL=${MASTER_URL%%/}
-if ! echo "$MASTER_URL" | LC_ALL=C grep -Eq '^https?://[][A-Za-z0-9.:_-]+$'; then
+if [ "$(printf '%%s' "$MASTER_URL" | wc -l)" -ne 0 ] || ! printf '%%s\n' "$MASTER_URL" | LC_ALL=C grep -Eq '^https?://[][A-Za-z0-9.:_-]+$'; then
   echo "Error: --master must be an HTTP(S) origin" >&2; exit 1
 fi
 if [ "$ACTION" = "install" ]; then
-  if [ "${#ENROLL_TOKEN}" -ne 40 ] || echo "$ENROLL_TOKEN" | LC_ALL=C grep -q '[^0-9a-fA-F]'; then
+  case "$ENROLL_TOKEN" in *[!0-9a-fA-F]*) echo "Error: invalid enrollment token" >&2; exit 1 ;; esac
+  if [ "${#ENROLL_TOKEN}" -ne 40 ]; then
     echo "Error: --token must be a 40-character hexadecimal enrollment token" >&2; exit 1
   fi
 fi
