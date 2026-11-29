@@ -155,48 +155,53 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 	}
 	cl.InboundIDs = inboundIDs
 
-	if s.reconcile != nil && len(affectedNodes) > 0 {
-		for _, nID := range affectedNodes {
-			_ = s.reconcile.ReconcileNode(ctx, nID)
-		}
-	}
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, affectedNodes)
+	cl.SyncStatus = syncResult.SyncStatus
+	cl.SyncErrors = syncResult.SyncErrors
 	return &cl, nil
 }
 
 func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInput) (*model.Client, error) {
-	var cl model.Client
-	if err := s.db.First(&cl, id).Error; err != nil {
+	var existing model.Client
+	if err := s.db.WithContext(ctx).First(&existing, id).Error; err != nil {
 		return nil, err
 	}
 
 	var prevInboundIDs []uint
-	_ = s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &prevInboundIDs).Error
-	prevNodes, _ := s.resolveNodesForInbounds(prevInboundIDs)
+	if err := s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &prevInboundIDs).Error; err != nil {
+		return nil, err
+	}
+	prevNodes, err := s.resolveNodesForInbounds(prevInboundIDs)
+	if err != nil {
+		return nil, err
+	}
+	updates := map[string]any{
+		"flow":        strings.TrimSpace(in.Flow),
+		"total_bytes": in.TotalBytes,
+		"expiry_time": in.ExpiryTime,
+		"comment":     strings.TrimSpace(in.Comment),
+	}
 
 	if email := strings.TrimSpace(in.Email); email != "" {
 		if err := validateIdentifier("email", email); err != nil {
 			return nil, err
 		}
-		cl.Email = email
+		updates["email"] = email
 	}
 	if subID := strings.TrimSpace(in.SubID); subID != "" {
 		if err := validateIdentifier("subId", subID); err != nil {
 			return nil, err
 		}
-		cl.SubID = subID
+		updates["sub_id"] = subID
 	}
 	if uid := strings.TrimSpace(in.UUID); uid != "" {
-		cl.UUID = uid
+		updates["uuid"] = uid
 	}
 	if pwd := strings.TrimSpace(in.Password); pwd != "" {
-		cl.Password = pwd
+		updates["password"] = pwd
 	}
-	cl.Flow = strings.TrimSpace(in.Flow)
-	cl.TotalBytes = in.TotalBytes
-	cl.ExpiryTime = in.ExpiryTime
-	cl.Comment = strings.TrimSpace(in.Comment)
 	if in.Enable != nil {
-		cl.Enable = *in.Enable
+		updates["enable"] = *in.Enable
 	}
 
 	nextInboundIDs := dedupeUints(in.InboundIDs)
@@ -206,15 +211,19 @@ func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInpu
 	}
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&cl).Error; err != nil {
-			return err
+		updated := tx.Model(&model.Client{}).Where("id = ?", id).Updates(updates)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		if in.InboundIDs != nil {
-			if err := tx.Where("client_id = ?", cl.ID).Delete(&model.ClientInbound{}).Error; err != nil {
+			if err := tx.Where("client_id = ?", id).Delete(&model.ClientInbound{}).Error; err != nil {
 				return err
 			}
 			for _, ibID := range nextInboundIDs {
-				if err := tx.Create(&model.ClientInbound{ClientID: cl.ID, InboundID: ibID}).Error; err != nil {
+				if err := tx.Create(&model.ClientInbound{ClientID: id, InboundID: ibID}).Error; err != nil {
 					return err
 				}
 			}
@@ -225,24 +234,20 @@ func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInpu
 		return nil, err
 	}
 
-	if in.InboundIDs != nil {
-		cl.InboundIDs = nextInboundIDs
-	} else {
-		cl.InboundIDs = prevInboundIDs
+	allNodes := dedupeUints(append(prevNodes, nextNodes...))
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, allNodes)
+	cl, err := s.GetClient(id)
+	if err != nil {
+		return nil, err
 	}
-
-	if s.reconcile != nil {
-		allNodes := dedupeUints(append(prevNodes, nextNodes...))
-		for _, nID := range allNodes {
-			_ = s.reconcile.ReconcileNode(ctx, nID)
-		}
-	}
-	return &cl, nil
+	cl.SyncStatus = syncResult.SyncStatus
+	cl.SyncErrors = syncResult.SyncErrors
+	return cl, nil
 }
 
 func (s *ClientService) ResetClientTraffic(ctx context.Context, id uint) (*model.Client, error) {
-	var cl model.Client
-	if err := s.db.First(&cl, id).Error; err != nil {
+	var existing model.Client
+	if err := s.db.First(&existing, id).Error; err != nil {
 		return nil, err
 	}
 	if err := s.db.Model(&model.Client{}).Where("id = ?", id).Updates(map[string]any{
@@ -254,22 +259,34 @@ func (s *ClientService) ResetClientTraffic(ctx context.Context, id uint) (*model
 	}
 
 	var inboundIDs []uint
-	_ = s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &inboundIDs).Error
-	nodes, _ := s.resolveNodesForInbounds(inboundIDs)
-	if s.reconcile != nil {
-		for _, nID := range nodes {
-			_ = s.reconcile.ReconcileNode(ctx, nID)
-		}
+	if err := s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &inboundIDs).Error; err != nil {
+		return nil, err
 	}
-	return s.GetClient(id)
+	nodes, err := s.resolveNodesForInbounds(inboundIDs)
+	if err != nil {
+		return nil, err
+	}
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, nodes)
+	cl, err := s.GetClient(id)
+	if err != nil {
+		return nil, err
+	}
+	cl.SyncStatus = syncResult.SyncStatus
+	cl.SyncErrors = syncResult.SyncErrors
+	return cl, nil
 }
 
-func (s *ClientService) DeleteClient(ctx context.Context, id uint) error {
+func (s *ClientService) DeleteClient(ctx context.Context, id uint) (ConfigSyncResult, error) {
 	var inboundIDs []uint
-	_ = s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &inboundIDs).Error
-	nodes, _ := s.resolveNodesForInbounds(inboundIDs)
+	if err := s.db.Model(&model.ClientInbound{}).Where("client_id = ?", id).Pluck("inbound_id", &inboundIDs).Error; err != nil {
+		return ConfigSyncResult{}, err
+	}
+	nodes, err := s.resolveNodesForInbounds(inboundIDs)
+	if err != nil {
+		return ConfigSyncResult{}, err
+	}
 
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("client_id = ?", id).Delete(&model.ClientInbound{}).Error; err != nil {
 			return err
 		}
@@ -283,14 +300,9 @@ func (s *ClientService) DeleteClient(ctx context.Context, id uint) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return ConfigSyncResult{}, err
 	}
-	if s.reconcile != nil {
-		for _, nID := range nodes {
-			_ = s.reconcile.ReconcileNode(ctx, nID)
-		}
-	}
-	return nil
+	return reconcileNodes(ctx, s.db, s.reconcile, nodes), nil
 }
 
 func (s *ClientService) resolveNodesForInbounds(inboundIDs []uint) ([]uint, error) {

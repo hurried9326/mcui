@@ -123,6 +123,11 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	tunnels := tunnel.NewManager()
 	wsHub := hub.New()
 	srv, err := server.New(gdb, tunnels, wsHub, server.Config{BinDir: t.TempDir()})
@@ -177,9 +182,22 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	agentDone := make(chan struct{})
 	go func() {
+		defer close(agentDone)
 		_ = agentClient.RunLoop(ctx)
 	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-agentDone:
+		case <-time.After(5 * time.Second):
+			t.Error("agent tunnel did not stop during test cleanup")
+		}
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		cores.StopAll(stopCtx)
+	})
 
 	// Wait for bare agent to come online
 	deadline := time.Now().Add(6 * time.Second)
@@ -558,5 +576,36 @@ func TestInstallScript_SupportsSystemdAndOpenRC(t *testing.T) {
 				t.Fatalf("sh -n failed: %v: %s", err, string(out))
 			}
 		}
+	}
+}
+
+func TestSubscriptionSubIDWithReservedPathCharacters(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if _, err := service.NewClientService(gdb, nil).CreateClient(context.Background(), service.ClientInput{
+		Email: "reserved-subid@example.com",
+		SubID: "client?team#one",
+	}); err != nil {
+		t.Fatalf("create client with reserved SubID characters: %v", err)
+	}
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{BinDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/sub/client%3Fteam%23one", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET encoded subscription path status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Profile-Title"); got != "reserved-subid@example.com" {
+		t.Fatalf("Profile-Title = %q, want client matching encoded SubID", got)
 	}
 }

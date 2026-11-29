@@ -11,14 +11,47 @@ permissions:
 jobs:
   validate-tag:
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
       - name: Validate release tag
+        id: tag
+        run: bash scripts/validate-release-tag.sh "$GITHUB_REF_NAME"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Check backend
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha)?$ ]]; then
-            echo "Unsupported release tag: $GITHUB_REF_NAME" >&2
-            echo "Expected vX.Y.Z or vX.Y.Z-alpha" >&2
-            exit 1
-          fi
+          go vet -mod=readonly ./...
+          go test -race -mod=readonly -timeout 180s ./...
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      - name: Audit Go vulnerabilities
+        run: "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Check frontend types
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
 
   build:
     needs: validate-tag
@@ -74,7 +107,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: build
+    needs: [validate-tag, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -96,7 +129,7 @@ jobs:
           files: release-assets/*
           fail_on_unmatched_files: true
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-alpha') }}
-          make_latest: ${{ !contains(github.ref_name, '-alpha') }}
+          prerelease: ${{ needs.validate-tag.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.validate-tag.outputs.prerelease != 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

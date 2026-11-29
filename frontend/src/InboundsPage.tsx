@@ -33,6 +33,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   apiRequest,
   formatBytes,
+  type ConfigSyncResult,
   type CoreType,
   type InboundItem,
   type NodeCore,
@@ -49,6 +50,15 @@ import {
   type SecurityType,
   type TransportType,
 } from './cores';
+
+function showInboundSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
+  if (result.syncStatus === 'pending') {
+    const details = result.syncErrors?.join('；');
+    message.warning(`${pendingMessage}${details ? `：${details}` : ''}`, 8);
+    return;
+  }
+  message.success(savedMessage);
+}
 
 interface InboundFormValues {
   nodeId: number;
@@ -773,28 +783,36 @@ export default function InboundsPage() {
       };
 
       if (editing) {
-        return apiRequest(`/api/inbounds/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        return apiRequest<InboundItem>(`/api/inbounds/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) });
       }
-      return apiRequest('/api/inbounds', { method: 'POST', body: JSON.stringify(payload) });
+      return apiRequest<InboundItem>('/api/inbounds', { method: 'POST', body: JSON.stringify(payload) });
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       setModalOpen(false);
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success(editing ? '入站已更新并下发' : '入站已创建并同步至节点');
+      showInboundSyncResult(
+        result,
+        editing ? '入站已更新并同步至节点' : '入站已创建并同步至节点',
+        '入站已保存，但节点配置尚未全部生效；离线节点重新上线后会自动同步',
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => apiRequest(`/api/inbounds/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    mutationFn: (id: number) => apiRequest<ConfigSyncResult>(`/api/inbounds/${id}`, { method: 'DELETE' }),
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success('入站已删除');
+      showInboundSyncResult(
+        result,
+        '入站已删除并同步至节点',
+        '入站已从主控删除，但部分节点可能仍运行旧配置；请确认同步状态',
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });

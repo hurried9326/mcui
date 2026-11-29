@@ -60,3 +60,45 @@ func TestInitialCredentialsAndReopen(t *testing.T) {
 		t.Fatal("reopening changed or logged existing credentials")
 	}
 }
+
+func TestOpenMigratesLegacyNodeTokenIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "master.db")
+	database, err := Open(path)
+	if err != nil {
+		t.Fatalf("open initial database: %v", err)
+	}
+	if err := database.Exec(`DROP INDEX IF EXISTS idx_nodes_node_token_hash_nonempty`).Error; err != nil {
+		t.Fatalf("drop partial index: %v", err)
+	}
+	if err := database.Exec(`CREATE UNIQUE INDEX idx_nodes_node_token_hash ON nodes (node_token_hash)`).Error; err != nil {
+		t.Fatalf("create legacy unique index: %v", err)
+	}
+	sqlDB, err := database.DB()
+	if err != nil {
+		t.Fatalf("get initial SQL database: %v", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close initial database: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen database with legacy index: %v", err)
+	}
+	reopenedSQL, err := reopened.DB()
+	if err != nil {
+		t.Fatalf("get reopened SQL database: %v", err)
+	}
+	defer reopenedSQL.Close()
+	for _, name := range []string{"pending-a", "pending-b"} {
+		if err := reopened.Create(&model.Node{Name: name, Enabled: true}).Error; err != nil {
+			t.Fatalf("create pending node %q after migration: %v", name, err)
+		}
+	}
+	if err := reopened.Model(&model.Node{}).Where("name = ?", "pending-a").Update("node_token_hash", "same-issued-hash").Error; err != nil {
+		t.Fatalf("set first issued token hash: %v", err)
+	}
+	if err := reopened.Model(&model.Node{}).Where("name = ?", "pending-b").Update("node_token_hash", "same-issued-hash").Error; err == nil {
+		t.Fatal("migration allowed duplicate issued node token hashes")
+	}
+}

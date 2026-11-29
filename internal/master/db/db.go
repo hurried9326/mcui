@@ -38,11 +38,27 @@ func Open(dbPath string) (*gorm.DB, error) {
 	); err != nil {
 		return nil, fmt.Errorf("migrate sqlite: %w", err)
 	}
+	if err := migrateNodeTokenHashIndex(gdb); err != nil {
+		return nil, err
+	}
 
 	if err := seedDefaultAdmin(gdb); err != nil {
 		return nil, err
 	}
 	return gdb, nil
+}
+
+func migrateNodeTokenHashIndex(gdb *gorm.DB) error {
+	// Older schemas used a full unique index, which only allowed one unregistered node
+	// because every pending node has an empty token hash. Keep hashes unique once issued.
+	if err := gdb.Exec(`DROP INDEX IF EXISTS idx_nodes_node_token_hash`).Error; err != nil {
+		return fmt.Errorf("drop legacy node token index: %w", err)
+	}
+	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_node_token_hash_nonempty
+		ON nodes (node_token_hash) WHERE node_token_hash <> ''`).Error; err != nil {
+		return fmt.Errorf("create node token hash index: %w", err)
+	}
+	return nil
 }
 
 func seedDefaultAdmin(gdb *gorm.DB) error {

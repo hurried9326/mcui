@@ -93,7 +93,7 @@ make test
 
 - **单独构建与测试 Agent**：`go build ./cmd/agent` 和 `go test ./internal/agent/...`。
 - **镜像版本标识**：GitHub Release 与 GHCR 镜像会自动注入发布标签，未注入版本的本地构建上报为 `dev`；手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。更新 Master 镜像不会自动升级已部署节点的 Agent，请在节点执行面板提供的更新命令。
-- **真实内核回归测试与底层机制**：使用本地 `xray` / `mita` / `mieru` 二进制运行集成测试，以及配置预检、LKG 回滚和遥测采样说明，请参阅 **[技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试)**。
+- **真实内核回归测试与底层机制**：使用本地 `xray` / `mita` / `mieru` 二进制运行集成测试，以及配置预检、安全撤回和遥测采样说明，请参阅 **[技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试)**。
 
 ## 相关文档
 

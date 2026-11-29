@@ -601,11 +601,12 @@ func (s *Server) handleDeleteInbound(w http.ResponseWriter, r *http.Request, _ *
 	if !ok {
 		return
 	}
-	if err := s.inboundSvc.DeleteInbound(r.Context(), id); err != nil {
+	syncResult, err := s.inboundSvc.DeleteInbound(r.Context(), id)
+	if err != nil {
 		writeGormErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.ConfigSyncResult]{Success: true, Obj: syncResult})
 }
 
 func (s *Server) handleGenerateRealityKeys(w http.ResponseWriter, _ *http.Request, _ *model.User) {
@@ -708,11 +709,12 @@ func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request, _ *m
 	if !ok {
 		return
 	}
-	if err := s.clientSvc.DeleteClient(r.Context(), id); err != nil {
+	syncResult, err := s.clientSvc.DeleteClient(r.Context(), id)
+	if err != nil {
 		writeGormErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.ConfigSyncResult]{Success: true, Obj: syncResult})
 }
 
 func (s *Server) handleResetClientTraffic(w http.ResponseWriter, r *http.Request, _ *model.User) {

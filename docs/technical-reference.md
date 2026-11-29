@@ -14,7 +14,7 @@
   - [关闭证书校验作用域](#关闭证书校验作用域)
   - [二进制命令行参数](#二进制命令行参数)
 - [内核运行与遥测机制](#内核运行与遥测机制)
-  - [配置校验与 LKG 回滚](#配置校验与-lkg-回滚)
+  - [配置校验与 LKG 安全撤回](#配置校验与-lkg-安全撤回)
   - [节点遥测与 CPU 指数平滑](#节点遥测与-cpu-指数平滑)
 - [开发构建与真实内核测试](#开发构建与真实内核测试)
 
@@ -91,6 +91,7 @@
 - **聚合订阅端点**：`GET /sub/{subId}`
   - 默认返回 Base64 编码的多节点 URI 列表；附加 `?format=raw` 参数可返回未编码的明文逐行 URI 列表。
   - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
+  - SubID 是路径段；面板会对其进行 URL 编码，因此自定义值中的 `?`、`#` 等字符仍会作为 ID 一部分发送。
 - **单节点 Clash（Mihomo）配置切换**：
   - 客户端详情弹窗中每个节点均可切换标准分享链接与 Clash（Mihomo）`proxies` 单节点 YAML 配置，支持以下组合：
     - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
@@ -163,6 +164,14 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 | `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |
 | `-tls-key` | 空 | 可选 TLS 私钥 PEM 文件路径 |
 
+`-tls-cert` 与 `-tls-key` 必须同时提供或同时省略。只提供一个参数时，Master 会在打开数据库和监听端口前退出，不会静默退回 HTTP。两者都省略时监听协议仍由 `-addr` 和前置反向代理决定。
+
+### 配置变更与节点同步状态
+
+创建、编辑、删除或重置客户，以及创建、编辑或删除入站后，Master 会先保存数据库变更，再尝试把新配置推送到关联节点。写入 API 响应包含 `syncStatus`（`synced` 或 `pending`）和可选的 `syncErrors`；面板会明确显示保存成功但尚未生效的情况。离线节点会保留 `ConfigDirty`，重新上线后自动对账；如果在线推送失败，响应会附上节点和错误信息。
+
+节点未完成同步时，远端可能仍在运行旧配置。删除或禁用客户后，离线节点上的旧凭据可能继续有效，直到该节点成功收到新配置。发布与运维流程应在面板中确认相关节点不再显示“待同步”。
+
 首次初始化数据库时支持环境变量 `MCUI_ADMIN_USER` 与 `MCUI_ADMIN_PASS`（仅当 `users` 表为空时读取；留空则分别生成 8 位用户名和 12 位密码并输出到启动日志）。
 
 #### `mcui-agent` 参数
@@ -180,9 +189,9 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 ## 内核运行与遥测机制
 
-### 配置校验与 LKG 回滚
+### 配置校验与 LKG 安全撤回
 
-- **Xray 预检与回滚**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后才写入 `config.json` 并重启生效。若启动失败，自动回滚至上一次已知良好配置 `config.lkg.json`。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
+- **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。若不同于旧 LKG 的新配置启动失败，Agent 不会自动恢复旧凭据；阻止标记会让 Agent 重启时跳过这份未确认配置，等待 Master 下发配置。只有候选配置与旧 LKG 完全相同时，才允许以同一份配置恢复。空期望配置会停止 Xray 并清除配置与 LKG。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
 - **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会立即停止 `mita` 并清除 `config.json` 与 `config.lkg.json`。当新配置校验或启动失败时，Driver 会通过用户/密码一致性比对（`safeRollback`），确保回滚操作绝不会恢复已被停用或修改密码的用户凭据。
 - **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。
 
@@ -198,11 +207,14 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 ### 版本注入与镜像构建
 
 - Agent 会向 Master 上报自身构建版本：GitHub Release 与 GHCR 镜像自动注入对应的发布标签，未注入版本的本地构建显示 `dev`。
-- 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Agent 版本：
+- Go 工具链镜像固定为 Go `1.26.11`，与 `go.mod` 的最低版本保持一致。更新补丁版本时应一并更新 `go.mod` 和 `Dockerfile`。
+- 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Agent 版本或 Go 工具链版本：
 
 ```bash
-docker build --build-arg AGENT_VERSION=vX.Y.Z -t mcui:local .
+docker build --build-arg GO_VERSION=1.26.11 --build-arg AGENT_VERSION=vX.Y.Z -t mcui:local .
 ```
+
+发布工作流在二进制和镜像构建前运行 `go vet`、`go test -race`、`govulncheck` 与前端类型检查。容器发布覆盖 `linux/amd64` 和 `linux/arm64`，并在 Buildx 前配置 QEMU 以执行目标架构 runtime 阶段中的 `apk` 安装步骤。发布标签支持 `vX.Y.Z`、`-alpha`、`-beta` 和 `-rc[.N]`；所有预发布标签都会标为预发布且不会更新 `latest`。
 
 > [!IMPORTANT]
 > 更新或重建 Master 镜像不会自动升级已经部署在各节点机器上的 Agent；请在主控节点弹窗复制更新命令或在节点执行 `install-agent.sh update` 完成 Agent 升级。

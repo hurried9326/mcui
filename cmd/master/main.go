@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,11 @@ func main() {
 		tlsKey  = flag.String("tls-key", "", "Optional TLS private key PEM path")
 	)
 	flag.Parse()
+	tlsEnabled, err := validateTLSOptions(*tlsCert, *tlsKey)
+	if err != nil {
+		slog.Error("invalid TLS options", "err", err)
+		os.Exit(2)
+	}
 
 	gdb, err := db.Open(*dbPath)
 	if err != nil {
@@ -57,8 +63,8 @@ func main() {
 		_ = httpSrv.Shutdown(sctx)
 	}()
 
-	slog.Info("mcui-master listening", "addr", *addr, "tls", *tlsCert != "")
-	if *tlsCert != "" && *tlsKey != "" {
+	slog.Info("mcui-master listening", "addr", *addr, "tls", tlsEnabled)
+	if tlsEnabled {
 		err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
 	} else {
 		err = httpSrv.ListenAndServe()
@@ -67,4 +73,13 @@ func main() {
 		slog.Error("server exited with error", "err", err)
 		os.Exit(1)
 	}
+}
+
+func validateTLSOptions(cert, key string) (bool, error) {
+	certProvided := cert != ""
+	keyProvided := key != ""
+	if certProvided != keyProvided {
+		return false, errors.New("-tls-cert and -tls-key must be provided together")
+	}
+	return certProvided, nil
 }

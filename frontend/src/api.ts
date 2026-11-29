@@ -71,6 +71,8 @@ export interface InboundItem {
   up: number;
   down: number;
   clientCount?: number;
+  syncStatus?: 'synced' | 'pending';
+  syncErrors?: string[];
 }
 
 export interface ClientItem {
@@ -87,6 +89,13 @@ export interface ClientItem {
   enable: boolean;
   comment: string;
   inboundIds: number[];
+  syncStatus?: 'synced' | 'pending';
+  syncErrors?: string[];
+}
+
+export interface ConfigSyncResult {
+  syncStatus?: 'synced' | 'pending';
+  syncErrors?: string[];
 }
 
 export interface OverviewStats {
@@ -182,9 +191,7 @@ export function generateUUID(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
   } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    return '';
   }
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;

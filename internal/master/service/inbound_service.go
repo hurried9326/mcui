@@ -202,9 +202,9 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 	}
 	ib.NodeName = node.Name
 
-	if s.reconcile != nil {
-		_ = s.reconcile.ReconcileNode(ctx, ib.NodeID)
-	}
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{ib.NodeID})
+	ib.SyncStatus = syncResult.SyncStatus
+	ib.SyncErrors = syncResult.SyncErrors
 	return &ib, nil
 }
 
@@ -274,12 +274,9 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 		return nil, err
 	}
 
-	if s.reconcile != nil {
-		if oldNodeID != ib.NodeID {
-			_ = s.reconcile.ReconcileNode(ctx, oldNodeID)
-		}
-		_ = s.reconcile.ReconcileNode(ctx, ib.NodeID)
-	}
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{oldNodeID, ib.NodeID})
+	ib.SyncStatus = syncResult.SyncStatus
+	ib.SyncErrors = syncResult.SyncErrors
 	return &ib, nil
 }
 
@@ -322,10 +319,10 @@ func prepareSS2022Settings(in *InboundInput, previous string) error {
 	return err
 }
 
-func (s *InboundService) DeleteInbound(ctx context.Context, id uint) error {
+func (s *InboundService) DeleteInbound(ctx context.Context, id uint) (ConfigSyncResult, error) {
 	var ib model.Inbound
 	if err := s.db.First(&ib, id).Error; err != nil {
-		return err
+		return ConfigSyncResult{}, err
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("inbound_id = ?", id).Delete(&model.ClientInbound{}).Error; err != nil {
@@ -334,12 +331,9 @@ func (s *InboundService) DeleteInbound(ctx context.Context, id uint) error {
 		return tx.Delete(&model.Inbound{}, id).Error
 	})
 	if err != nil {
-		return err
+		return ConfigSyncResult{}, err
 	}
-	if s.reconcile != nil {
-		_ = s.reconcile.ReconcileNode(ctx, ib.NodeID)
-	}
-	return nil
+	return reconcileNodes(ctx, s.db, s.reconcile, []uint{ib.NodeID}), nil
 }
 
 func defaultJSONText(raw json.RawMessage, fallback string) string {

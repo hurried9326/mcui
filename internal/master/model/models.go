@@ -19,7 +19,7 @@ type Node struct {
 	Enabled         bool   `json:"enabled" gorm:"default:true"`
 	EnrollTokenHash string `json:"-" gorm:"index;size:64"`
 	EnrollExpiresAt int64  `json:"enrollExpiresAt"`
-	NodeTokenHash   string `json:"-" gorm:"uniqueIndex;size:64"`
+	NodeTokenHash   string `json:"-" gorm:"index:idx_nodes_node_token_hash_lookup;size:64"`
 	ConfigDirty     bool   `json:"configDirty" gorm:"default:false"`
 
 	Online       bool    `json:"online" gorm:"-"`
@@ -67,7 +67,7 @@ type Inbound struct {
 	CoreType       proto.CoreType     `json:"coreType" gorm:"size:32;not null;default:'xray'"`
 	Tag            string             `json:"tag" gorm:"uniqueIndex;size:128;not null"`
 	Remark         string             `json:"remark" gorm:"size:128;not null"`
-	Enable         bool               `json:"enable" gorm:"default:true"`
+	Enable         bool               `json:"enable" gorm:"not null"`
 	Listen         string             `json:"listen" gorm:"size:64;default:'0.0.0.0'"`
 	Port           int                `json:"port" gorm:"not null;uniqueIndex:idx_node_port,priority:2"`
 	Protocol       proto.ProtocolType `json:"protocol" gorm:"size:32;not null"`
@@ -77,10 +77,12 @@ type Inbound struct {
 	Up             int64              `json:"up" gorm:"default:0"`
 	Down           int64              `json:"down" gorm:"default:0"`
 
-	NodeName    string `json:"nodeName,omitempty" gorm:"-"`
-	ClientCount int    `json:"clientCount" gorm:"-"`
-	CreatedAt   int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt   int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	NodeName    string   `json:"nodeName,omitempty" gorm:"-"`
+	ClientCount int      `json:"clientCount" gorm:"-"`
+	CreatedAt   int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt   int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	SyncStatus  string   `json:"syncStatus,omitempty" gorm:"-"`
+	SyncErrors  []string `json:"syncErrors,omitempty" gorm:"-"`
 }
 
 // Client is defined centrally on Master and attached to Inbounds across any Node.
@@ -95,12 +97,14 @@ type Client struct {
 	Up         int64  `json:"up" gorm:"default:0"`
 	Down       int64  `json:"down" gorm:"default:0"`
 	ExpiryTime int64  `json:"expiryTime" gorm:"default:0"` // unix ms; 0 = never
-	Enable     bool   `json:"enable" gorm:"default:true"`
+	Enable     bool   `json:"enable" gorm:"not null"`
 	Comment    string `json:"comment" gorm:"size:255"`
 
-	InboundIDs []uint `json:"inboundIds" gorm:"-"`
-	CreatedAt  int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt  int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	InboundIDs []uint   `json:"inboundIds" gorm:"-"`
+	CreatedAt  int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt  int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	SyncStatus string   `json:"syncStatus,omitempty" gorm:"-"`
+	SyncErrors []string `json:"syncErrors,omitempty" gorm:"-"`
 }
 
 type ClientInbound struct {

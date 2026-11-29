@@ -37,6 +37,7 @@ import {
   copyToClipboard,
   formatBytes,
   generateUUID,
+  type ConfigSyncResult,
   type ClientItem,
   type InboundItem,
   type ShareLinkItem,
@@ -55,6 +56,19 @@ interface ClientFormValues {
   enable: boolean;
   comment: string;
   inboundIds: number[];
+}
+
+function subscriptionURL(subId: string): string {
+  return `${window.location.origin}/sub/${encodeURIComponent(subId)}`;
+}
+
+function showClientSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
+  if (result.syncStatus === 'pending') {
+    const details = result.syncErrors?.join('；');
+    message.warning(`${pendingMessage}${details ? `：${details}` : ''}`, 8);
+    return;
+  }
+  message.success(savedMessage);
 }
 
 export default function ClientsPage() {
@@ -140,42 +154,56 @@ export default function ClientsPage() {
         flow: v.flow || '',
         totalBytes: v.totalGB > 0 ? Math.round(v.totalGB * 1024 * 1024 * 1024) : 0,
         expiryTime: v.expiryDate ? v.expiryDate.valueOf() : 0,
-        enable: v.enable,
         comment: v.comment || '',
         inboundIds: v.inboundIds || [],
+        ...(!editing || form.isFieldTouched('enable') ? { enable: v.enable } : {}),
       };
       if (editing) {
-        return apiRequest(`/api/clients/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        return apiRequest<ClientItem>(`/api/clients/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) });
       }
-      return apiRequest('/api/clients', { method: 'POST', body: JSON.stringify(payload) });
+      return apiRequest<ClientItem>('/api/clients', { method: 'POST', body: JSON.stringify(payload) });
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       setModalOpen(false);
       setEditing(null);
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success(editing ? '客户端配置及节点绑定已同步' : '客户端已创建并下发至所选节点');
+      showClientSyncResult(
+        result,
+        editing ? '客户端配置已保存，节点已同步' : '客户端已创建并下发至所选节点',
+        editing
+          ? '客户端配置已保存，但部分节点仍未生效；离线节点重新上线后会自动同步'
+          : '客户端已创建，但部分节点仍未生效；离线节点重新上线后会自动同步',
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });
 
   const resetMutation = useMutation({
-    mutationFn: (id: number) => apiRequest(`/api/clients/${id}/reset-traffic`, { method: 'POST' }),
-    onSuccess: () => {
+    mutationFn: (id: number) => apiRequest<ClientItem>(`/api/clients/${id}/reset-traffic`, { method: 'POST' }),
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['clients'] });
-      message.success('客户端流量已清零');
+      showClientSyncResult(
+        result,
+        '客户端流量已清零，节点已同步',
+        '客户端流量已清零，但部分节点仍未同步；已停用客户可能尚未在节点恢复',
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => apiRequest(`/api/clients/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    mutationFn: (id: number) => apiRequest<ConfigSyncResult>(`/api/clients/${id}`, { method: 'DELETE' }),
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success('客户端已从主控与所有关联节点移除');
+      showClientSyncResult(
+        result,
+        '客户端已从主控与关联节点移除',
+        '客户端已从主控移除，但部分节点可能仍保留旧凭据；请确认同步状态',
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -199,6 +227,7 @@ export default function ClientsPage() {
 
   const openEdit = (cl: ClientItem) => {
     setEditing(cl);
+    form.resetFields();
     form.setFieldsValue({
       email: cl.email,
       subId: cl.subId,
@@ -390,7 +419,7 @@ export default function ClientsPage() {
               width: 175,
               align: 'right',
               render: (_, r) => {
-                const subUrl = `${window.location.origin}/sub/${r.subId}`;
+                const subUrl = subscriptionURL(r.subId);
                 return (
                   <Space size={2}>
                     <Tooltip title="复制聚合订阅链接">
@@ -486,7 +515,7 @@ export default function ClientsPage() {
 
           <div className="mcui-form-grid-2-1">
             <Form.Item name="uuid" label="UUID (VLESS / VMess 等)">
-              <Input className="mono" />
+              <Input className="mono" placeholder="留空时由 Master 安全生成" />
             </Form.Item>
             <Form.Item name="flow" label="流控 (VLESS Flow)">
               <Select
@@ -532,12 +561,12 @@ export default function ClientsPage() {
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid rgba(15,23,42,0.08)' }}>
-                <QRCodeSVG value={`${window.location.origin}/sub/${subModal.client.subId}`} size={136} />
+                <QRCodeSVG value={subscriptionURL(subModal.client.subId)} size={136} />
               </div>
               <div style={{ flex: 1, minWidth: 240 }}>
                 <Typography.Text strong>聚合订阅地址 (自适应全部已绑节点):</Typography.Text>
                 <div className="code-box mono" style={{ marginTop: 6, marginBottom: 8 }}>
-                  {`${window.location.origin}/sub/${subModal.client.subId}`}
+                  {subscriptionURL(subModal.client.subId)}
                 </div>
                 <Button
                   type="primary"
@@ -545,7 +574,7 @@ export default function ClientsPage() {
                   icon={<CopyOutlined />}
                   onClick={async () => {
                     try {
-                      await copyToClipboard(`${window.location.origin}/sub/${subModal.client.subId}`);
+                      await copyToClipboard(subscriptionURL(subModal.client.subId));
                       message.success('订阅链接已复制');
                     } catch (e) {
                       message.error(e instanceof Error ? e.message : '复制失败');

@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
 
+ARG GO_VERSION=1.26.11
+
 FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 
 WORKDIR /src
@@ -11,7 +13,7 @@ RUN cd frontend && pnpm install --frozen-lockfile
 COPY frontend/ ./frontend/
 RUN mkdir -p internal/master/dist && cd frontend && pnpm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS go-builder
 
 ARG TARGETOS
 ARG TARGETARCH
