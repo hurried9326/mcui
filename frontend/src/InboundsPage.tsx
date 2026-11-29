@@ -974,6 +974,7 @@ export default function InboundsPage() {
 
           <Input
             allowClear
+            autoComplete="off"
             prefix={<SearchOutlined />}
             placeholder="搜索备注 / 端口"
             value={keyword}
@@ -1114,12 +1115,19 @@ export default function InboundsPage() {
         confirmLoading={saveMutation.isPending}
         width={680}
       >
-        <Form form={form} layout="vertical" onValuesChange={handleMieruFormValuesChange} onFinish={(v) => saveMutation.mutate(v)}>
+        <Form
+          form={form}
+          layout="vertical"
+          autoComplete="off"
+          onValuesChange={handleMieruFormValuesChange}
+          onFinish={(v) => saveMutation.mutate(v)}
+        >
           <div className="mcui-form-section">
             <div className="mcui-form-grid-2">
               <Form.Item name="nodeId" label="目标节点" rules={[{ required: true, message: '请选择目标节点' }]}>
                 <Select
                   showSearch
+                  autoComplete="off"
                   onChange={handleNodeChange}
                   filterOption={(input, option) =>
                     String(option?.label ?? '').toLowerCase().includes(input.trim().toLowerCase())
@@ -1137,6 +1145,7 @@ export default function InboundsPage() {
 
               <Form.Item name="coreType" label="代理内核 (Core)" rules={[{ required: true, message: '请选择代理内核' }]}>
                 <Select
+                  autoComplete="off"
                   onChange={handleCoreChange}
                   options={availableCoresForNode.map((c) => {
                     const desc = getCoreDescriptor(c.coreType);
