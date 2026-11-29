@@ -1,6 +1,6 @@
 # MCUI 开发路线图与阶段规划
 
-本文档按照模块间的**架构依赖关系**与**实现难易度（由底向上、先闭环后扩展）**编排重构后的 `mcui` 开发顺序。
+本文档记录 `mcui` 的模块依赖和开发顺序。Phase 1～6 核心功能已完成；当前进入 v1.0.0 发布修复与验收，问题状态见 [正式版审查报告](v1.0.0-audit-report-2026-11-29.md)。
 
 ## 总体设计原则
 
@@ -31,7 +31,7 @@ flowchart TD
   - `internal/master/db` + `internal/master/model`：纯 Go SQLite（`CGO_ENABLED=0`）GORM 数据模型。
   - `internal/agent/core/xray` 与 `internal/agent/core/mita`：子进程守护、配置下发、LKG 回滚与流量统计采集。Mita 按实例聚合用户及端口，累计用户指标由 Agent 转换为增量。
 
-### Phase 2：节点管理、注册鉴权与遥测同步（当前阶段）
+### Phase 2：节点管理、注册鉴权与遥测同步（已完成）
 - **复杂度**：⭐⭐
 - **依赖**：Phase 1（数据库模型 + Yamux 隧道）
 - **核心交付**：

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"github.com/hurried9326/mcui/internal/master/tunnel"
 )
 
+var MasterVersion = "dev"
+
 func main() {
 	var (
 		dbPath  = flag.String("db", "./data/mcui.db", "Path to SQLite database")
@@ -24,8 +27,13 @@ func main() {
 		binDir  = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
 		tlsCert = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 		tlsKey  = flag.String("tls-key", "", "Optional TLS private key PEM path")
+		version = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
+	if *version {
+		fmt.Println(MasterVersion)
+		return
+	}
 	tlsEnabled, err := validateTLSOptions(*tlsCert, *tlsKey)
 	if err != nil {
 		slog.Error("invalid TLS options", "err", err)
@@ -63,7 +71,7 @@ func main() {
 		_ = httpSrv.Shutdown(sctx)
 	}()
 
-	slog.Info("mcui-master listening", "addr", *addr, "tls", tlsEnabled)
+	slog.Info("mcui-master listening", "addr", *addr, "tls", tlsEnabled, "version", MasterVersion)
 	if tlsEnabled {
 		err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
 	} else {

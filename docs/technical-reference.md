@@ -160,7 +160,8 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:2053` | HTTP / HTTPS 监听地址；公网部署请配置 TLS 或仅供 HTTPS 反向代理访问 |
 | `-db` | `./data/mcui.db` | SQLite 数据库文件路径 |
-| `-bin-dir` | `./bin` | 存放预编译 `mcui-agent` 二进制的目录（用于 `/dl/{artifact}` 分发） |
+| `-bin-dir` | `./bin` | 存放 `mcui-agent-linux-amd64` / `mcui-agent-linux-arm64`，不回退使用无架构后缀文件 |
+| `-version` | `false` | 打印 Master 构建版本并退出 |
 | `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |
 | `-tls-key` | 空 | 可选 TLS 私钥 PEM 文件路径 |
 
@@ -172,7 +173,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 节点未完成同步时，远端可能仍在运行旧配置。删除或禁用客户后，离线节点上的旧凭据可能继续有效，直到该节点成功收到新配置。发布与运维流程应在面板中确认相关节点不再显示“待同步”。
 
-首次初始化数据库时支持环境变量 `MCUI_ADMIN_USER` 与 `MCUI_ADMIN_PASS`（仅当 `users` 表为空时读取；留空则分别生成 8 位用户名和 12 位密码并输出到启动日志）。
+首次初始化数据库时支持环境变量 `MCUI_ADMIN_USER` 与 `MCUI_ADMIN_PASS`（仅当 `users` 表为空时读取；留空则分别生成 8 位用户名和 12 位密码并输出到启动日志；密码最多 72 字节，改密为 6～72 字节）。
 
 #### `mcui-agent` 参数
 
@@ -191,9 +192,17 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 ### 配置校验与 LKG 安全撤回
 
-- **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。若不同于旧 LKG 的新配置启动失败，Agent 不会自动恢复旧凭据；阻止标记会让 Agent 重启时跳过这份未确认配置，等待 Master 下发配置。只有候选配置与旧 LKG 完全相同时，才允许以同一份配置恢复。空期望配置会停止 Xray 并清除配置与 LKG。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
+- **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。若不同于旧 LKG 的新配置启动失败，Agent 不会自动恢复旧凭据；阻止标记会让 Agent 重启时跳过这份未确认配置，等待 Master 下发配置。只有候选配置与旧 LKG 完全相同时，才允许以同一份配置恢复。预检失败时若旧进程包含已撤回的入站或凭据，Agent 会停止旧进程并阻止旧配置再次启动；未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
 - **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会立即停止 `mita` 并清除 `config.json` 与 `config.lkg.json`。当新配置校验或启动失败时，Driver 会通过用户/密码一致性比对（`safeRollback`），确保回滚操作绝不会恢复已被停用或修改密码的用户凭据。
-- **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。
+- **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。Xray 同时恢复本地 API 端口与配置哈希，端口被占用时重新分配并更新配置。
+
+### 管理 API 与客户到期
+
+- 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。
+- 登录按直连来源 IP 和用户名分别限制每分钟 10 次，不使用客户端可伪造的转发 IP 头；不存在的用户名同样执行 bcrypt 比对。
+- REST 内核安装只接受官方版本选择，拒绝 `archiveUrl`；所有内核安装都必须校验 SHA-256，Xray 与 Mita 下载上限均为 256 MiB。
+- 客户到期每 10 秒扫描一次，停用到期客户并标记关联节点待同步，无需依赖客户流量上报。管理员停止内核后，普通遥测不会将其自动启动；后续配置变更或节点重连仍按期望配置对账。
+- 安装脚本响应禁止缓存，Host 必须为合法主机名/IP 与可选端口。`--master` 仅接受 HTTP(S) 源地址（不含路径、查询或凭据），注册令牌须为 40 位十六进制，避免写入非法 JSON。
 
 ### 节点遥测与 CPU 指数平滑
 
@@ -206,15 +215,15 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 ### 版本注入与镜像构建
 
-- Agent 会向 Master 上报自身构建版本：GitHub Release 与 GHCR 镜像自动注入对应的发布标签，未注入版本的本地构建显示 `dev`。
+- Master 使用 `-version` 输出构建版本，Agent 会向 Master 上报自身构建版本：GitHub Release 与 GHCR 镜像自动注入对应的发布标签，未注入版本的本地构建显示 `dev`。
 - Go 工具链镜像固定为 Go `1.26.11`，与 `go.mod` 的最低版本保持一致。更新补丁版本时应一并更新 `go.mod` 和 `Dockerfile`。
-- 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Agent 版本或 Go 工具链版本：
+- 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Master / Agent 版本或 Go 工具链版本：
 
 ```bash
 docker build --build-arg GO_VERSION=1.26.11 --build-arg AGENT_VERSION=vX.Y.Z -t mcui:local .
 ```
 
-发布工作流在二进制和镜像构建前运行 `go vet`、`go test -race`、`govulncheck` 与前端类型检查。容器发布覆盖 `linux/amd64` 和 `linux/arm64`，并在 Buildx 前配置 QEMU 以执行目标架构 runtime 阶段中的 `apk` 安装步骤。发布标签支持 `vX.Y.Z`、`-alpha`、`-beta` 和 `-rc[.N]`；所有预发布标签都会标为预发布且不会更新 `latest`。
+日常 CI 覆盖 `master` 推送和 PR；发布工作流复用同一检查，先构建真实前端资源，再运行 `go vet`、`go test -race`、`govulncheck` 和工作流校验，CI 缺失前端资源时 SPA 测试会直接失败。双架构二进制完成后构建并推送镜像，镜像发布成功后才创建 GitHub Release；校验不再由两个独立工作流重复执行。第三方 Action 固定提交 SHA，pnpm 固定为 `10.34.9`。每个镜像都包含 amd64/arm64 两份 Agent，`make build VERSION=vX.Y.Z` 同样生成双架构 Agent。容器发布覆盖 `linux/amd64` 和 `linux/arm64`，并在 Buildx 前配置 QEMU 以执行目标架构 runtime 阶段中的 `apk` 安装步骤。发布标签支持 `vX.Y.Z`、`-alpha`、`-beta` 和 `-rc[.N]`；所有预发布标签都会标为预发布且不会更新 `latest`。
 
 > [!IMPORTANT]
 > 更新或重建 Master 镜像不会自动升级已经部署在各节点机器上的 Agent；请在主控节点弹窗复制更新命令或在节点执行 `install-agent.sh update` 完成 Agent 升级。

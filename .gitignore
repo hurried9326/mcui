@@ -12,3 +12,6 @@ frontend/dist/
 *.test
 *.out
 .env
+
+release/
+.pnpm-store/

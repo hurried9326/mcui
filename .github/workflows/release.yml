@@ -15,46 +15,17 @@ jobs:
       prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate release tag
         id: tag
         run: bash scripts/validate-release-tag.sh "$GITHUB_REF_NAME"
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10
-
-      - name: Check backend
-        run: |
-          go vet -mod=readonly ./...
-          go test -race -mod=readonly -timeout 180s ./...
-
-      - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-
-      - name: Audit Go vulnerabilities
-        run: "$(go env GOPATH)/bin/govulncheck" ./...
-
-      - name: Check frontend types
-        working-directory: frontend
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run typecheck
+  check:
+    uses: ./.github/workflows/ci.yml
 
   build:
-    needs: validate-tag
+    needs: [validate-tag, check]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -62,17 +33,17 @@ jobs:
         goarch: [amd64, arm64]
     steps:
       - name: Check out source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
         with:
-          version: 10
+          version: 10.34.9
 
       - name: Build frontend
         working-directory: frontend
@@ -81,7 +52,7 @@ jobs:
           pnpm run build
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
 
@@ -96,24 +67,31 @@ jobs:
           if [ "$GOARCH" = amd64 ]; then
             MCUI_EXPECT_AGENT_VERSION="$GITHUB_REF_NAME" go test -ldflags="$agent_ldflags" ./internal/agent/tunnel -run '^TestBuildVersion$'
           fi
-          go build -trimpath -ldflags="-s -w" -o "release/mcui-master-linux-${GOARCH}" ./cmd/master
+          go build -trimpath -ldflags="-s -w -X main.MasterVersion=${GITHUB_REF_NAME}" -o "release/mcui-master-linux-${GOARCH}" ./cmd/master
           go build -trimpath -ldflags="$agent_ldflags" -o "release/mcui-agent-linux-${GOARCH}" ./cmd/agent
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: binaries-linux-${{ matrix.goarch }}
           path: release/mcui-*-linux-${{ matrix.goarch }}
           if-no-files-found: error
 
+  publish-image:
+    needs: [validate-tag, check, build]
+    uses: ./.github/workflows/publish-ghcr.yml
+    permissions:
+      contents: read
+      packages: write
+
   publish-release:
-    needs: [validate-tag, build]
+    needs: [validate-tag, build, publish-image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: binaries-linux-*
           path: release-assets
@@ -124,7 +102,7 @@ jobs:
         run: sha256sum mcui-{master,agent}-linux-{amd64,arm64} > SHA256SUMS
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@40c2ca6ddd77ba2a30bbea8f67409c0f76868d67 # v3
         with:
           files: release-assets/*
           fail_on_unmatched_files: true

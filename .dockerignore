@@ -9,3 +9,6 @@ bin
 internal/master/dist/*
 !internal/master/dist/.gitkeep
 !internal/master/dist/embed.go
+
+release/
+.pnpm-store/

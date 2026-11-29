@@ -84,7 +84,7 @@
 ## 源码构建与测试
 
 ```bash
-# 编译前端并内嵌构建 mcui-master 与 mcui-agent 静态二进制
+# 编译内嵌前端的 Master，以及 linux/amd64、linux/arm64 两份 Agent
 make build
 
 # 运行全量竞态测试（含 Agent 注册 -> 内核安装 -> 入站下发 -> 流量汇总 -> 订阅生成端到端测试）
@@ -92,10 +92,13 @@ make test
 ```
 
 - **单独构建与测试 Agent**：`go build ./cmd/agent` 和 `go test ./internal/agent/...`。
-- **镜像版本标识**：GitHub Release 与 GHCR 镜像会自动注入发布标签，未注入版本的本地构建上报为 `dev`；手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。更新 Master 镜像不会自动升级已部署节点的 Agent，请在节点执行面板提供的更新命令。
+- **镜像版本标识**：Master（`-version`）和 Agent 均由 GitHub Release 与 GHCR 镜像自动注入发布标签，未注入版本的本地构建上报为 `dev`；手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。更新 Master 镜像不会自动升级已部署节点的 Agent，请在节点执行面板提供的更新命令。
+- **源码部署产物**：`make build VERSION=vX.Y.Z` 生成 `bin/mcui-master` 与 `bin/mcui-agent-linux-{amd64,arm64}`；Master 分发仅使用匹配架构的文件。
 - **真实内核回归测试与底层机制**：使用本地 `xray` / `mita` / `mieru` 二进制运行集成测试，以及配置预检、安全撤回和遥测采样说明，请参阅 **[技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试)**。
 
 ## 相关文档
+
+- **[v1.0.0 审查与修复记录](docs/v1.0.0-audit-report-2026-11-29.md)**：本轮问题清单、修复范围与验证结果。
 
 - **[技术参考文档](docs/technical-reference.md)**：入站协议参数详解、订阅与 Clash 兼容性、Agent 安装脚本与命令行参数、内核运行与遥测机制、真实内核回归测试。
 - **[贡献指南](CONTRIBUTING.md)**：开发环境搭建、代码结构、前后端联调、新内核扩展指引与提交流程。

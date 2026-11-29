@@ -5,7 +5,7 @@ ARG GO_VERSION=1.26.11
 FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 
 WORKDIR /src
-RUN npm install --global pnpm@10
+RUN npm install --global pnpm@10.34.9
 
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./frontend/
 RUN cd frontend && pnpm install --frozen-lockfile
@@ -26,8 +26,10 @@ RUN go mod download
 COPY . .
 COPY --from=frontend-builder /src/internal/master/dist/ ./internal/master/dist/
 RUN mkdir -p /out/bin \
-    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/mcui-master ./cmd/master \
-    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X github.com/hurried9326/mcui/internal/agent/tunnel.AgentVersion=${AGENT_VERSION}" -o /out/bin/mcui-agent-${TARGETOS}-${TARGETARCH} ./cmd/agent
+    && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.MasterVersion=${AGENT_VERSION}" -o /out/mcui-master ./cmd/master \
+    && for arch in amd64 arm64; do \
+       CGO_ENABLED=0 GOOS=linux GOARCH=${arch} go build -trimpath -ldflags="-s -w -X github.com/hurried9326/mcui/internal/agent/tunnel.AgentVersion=${AGENT_VERSION}" -o /out/bin/mcui-agent-linux-${arch} ./cmd/agent || exit 1; \
+    done
 
 FROM alpine:3.22 AS runtime
 
