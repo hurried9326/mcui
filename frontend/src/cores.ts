@@ -31,6 +31,7 @@ export interface CoreDescriptor {
   fullName: string;
   shortTag: string;
   description: string;
+  awaitingConfigHint: string;
   accentColor: string;
   accentBg: string;
   tagColor: string;
@@ -49,6 +50,8 @@ const STANDARD_PROTOCOLS: CoreProtocolOption[] = [
 
 const CORE_ORDER: string[] = ['xray', 'sing-box', 'mita'];
 
+const DEFAULT_AWAITING_CONFIG_HINT = '当前节点暂无启用中的入站配置，添加并启用入站后将自动启动';
+
 const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
   xray: {
     type: 'xray',
@@ -56,6 +59,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
     fullName: 'Xray-core',
     shortTag: 'X',
     description: 'XTLS / REALITY / XHTTP 全协议代理内核',
+    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
     accentColor: '#2563eb',
     accentBg: 'rgba(37, 99, 235, 0.12)',
     tagColor: 'geekblue',
@@ -87,6 +91,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
     fullName: 'sing-box',
     shortTag: 'S',
     description: '通用高性能多协议代理内核',
+    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
     accentColor: '#0891b2',
     accentBg: 'rgba(8, 145, 178, 0.12)',
     tagColor: 'cyan',
@@ -118,6 +123,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
     fullName: 'Mieru (mita)',
     shortTag: 'M',
     description: 'Mieru 高隐蔽传输代理内核',
+    awaitingConfigHint: '当前节点暂无启用中的入站配置或活跃客户端，添加入站并绑定有效客户端后将自动启动',
     accentColor: '#7c3aed',
     accentBg: 'rgba(124, 58, 237, 0.12)',
     tagColor: 'purple',
@@ -148,6 +154,7 @@ export function getCoreDescriptor(coreType?: CoreType | null): CoreDescriptor {
     fullName: label,
     shortTag: label.slice(0, 1).toUpperCase() || 'C',
     description: '扩展代理内核插槽',
+    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
     accentColor: '#6366f1',
     accentBg: 'rgba(99, 102, 241, 0.12)',
     tagColor: 'blue',
@@ -188,8 +195,42 @@ export const CORE_STATE_META: Record<CoreState, CoreStateMeta> = {
   uninstalled: { label: '未安装', tagColor: 'default', dotClass: 'mcui-dot-offline' },
 };
 
+export interface CoreDisplayState extends CoreStateMeta {
+  awaitingConfig: boolean;
+  hint?: string;
+}
+
 export function getCoreStateMeta(state?: CoreState): CoreStateMeta {
   return (state && CORE_STATE_META[state]) || CORE_STATE_META.uninstalled;
+}
+
+export function isCoreAwaitingConfig(
+  core?: Pick<NodeCore, 'installed' | 'state' | 'errorMsg' | 'configHash'> | null,
+): boolean {
+  return Boolean(
+    core?.installed &&
+      core.state === 'stopped' &&
+      !core.errorMsg &&
+      (!core.configHash || core.configHash === 'empty'),
+  );
+}
+
+export function getCoreDisplayState(
+  core?: Pick<NodeCore, 'coreType' | 'installed' | 'state' | 'errorMsg' | 'configHash'> | null,
+): CoreDisplayState {
+  if (core && isCoreAwaitingConfig(core)) {
+    return {
+      label: '待配置',
+      tagColor: 'warning',
+      dotClass: 'mcui-dot-warn',
+      awaitingConfig: true,
+      hint: getCoreDescriptor(core.coreType).awaitingConfigHint,
+    };
+  }
+  return {
+    ...getCoreStateMeta(core?.state),
+    awaitingConfig: false,
+  };
 }
 
 export function compareCoreType(a: string, b: string): number {

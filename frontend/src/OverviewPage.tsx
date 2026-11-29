@@ -14,7 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { apiRequest, formatBytes, formatSpeed, formatUptime, type NodeItem, type OverviewStats } from './api';
 import { NodeCoreSummary } from './CoreWidgets';
-import { compareCoreType, getCoreDescriptor } from './cores';
+import { compareCoreType, getCoreDescriptor, isCoreAwaitingConfig } from './cores';
 
 function resourceStrokeColor(percent: number, baseColor: string): string {
   if (percent >= 85) return '#ef4444';
@@ -39,16 +39,21 @@ export default function OverviewPage() {
 
   const installedCoreSummary = useMemo(() => {
     const types = new Set<string>();
+    let awaitingCount = 0;
     for (const n of nodes) {
       for (const c of n.cores ?? []) {
-        if (c.installed) types.add(c.coreType);
+        if (c.installed) {
+          types.add(c.coreType);
+          if (isCoreAwaitingConfig(c)) awaitingCount++;
+        }
       }
     }
     if (types.size === 0) return '多代理内核按需部署托管';
     const names = Array.from(types)
       .sort(compareCoreType)
       .map((ct) => getCoreDescriptor(ct).name);
-    return `已部署 ${names.join(' · ')}`;
+    const base = `已部署 ${names.join(' · ')}`;
+    return awaitingCount > 0 ? `${base}（${awaitingCount} 个待配置）` : base;
   }, [nodes]);
 
   return (

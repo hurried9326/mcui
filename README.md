@@ -89,7 +89,7 @@
 1. **添加节点并安装 Agent**：前往 **「节点与内核」**（`/nodes`）点击「添加节点」，复制弹窗中的命令以 `root` 身份在节点服务器执行，即可完成裸装并建立零端口反向连接。
    - 若需更新或卸载节点上的 Agent，可直接在节点卡片的「操作命令」中复制对应命令，或通过 `/install-agent.sh` 执行 `update` / `uninstall`。
    - 当主控使用自签名 TLS 证书时，可在操作命令弹窗顶部开启「关闭证书校验（insecure）」。详情参见 [技术参考文档 · Agent 部署与命令行参数](docs/technical-reference.md#agent-部署与命令行参数)。
-2. **安装代理内核**：点击在线节点打开详情抽屉（`/nodes/:id`），在对应的 **「内核插槽 (Core Slots)」** 中选择官方稳定版本并安装（如 `Xray-core` 或 `Mieru (mita)`）。
+2. **安装代理内核**：点击在线节点打开详情抽屉（`/nodes/:id`），在对应的 **「内核插槽 (Core Slots)」** 中选择官方稳定版本并安装（如 `Xray-core` 或 `Mieru (mita)`）。刚安装完成且尚未配置有效入站前，内核会处于 **「待配置」**（未启动）状态，添加并启用入站（Mieru 还需绑定活跃客户端）后将自动启动。
 3. **编排入站**：前往 **「入站管理」**（`/inbounds`）选择目标节点与已安装内核后创建入站，支持 **可视化表单 / JSON 配置** 双模式：
    - **Xray-core**：支持 `VLESS`（含 `REALITY`、可选 `VLESS Encryption`）、`Trojan`、`VMess`、`Shadowsocks`（含 `SS 2022`），传输层支持 `TCP` / `WebSocket` / `gRPC` / `XHTTP`。
    - **Mieru (`mita`)**：支持 `TCP` / `UDP` 与端口范围，内置 `IPLC / 专线性能`、`普通公网`、`强化伪装` 与 `高级自定义` 预设。

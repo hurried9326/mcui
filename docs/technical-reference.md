@@ -218,6 +218,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 - **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。若不同于旧 LKG 的新配置启动失败，Agent 不会自动恢复旧凭据；阻止标记会让 Agent 重启时跳过这份未确认配置，等待 Master 下发配置。只有候选配置与旧 LKG 完全相同时，才允许以同一份配置恢复。预检失败时若旧进程包含已撤回的入站或凭据，Agent 会停止旧进程并阻止旧配置再次启动；未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
 - **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会立即停止 `mita` 并清除 `config.json` 与 `config.lkg.json`。当新配置校验或启动失败时，Driver 会通过用户/密码一致性比对（`safeRollback`），确保回滚操作绝不会恢复已被停用或修改密码的用户凭据。
+- **无配置待启动提示（通用内核状态）**：对于已安装但尚未生成有效配置（`state === "stopped"`、`errorMsg` 为空且 `configHash` 为空或 `"empty"`）的任意内核（含 `Xray-core`、`Mieru (mita)` 及后续扩展内核如 `sing-box`），面板前端统一将其展示为 **「待配置」**，并在内核插槽卡片提示缺少启用入站（或 Mieru 缺少活跃客户端）、提供「去添加入站」快捷入口，同时禁用手动「启动 / 重启」按钮，避免在无配置时触发无效启动。
 - **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。Xray 同时恢复本地 API 端口与配置哈希，端口被占用时重新分配并更新配置。
 
 ### 管理 API 与客户到期

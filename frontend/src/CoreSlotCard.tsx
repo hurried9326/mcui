@@ -25,7 +25,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type CoreType, type NodeCore } from './api';
 import { CoreSlotEmblem } from './CoreWidgets';
-import { getCoreDescriptor, getCoreStateMeta } from './cores';
+import { getCoreDescriptor, getCoreDisplayState } from './cores';
 
 interface CoreSlotCardProps {
   nodeId: number;
@@ -46,7 +46,7 @@ export default function CoreSlotCard({
 }: CoreSlotCardProps) {
   const qc = useQueryClient();
   const meta = getCoreDescriptor(slot.coreType);
-  const stateMeta = getCoreStateMeta(slot.state);
+  const stateMeta = getCoreDisplayState(slot);
   const [selectedVer, setSelectedVer] = useState<string>('');
 
   const {
@@ -158,6 +158,20 @@ export default function CoreSlotCard({
       <Space orientation="vertical" size={12} style={{ width: '100%' }}>
         {slot.errorMsg && <Alert type="error" showIcon title={slot.errorMsg} />}
 
+        {stateMeta.awaitingConfig && stateMeta.hint && (
+          <Alert
+            type="info"
+            showIcon
+            title={`${meta.fullName} 已安装，当前未启动`}
+            description={stateMeta.hint}
+            action={
+              <Button size="small" type="primary" ghost onClick={() => onOpenInbounds(slot.coreType)}>
+                去添加入站
+              </Button>
+            }
+          />
+        )}
+
         {slot.state === 'installing' && (
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
@@ -194,27 +208,31 @@ export default function CoreSlotCard({
           {slot.installed && (
             <Space size={6} wrap>
               {slot.state !== 'running' && (
+                <Tooltip title={stateMeta.awaitingConfig ? stateMeta.hint : undefined}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    ghost
+                    icon={<CaretRightOutlined />}
+                    disabled={!nodeOnline || slot.state === 'installing' || stateMeta.awaitingConfig}
+                    loading={actionMutation.isPending}
+                    onClick={() => actionMutation.mutate('start')}
+                  >
+                    启动
+                  </Button>
+                </Tooltip>
+              )}
+              <Tooltip title={stateMeta.awaitingConfig ? stateMeta.hint : undefined}>
                 <Button
                   size="small"
-                  type="primary"
-                  ghost
-                  icon={<CaretRightOutlined />}
-                  disabled={!nodeOnline || slot.state === 'installing'}
+                  icon={<ReloadOutlined />}
+                  disabled={!nodeOnline || slot.state === 'installing' || stateMeta.awaitingConfig}
                   loading={actionMutation.isPending}
-                  onClick={() => actionMutation.mutate('start')}
+                  onClick={() => actionMutation.mutate('restart')}
                 >
-                  启动
+                  重启
                 </Button>
-              )}
-              <Button
-                size="small"
-                icon={<ReloadOutlined />}
-                disabled={!nodeOnline || slot.state === 'installing'}
-                loading={actionMutation.isPending}
-                onClick={() => actionMutation.mutate('restart')}
-              >
-                重启
-              </Button>
+              </Tooltip>
               {slot.state === 'running' && (
                 <Button
                   size="small"

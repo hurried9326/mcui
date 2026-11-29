@@ -1,6 +1,6 @@
 import { Popover, Space, Tag, Tooltip } from 'antd';
 import type { CoreState, CoreType, NodeCore } from './api';
-import { getCoreDescriptor, getCoreStateMeta, getVisibleNodeCores } from './cores';
+import { getCoreDescriptor, getCoreDisplayState, getVisibleNodeCores } from './cores';
 
 interface CoreSlotEmblemProps {
   coreType: CoreType;
@@ -33,6 +33,7 @@ interface CoreStatusBadgeProps {
   state?: CoreState;
   progressPct?: number;
   errorMsg?: string;
+  configHash?: string;
   showStateText?: boolean;
 }
 
@@ -43,10 +44,17 @@ export function CoreStatusBadge({
   state = 'uninstalled',
   progressPct = 0,
   errorMsg,
+  configHash = '',
   showStateText = true,
 }: CoreStatusBadgeProps) {
   const meta = getCoreDescriptor(coreType);
-  const stateMeta = getCoreStateMeta(state);
+  const stateMeta = getCoreDisplayState({
+    coreType,
+    installed,
+    state,
+    errorMsg: errorMsg || '',
+    configHash,
+  });
 
   const labelText =
     state === 'installing'
@@ -61,6 +69,7 @@ export function CoreStatusBadge({
     meta.fullName,
     version ? `版本 ${version}` : '未安装',
     `状态: ${stateMeta.label}${state === 'installing' ? ` (${progressPct}%)` : ''}`,
+    stateMeta.hint || '',
     errorMsg ? `错误: ${errorMsg}` : '',
   ]
     .filter(Boolean)
@@ -113,6 +122,7 @@ export function NodeCoreSummary({
           state={c.state}
           progressPct={c.progressPct}
           errorMsg={c.errorMsg}
+          configHash={c.configHash}
           showStateText={showStateText}
         />
       ))}
@@ -130,6 +140,7 @@ export function NodeCoreSummary({
                   state={c.state}
                   progressPct={c.progressPct}
                   errorMsg={c.errorMsg}
+                  configHash={c.configHash}
                   showStateText
                 />
               ))}
