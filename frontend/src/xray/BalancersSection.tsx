@@ -155,12 +155,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       }
     }
 
-    const nextBalancer: XrayRoutingBalancer = {
-      tag: newTag,
-      selector: vals.selector,
-      strategy: { type: vals.strategy },
-    };
-
+    const strategyObj: NonNullable<XrayRoutingBalancer['strategy']> = { type: vals.strategy };
     if (vals.strategy === 'leastLoad') {
       const stSettings: Record<string, any> = {};
       if (vals.expected && vals.expected > 0) stSettings.expected = vals.expected;
@@ -171,9 +166,15 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
         stSettings.costs = vals.costs.filter((c) => c?.match?.trim());
       }
       if (Object.keys(stSettings).length > 0) {
-        nextBalancer.strategy.settings = stSettings;
+        strategyObj.settings = stSettings;
       }
     }
+
+    const nextBalancer: XrayRoutingBalancer = {
+      tag: newTag,
+      selector: vals.selector,
+      strategy: strategyObj,
+    };
 
     if (nextFallbackTag) {
       nextBalancer.fallbackTag = nextFallbackTag;

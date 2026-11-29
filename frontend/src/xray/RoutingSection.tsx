@@ -441,6 +441,8 @@ export default function RoutingSection({
             size="small"
             onClick={() => {
               mutateTemplate((draft) => {
+                if (!draft.routing) draft.routing = { rules: [] };
+                if (!Array.isArray(draft.routing.rules)) draft.routing.rules = [];
                 const clone = JSON.parse(JSON.stringify(row)) as XrayRoutingRule & { __idx?: number };
                 delete clone.__idx;
                 draft.routing.rules.splice(row.__idx + 1, 0, clone);
@@ -453,7 +455,7 @@ export default function RoutingSection({
             title="确认删除该路由规则？"
             onConfirm={() => {
               mutateTemplate((draft) => {
-                draft.routing.rules.splice(row.__idx, 1);
+                draft.routing?.rules?.splice(row.__idx, 1);
               });
             }}
           >

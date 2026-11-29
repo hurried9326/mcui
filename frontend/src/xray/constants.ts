@@ -33,6 +33,8 @@ export const OUTBOUND_DOMAIN_STRATEGIES = [
   'ForceIPv6v4',
 ];
 
+export const ROUTING_DOMAIN_STRATEGIES = ['AsIs', 'IPIfNonMatch', 'IPOnDemand'];
+
 export const ADDRESS_PORT_STRATEGY_OPTIONS = [
   'none',
   'SrvPortOnly',
