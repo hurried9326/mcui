@@ -185,9 +185,9 @@ export default function ClientsPage() {
     form.resetFields();
     form.setFieldsValue({
       email: '',
-      subId: Math.random().toString(36).slice(2, 12),
+      subId: '',
       uuid: generateUUID(),
-      password: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 10),
+      password: '',
       flow: 'xtls-rprx-vision',
       totalGB: 0,
       expiryDate: null,
@@ -443,8 +443,8 @@ export default function ClientsPage() {
             <Form.Item name="email" label="客户端标识 (Email / Mieru 用户名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
-            <Form.Item name="subId" label="订阅 ID (SubID)" rules={[{ required: true }]}>
-              <Input className="mono" />
+            <Form.Item name="subId" label="订阅 ID (SubID)">
+              <Input className="mono" placeholder="留空时由服务端安全生成" />
             </Form.Item>
             <Form.Item name="enable" label="启用" valuePropName="checked">
               <Switch />
@@ -500,7 +500,7 @@ export default function ClientsPage() {
           </div>
 
           <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks / Mieru)">
-            <Input className="mono" />
+            <Input className="mono" placeholder="新建时留空可由服务端安全生成" />
           </Form.Item>
 
           <div className="mcui-form-grid-2">

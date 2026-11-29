@@ -19,7 +19,7 @@ import (
 func main() {
 	var (
 		dbPath  = flag.String("db", "./data/mcui.db", "Path to SQLite database")
-		addr    = flag.String("addr", ":2053", "HTTP(S) listen address")
+		addr    = flag.String("addr", "127.0.0.1:2053", "HTTP(S) listen address")
 		binDir  = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
 		tlsCert = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 		tlsKey  = flag.String("tls-key", "", "Optional TLS private key PEM path")

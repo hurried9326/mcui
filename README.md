@@ -27,7 +27,7 @@
 
 仓库根目录提供 Docker Compose 配置文件 **[`compose.yaml`](compose.yaml)**，默认拉取预构建多架构镜像 `ghcr.io/hurried9326/mcui:latest` 并挂载持久化数据卷 `mcui-data:/data`。
 
-1. 确保宿主机已安装 Docker Engine 与 Docker Compose v2。将 [`compose.yaml`](compose.yaml) 置于部署目录（克隆仓库或仅单独下载该文件均可）。
+1. 确保宿主机已安装 Docker Engine 与 Docker Compose v2。将 [`compose.yaml`](compose.yaml) 置于部署目录（克隆仓库或仅单独下载该文件均可）。Compose 默认只在宿主机回环地址 `127.0.0.1:2053` 发布后端 HTTP 端口，供本机 HTTPS 反向代理连接。
 2. 在 [`compose.yaml`](compose.yaml) 同级目录按需创建 `.env` 设置端口与初始管理员凭据：
 
    ```dotenv
@@ -44,21 +44,27 @@
    docker compose -f compose.yaml logs -f master
    ```
 
-4. 浏览器访问 `http://服务器地址:2053`（或 `.env` 中配置的端口）。
+4. 配置可信 HTTPS 反向代理，将域名流量转发到 `127.0.0.1:2053`，再通过 `https://面板域名` 访问。例如 Caddy 可使用：
+
+   ```caddyfile
+   panel.example.com {
+       reverse_proxy 127.0.0.1:2053
+   }
+   ```
 
 > [!NOTE]
 > - **初始凭据**：数据库首次初始化时，未设置的管理员用户名和密码将分别随机生成 8 位和 12 位字符，并仅在启动日志中输出一次（可通过 `docker compose -f compose.yaml logs master` 查看）。请妥善保管日志并在登录后及时修改凭据；环境变量仅在首次初始化时读取，已有账号在升级镜像后保持不变。
-> - **数据与网络**：数据库保存在 Docker 命名卷 `mcui-data` 中，重建或升级容器不会丢失数据；停止服务可执行 `docker compose -f compose.yaml down`。请确保节点服务器能通过面板地址访问该 TCP 端口。
+> - **数据与网络**：数据库保存在 Docker 命名卷 `mcui-data` 中，重建或升级容器不会丢失数据；停止服务可执行 `docker compose -f compose.yaml down`。请确保节点服务器能通过 HTTPS 域名访问面板。
 > - **自建/Fork 发布提示**：若从 Fork 仓库首次将镜像发布到 GHCR，需在 GitHub Packages 设置中将 `mcui` 镜像设为 **Public**，服务器方可免登录拉取。
 
 ## 快速上手
 
 ### 1. 直接运行二进制（非 Docker 方式）
 
-若使用预编译二进制或通过源码编译产物启动 Master（默认监听 `:2053`，首次初始化账号密码同样输出在启动日志中）：
+若使用预编译二进制或通过源码编译产物启动 Master（默认只监听 `127.0.0.1:2053`，通过本机 HTTPS 反向代理访问；若由 Master 直接提供 TLS，可显式传入 `-addr :2053 -tls-cert <证书路径> -tls-key <私钥路径>`；首次初始化账号密码同样输出在启动日志中）：
 
 ```bash
-./bin/mcui-master -addr :2053 -db ./data/mcui.db -bin-dir ./bin
+./bin/mcui-master -db ./data/mcui.db -bin-dir ./bin
 ```
 
 ### 2. 面板使用流程
@@ -94,6 +100,7 @@ make test
 - **[技术参考文档](docs/technical-reference.md)**：入站协议参数详解、订阅与 Clash 兼容性、Agent 安装脚本与命令行参数、内核运行与遥测机制、真实内核回归测试。
 - **[贡献指南](CONTRIBUTING.md)**：开发环境搭建、代码结构、前后端联调、新内核扩展指引与提交流程。
 - **[开发路线图](docs/development-roadmap.md)**：架构设计原则与分阶段开发规划。
+- **[发布前安全审查记录（2026-11-29）](docs/security-review-2026-11-29.md)**：已发现问题、适用条件、修复建议与验证状态。
 
 ## 致谢
 

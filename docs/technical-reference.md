@@ -114,18 +114,20 @@ Master 提供动态脚本端点 `GET /install-agent.sh` 与二进制下载端点
 
 ```sh
 # 安装（install 子命令可省略以兼容旧格式）
-curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
+curl -fsSL https://面板域名/install-agent.sh | sh -s -- install --token 注册令牌
 
 # 更新 Agent 二进制并重启服务（保留配置、凭证与内核数据）
-curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- update
+curl -fsSL https://面板域名/install-agent.sh | sh -s -- update
 
 # 卸载 Agent（不删除 Master 面板中的节点记录）
-curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- uninstall
+curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 ```
+
+公网部署应由 Master 直接提供可信 TLS，或由同机 HTTPS 反向代理转发到仅绑定本机或可信内网的后端。安装脚本根据 HTTPS 请求生成 `https://` 下载地址，Agent 随后使用 HTTPS/WSS 连接；不要将明文 HTTP 后端端口直接发布到公网。
 
 - **最小化环境（如 Alpine Linux）**：无 `curl` 时可改用 BusyBox `wget`；脚本会自动检测缺失的 `/etc/ssl/certs/ca-certificates.crt` 并尝试通过 `apk add --no-cache ca-certificates` 安装根证书：
   ```sh
-  wget -qO- http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
+  wget -qO- https://面板域名/install-agent.sh | sh -s -- install --token 注册令牌
   ```
 - **一次性注册令牌**：有效期为 24 小时。在面板重新打开节点的「操作命令」弹窗会轮换新令牌，并使此前未使用的旧令牌失效。
 - **安装路径与防覆盖保护**：
@@ -155,7 +157,7 @@ curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- uninstall
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-addr` | `:2053` | HTTP / HTTPS 监听地址 |
+| `-addr` | `127.0.0.1:2053` | HTTP / HTTPS 监听地址；公网部署请配置 TLS 或仅供 HTTPS 反向代理访问 |
 | `-db` | `./data/mcui.db` | SQLite 数据库文件路径 |
 | `-bin-dir` | `./bin` | 存放预编译 `mcui-agent` 二进制的目录（用于 `/dl/{artifact}` 分发） |
 | `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |

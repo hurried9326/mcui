@@ -94,7 +94,11 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 	}
 	subID := strings.TrimSpace(in.SubID)
 	if subID == "" {
-		subID, _ = crypto.RandomHex(8)
+		var err error
+		subID, err = crypto.RandomHex(16)
+		if err != nil {
+			return nil, fmt.Errorf("generate subscription ID: %w", err)
+		}
 	}
 	if err := validateIdentifier("subId", subID); err != nil {
 		return nil, err
@@ -106,7 +110,11 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 	}
 	pwd := strings.TrimSpace(in.Password)
 	if pwd == "" {
-		pwd, _ = crypto.RandomHex(12)
+		var err error
+		pwd, err = crypto.RandomHex(32)
+		if err != nil {
+			return nil, fmt.Errorf("generate client password: %w", err)
+		}
 	}
 	enable := true
 	if in.Enable != nil {

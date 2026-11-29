@@ -4,7 +4,7 @@ services:
     pull_policy: always
     restart: unless-stopped
     ports:
-      - "${MCUI_PORT:-2053}:2053"
+      - "127.0.0.1:${MCUI_PORT:-2053}:2053"
     environment:
       MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-}
       MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-}

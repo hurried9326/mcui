@@ -2,6 +2,7 @@ package xray
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -65,6 +66,7 @@ func (d *Driver) binaryPath() string {
 
 func (d *Driver) configPath() string    { return filepath.Join(d.baseDir, "config.json") }
 func (d *Driver) lkgConfigPath() string { return filepath.Join(d.baseDir, "config.lkg.json") }
+func (d *Driver) lkgBlockPath() string  { return filepath.Join(d.baseDir, "config.lkg.blocked") }
 
 func (d *Driver) refreshInstalledVersion() {
 	bin := d.binaryPath()
@@ -140,6 +142,10 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 		d.mu.Unlock()
 		return err
 	}
+	expectedSHA256, err := normalizeSHA256(req.SHA256)
+	if err != nil {
+		return fail(fmt.Errorf("invalid xray SHA-256: %w", err))
+	}
 
 	if err := os.MkdirAll(d.baseDir, 0o755); err != nil {
 		return fail(err)
@@ -148,7 +154,7 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 	tmpZip := filepath.Join(d.baseDir, "xray-download.zip")
 	defer os.Remove(tmpZip)
 
-	if err := d.downloadArchive(ctx, req.ArchiveURL, tmpZip, req.SHA256); err != nil {
+	if err := d.downloadArchive(ctx, req.ArchiveURL, tmpZip, expectedSHA256); err != nil {
 		return fail(err)
 	}
 
@@ -209,6 +215,10 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 }
 
 func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 string) error {
+	expectedSHA256, err := normalizeSHA256(expectedSHA256)
+	if err != nil {
+		return fmt.Errorf("invalid xray SHA-256: %w", err)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -257,13 +267,22 @@ func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 
 		}
 	}
 
-	if expectedSHA256 != "" {
-		got := hex.EncodeToString(hasher.Sum(nil))
-		if !strings.EqualFold(got, expectedSHA256) {
-			return fmt.Errorf("sha256 mismatch: got %s, want %s", got, expectedSHA256)
-		}
+	got := hex.EncodeToString(hasher.Sum(nil))
+	if got != expectedSHA256 {
+		return fmt.Errorf("sha256 mismatch: got %s, want %s", got, expectedSHA256)
 	}
 	return nil
+}
+
+func normalizeSHA256(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) != sha256.Size*2 {
+		return "", errors.New("must be 64 hexadecimal characters")
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return "", errors.New("must be 64 hexadecimal characters")
+	}
+	return strings.ToLower(value), nil
 }
 
 func extractZip(zipPath, destDir string) error {
@@ -358,7 +377,17 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 
 	if len(spec.Inbounds) == 0 {
 		d.stopLocked()
-		_ = os.Remove(d.configPath())
+		d.state = proto.CoreStopped
+		if err := os.WriteFile(d.lkgBlockPath(), []byte("empty"), 0o600); err != nil {
+			d.errorMsg = fmt.Sprintf("block stale xray configuration: %v", err)
+			return proto.ApplyStateResponse{}, err
+		}
+		for _, path := range []string{d.configPath(), d.lkgConfigPath()} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				d.errorMsg = fmt.Sprintf("remove revoked xray configuration: %v", err)
+				return proto.ApplyStateResponse{}, err
+			}
+		}
 		d.configHash = "empty"
 		d.state = proto.CoreStopped
 		d.errorMsg = ""
@@ -395,21 +424,44 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		return proto.ApplyStateResponse{}, fmt.Errorf("xray config test failed: %w", err)
 	}
 
+	previousLKG, lkgErr := os.ReadFile(d.lkgConfigPath())
+	if lkgErr != nil && !errors.Is(lkgErr, os.ErrNotExist) {
+		return proto.ApplyStateResponse{}, fmt.Errorf("read previous xray last-known-good config: %w", lkgErr)
+	}
+	d.stopLocked()
+	d.state = proto.CoreStopped
+	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(rawCfg)), 0o600); err != nil {
+		return proto.ApplyStateResponse{}, fmt.Errorf("block stale xray config: %w", err)
+	}
+
 	if err := os.WriteFile(d.configPath(), rawCfg, 0o600); err != nil {
+		d.errorMsg = err.Error()
 		return proto.ApplyStateResponse{}, err
 	}
 
-	d.stopLocked()
 	if err := d.startLocked(); err != nil {
-		if lkg, lerr := os.ReadFile(d.lkgConfigPath()); lerr == nil {
-			_ = os.WriteFile(d.configPath(), lkg, 0o600)
-			_ = d.startLocked()
+		if bytes.Equal(previousLKG, rawCfg) {
+			if writeErr := os.WriteFile(d.configPath(), previousLKG, 0o600); writeErr == nil {
+				_ = d.startLocked()
+			}
+		} else if lkgErr == nil {
+			if removeErr := os.Remove(d.lkgConfigPath()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				d.errorMsg = fmt.Sprintf("%v; remove stale xray last-known-good config: %v", err, removeErr)
+				return proto.ApplyStateResponse{}, fmt.Errorf("%s", d.errorMsg)
+			}
 		}
 		d.errorMsg = err.Error()
 		return proto.ApplyStateResponse{}, err
 	}
 
-	_ = os.WriteFile(d.lkgConfigPath(), rawCfg, 0o600)
+	if err := os.WriteFile(d.lkgConfigPath(), rawCfg, 0o600); err != nil {
+		d.errorMsg = fmt.Sprintf("persist xray last-known-good config: %v", err)
+		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+	}
+	if err := os.Remove(d.lkgBlockPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		d.errorMsg = fmt.Sprintf("clear xray last-known-good block: %v", err)
+		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+	}
 	d.configHash = hash
 	d.errorMsg = ""
 	return proto.ApplyStateResponse{Applied: true, ConfigHash: hash}, nil
@@ -420,6 +472,31 @@ func (d *Driver) RestoreLKG(_ context.Context) error {
 	defer d.mu.Unlock()
 	if d.state == proto.CoreUninstalled {
 		return nil
+	}
+	block, err := os.ReadFile(d.lkgBlockPath())
+	if err == nil {
+		if string(block) == "empty" {
+			return nil
+		}
+		raw, readErr := os.ReadFile(d.lkgConfigPath())
+		if errors.Is(readErr, os.ErrNotExist) {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if string(block) != configDigest(raw) {
+			return nil
+		}
+		if err := os.WriteFile(d.configPath(), raw, 0o600); err != nil {
+			return err
+		}
+		sum := sha256.Sum256(raw)
+		d.configHash = hex.EncodeToString(sum[:16])
+		return d.startLocked()
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if _, err := os.Stat(d.lkgConfigPath()); err != nil {
 		return nil
@@ -450,6 +527,9 @@ func (d *Driver) preflightTest(ctx context.Context, cfgPath string) error {
 }
 
 func (d *Driver) startLocked() error {
+	if err := d.checkLKGBlock(); err != nil {
+		return err
+	}
 	if _, err := os.Stat(d.configPath()); err != nil {
 		return errors.New("no xray configuration has been applied yet")
 	}
@@ -513,6 +593,29 @@ func (d *Driver) startLocked() error {
 	}
 }
 
+func (d *Driver) checkLKGBlock() error {
+	block, err := os.ReadFile(d.lkgBlockPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(d.configPath())
+	if err != nil {
+		return errors.New("xray start blocked until the synchronized configuration is installed")
+	}
+	if string(block) != configDigest(raw) {
+		return errors.New("xray start blocked until the synchronized configuration is installed")
+	}
+	return nil
+}
+
+func configDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 func (d *Driver) stopLocked() {
 	if d.stopCh != nil {
 		close(d.stopCh)
@@ -549,8 +652,8 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 
 type xrayStatsResponse struct {
 	Stat []struct {
-		Name  string      `json:"name"`
-		Value jsonNumber  `json:"value"`
+		Name  string     `json:"name"`
+		Value jsonNumber `json:"value"`
 	} `json:"stat"`
 }
 

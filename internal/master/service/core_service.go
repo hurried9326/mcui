@@ -157,30 +157,41 @@ func XrayAssetName(goos, goarch string) (string, error) {
 	return fmt.Sprintf("Xray-%s-%s.zip", osPart, archPart), nil
 }
 
-func (s *CoreService) fetchXrayDGST(ctx context.Context, dgstURL string) string {
+func (s *CoreService) fetchXrayDGST(ctx context.Context, dgstURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dgstURL, nil)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", fmt.Errorf("checksum HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(strings.ToUpper(line), "SHA2-256=") {
-			return strings.TrimSpace(line[len("SHA2-256="):])
+			return normalizeSHA256(strings.TrimSpace(line[len("SHA2-256="):]))
 		}
 	}
-	return ""
+	return "", errors.New("SHA2-256 entry not found")
+}
+
+func normalizeSHA256(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) != 64 {
+		return "", errors.New("must be 64 hexadecimal characters")
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return "", errors.New("must be 64 hexadecimal characters")
+	}
+	return strings.ToLower(value), nil
 }
 
 func MitaAssetName(goos, goarch, version string) (string, error) {
@@ -274,9 +285,19 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			}
 			archiveURL = fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/%s", version, asset)
 			if sha256Hex == "" {
-				sha256Hex = s.fetchXrayDGST(ctx, archiveURL+".dgst")
+				sha256Hex, err = s.fetchXrayDGST(ctx, archiveURL+".dgst")
+				if err != nil {
+					return proto.CoreStatus{}, fmt.Errorf("fetch xray checksum: %w", err)
+				}
 			}
 		}
+	}
+	if in.CoreType == proto.CoreXray {
+		normalizedSHA256, checksumErr := normalizeSHA256(sha256Hex)
+		if checksumErr != nil {
+			return proto.CoreStatus{}, fmt.Errorf("xray checksum: %w", checksumErr)
+		}
+		sha256Hex = normalizedSHA256
 	}
 
 	st, err := s.tunnels.InstallCore(ctx, nodeID, proto.InstallCoreRequest{

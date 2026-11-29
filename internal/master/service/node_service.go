@@ -232,9 +232,32 @@ func (s *NodeService) ClearDirty(nodeID uint) error {
 	return s.db.Model(&model.Node{}).Where("id = ?", nodeID).Update("config_dirty", false).Error
 }
 
+const maxTrafficValue int64 = 1<<63 - 1
+
+func addTraffic(current, delta int64) (int64, error) {
+	if delta < 0 {
+		return 0, errors.New("traffic delta must not be negative")
+	}
+	if current < 0 || delta > maxTrafficValue-current {
+		return 0, errors.New("traffic counter is invalid or would overflow")
+	}
+	return current + delta, nil
+}
+
 // HandleAgentReport persists system metrics, core statuses, and traffic deltas reported by an Agent.
 // Returns affectedClientEmails if any client exceeded quota or expired during this report tick.
 func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]uint, error) {
+	for tag, delta := range rep.InboundTraffic {
+		if delta.Up < 0 || delta.Down < 0 {
+			return nil, fmt.Errorf("inbound %q reported a negative traffic delta", tag)
+		}
+	}
+	for email, delta := range rep.UserTraffic {
+		if delta.Up < 0 || delta.Down < 0 {
+			return nil, fmt.Errorf("client %q reported a negative traffic delta", email)
+		}
+	}
+
 	now := time.Now().UnixMilli()
 	var depletedNodeIDs []uint
 
@@ -292,12 +315,22 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 			if delta.Up == 0 && delta.Down == 0 {
 				continue
 			}
-			if err := tx.Model(&model.Inbound{}).
-				Where("node_id = ? AND tag = ?", nodeID, tag).
-				Updates(map[string]any{
-					"up":   gorm.Expr("up + ?", delta.Up),
-					"down": gorm.Expr("down + ?", delta.Down),
-				}).Error; err != nil {
+			var inbound model.Inbound
+			if err := tx.Where("node_id = ? AND tag = ?", nodeID, tag).First(&inbound).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
+				return err
+			}
+			up, err := addTraffic(inbound.Up, delta.Up)
+			if err != nil {
+				return fmt.Errorf("inbound %q upload counter: %w", tag, err)
+			}
+			down, err := addTraffic(inbound.Down, delta.Down)
+			if err != nil {
+				return fmt.Errorf("inbound %q download counter: %w", tag, err)
+			}
+			if err := tx.Model(&inbound).Updates(map[string]any{"up": up, "down": down}).Error; err != nil {
 				return err
 			}
 		}
@@ -307,21 +340,46 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 			if delta.Up == 0 && delta.Down == 0 {
 				continue
 			}
-			if err := tx.Model(&model.Client{}).
-				Where("email = ?", email).
-				Updates(map[string]any{
-					"up":   gorm.Expr("up + ?", delta.Up),
-					"down": gorm.Expr("down + ?", delta.Down),
-				}).Error; err != nil {
+			var cl model.Client
+			if err := tx.Where("email = ?", email).First(&cl).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					continue
+				}
 				return err
 			}
+			var bindingCount int64
+			if err := tx.Table("client_inbounds").
+				Joins("JOIN inbounds ON inbounds.id = client_inbounds.inbound_id").
+				Where("client_inbounds.client_id = ? AND inbounds.node_id = ?", cl.ID, nodeID).
+				Count(&bindingCount).Error; err != nil {
+				return err
+			}
+			if bindingCount == 0 {
+				continue
+			}
 
-			var cl model.Client
-			if err := tx.Where("email = ?", email).First(&cl).Error; err == nil && cl.Enable {
-				overQuota := cl.TotalBytes > 0 && (cl.Up+cl.Down) >= cl.TotalBytes
+			up, err := addTraffic(cl.Up, delta.Up)
+			if err != nil {
+				return fmt.Errorf("client %q upload counter: %w", email, err)
+			}
+			down, err := addTraffic(cl.Down, delta.Down)
+			if err != nil {
+				return fmt.Errorf("client %q download counter: %w", email, err)
+			}
+			used, err := addTraffic(up, down)
+			if err != nil {
+				return fmt.Errorf("client %q total counter: %w", email, err)
+			}
+			if err := tx.Model(&cl).Updates(map[string]any{"up": up, "down": down}).Error; err != nil {
+				return err
+			}
+			if cl.Enable {
+				overQuota := cl.TotalBytes > 0 && used >= cl.TotalBytes
 				expired := cl.ExpiryTime > 0 && now >= cl.ExpiryTime
 				if overQuota || expired {
-					_ = tx.Model(&model.Client{}).Where("id = ?", cl.ID).Update("enable", false).Error
+					if err := tx.Model(&cl).Update("enable", false).Error; err != nil {
+						return err
+					}
 					exhaustedClientIDs = append(exhaustedClientIDs, cl.ID)
 				}
 			}
@@ -336,7 +394,9 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 				return err
 			}
 			if len(depletedNodeIDs) > 0 {
-				_ = tx.Model(&model.Node{}).Where("id IN ?", depletedNodeIDs).Update("config_dirty", true).Error
+				if err := tx.Model(&model.Node{}).Where("id IN ?", depletedNodeIDs).Update("config_dirty", true).Error; err != nil {
+					return err
+				}
 			}
 		}
 		return nil
