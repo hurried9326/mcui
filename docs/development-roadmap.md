@@ -63,7 +63,7 @@ flowchart TD
 - **核心交付**：
   - `AuthService` & Middleware：管理员登录、Cookie/Bearer 会话鉴权、密码修改。
   - REST API Server（`internal/master/server/` + `cmd/master/main.go`）：挂载管理 API、Agent 注册与隧道端点、前端实时 WebSocket、一键安装脚本生成端点（`/install-agent.sh`）以及内嵌静态前端资源。
-  - `SubService`（`internal/master/sub/`）：按客户端 `SubID` 动态渲染多节点聚合订阅链接（通用 Base64 URI 列表，包含 Mieru 的 `mierus://` 链接）。
+  - `SubService`（`internal/master/sub/`）：按客户端 `SubID` 动态渲染多节点聚合订阅链接（通用 Base64 URI 列表，包含 Mieru 的 `mierus://` 链接）及单节点 Clash/Mihomo YAML 节点配置。
 
 ### Phase 6：现代轻量前端面板（React 19 + Ant Design 6）
 - **复杂度**：⭐⭐⭐⭐
@@ -75,5 +75,5 @@ flowchart TD
     - **概览仪表盘**（`/overview`）：动态汇总节点与多内核部署状态。
     - **节点与内核插槽管理**（`/nodes`、`/nodes/:id`）：搜索与在线状态过滤、详情抽屉 URL 同步，基于节点上报插槽列表动态渲染 `CoreSlotCard`（支持多内核独立版本目录查询/刷新、安装、启停、重启、日志查看与卸载）。
     - **入站管理**（`/inbounds`）：支持按节点与内核类型筛选（同步 `?node=`、`?core=` 参数）；新建/编辑入站采用「节点 → 已装内核 → 协议与传输」级联编排，基于 `cores.ts` 内核能力注册表动态切换字段，并提供「可视化表单 / JSON 配置」双模式以平滑适配后续接入的新内核。
-    - **全局客户与多节点入站绑定**（`/clients`）：支持跨节点、跨内核入站分组搜索与标签展示，单节点直连链接同步标识所属节点与内核。
+    - **全局客户与多节点入站绑定**（`/clients`）：支持跨节点、跨内核入站分组搜索与标签展示，单节点直连链接弹窗同步标识所属节点与内核，并支持按节点切换「分享链接 / Clash 配置」展示与复制。
     - **系统设置**（`/settings`）：管理员凭据修改与会话吊销。

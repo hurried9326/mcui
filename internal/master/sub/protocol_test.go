@@ -48,4 +48,58 @@ func TestExtendedProtocolLinks(t *testing.T) {
 	if err != nil || string(decoded) != "aes-256-gcm:client-password" {
 		t.Fatal("legacy Shadowsocks link format changed")
 	}
+
+	// Clash config tests: VLESS Encryption and xhttp are unsupported by Clash/Mihomo.
+	if cfg := buildClashConfig(vless, cl, "example.com", "", "test"); cfg != "" {
+		t.Fatalf("expected empty Clash config for VLESS Encryption, got %q", cfg)
+	}
+	xhttpVLESS := model.Inbound{Protocol: proto.ProtocolVLESS, Port: 443, Settings: `{"decryption":"none","encryption":"none"}`, StreamSettings: `{"network":"xhttp","security":"tls"}`}
+	if cfg := buildClashConfig(xhttpVLESS, cl, "example.com", "", "test"); cfg != "" {
+		t.Fatalf("expected empty Clash config for xhttp, got %q", cfg)
+	}
+
+	realityVLESS := model.Inbound{
+		Protocol:       proto.ProtocolVLESS,
+		Port:           443,
+		Settings:       `{"decryption":"none","encryption":"none"}`,
+		StreamSettings: `{"network":"grpc","security":"reality","grpcSettings":{"serviceName":"gun"},"realitySettings":{"publicKey":"pub+key=","serverNames":["www.microsoft.com"],"shortIds":["0123","abcd"],"fingerprint":"firefox"}}`,
+	}
+	vlessClash := buildClashConfig(realityVLESS, cl, "[2001:db8::1]", "xtls-rprx-vision", "node:1")
+	for _, want := range []string{
+		"- name: 'node:1'",
+		"type: vless",
+		"server: '2001:db8::1'",
+		"network: grpc",
+		"tls: true",
+		"servername: www.microsoft.com",
+		"client-fingerprint: firefox",
+		"public-key: 'pub+key='",
+		"short-id: '0123'",
+		"grpc-service-name: gun",
+	} {
+		if !strings.Contains(vlessClash, want) {
+			t.Fatalf("VLESS Clash config missing %q:\n%s", want, vlessClash)
+		}
+	}
+
+	vmessWS := model.Inbound{
+		Protocol:       proto.ProtocolVMess,
+		Port:           8443,
+		StreamSettings: `{"network":"ws","security":"tls","tlsSettings":{"serverName":"cdn.example.com"},"wsSettings":{"path":"/ws","headers":{"Host":"ws.example.com"}}}`,
+	}
+	vmessClash := buildClashConfig(vmessWS, cl, "example.com", "", "vmess-ws")
+	for _, want := range []string{"type: vmess", "alterId: 0", "cipher: auto", "network: ws", "tls: true", "servername: cdn.example.com", "path: /ws", "Host: ws.example.com"} {
+		if !strings.Contains(vmessClash, want) {
+			t.Fatalf("VMess Clash config missing %q:\n%s", want, vmessClash)
+		}
+	}
+
+	ss2022 := model.Inbound{Protocol: proto.ProtocolShadowsocks, Port: 8388, Settings: `{"method":"2022-blake3-aes-128-gcm","password":"server+/="}`}
+	ssClash := buildClashConfig(ss2022, cl, "example.com", "", "ss2022")
+	wantSSPass := "password: 'server+/=:" + crypto.Shadowsocks2022UserKey("2022-blake3-aes-128-gcm", cl.Password) + "'"
+	for _, want := range []string{"type: ss", "cipher: 2022-blake3-aes-128-gcm", wantSSPass} {
+		if !strings.Contains(ssClash, want) {
+			t.Fatalf("SS2022 Clash config missing %q:\n%s", want, ssClash)
+		}
+	}
 }

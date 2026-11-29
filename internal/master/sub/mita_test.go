@@ -1,10 +1,12 @@
 package sub
 
 import (
+	"net/url"
+	"strings"
+	"testing"
+
 	"github.com/ACnoway/mcui/internal/master/model"
 	"github.com/ACnoway/mcui/pkg/proto"
-	"net/url"
-	"testing"
 )
 
 func TestMieruShareLink(t *testing.T) {
@@ -17,5 +19,26 @@ func TestMieruShareLink(t *testing.T) {
 	pwd, _ := u.User.Password()
 	if u.Scheme != "mierus" || u.User.Username() != cl.Email || pwd != cl.Password || u.Query().Get("port") != "1000-1005" || u.Query().Get("protocol") != "UDP" || u.Query().Get("multiplexing") != "MULTIPLEXING_HIGH" || u.Query().Get("traffic-pattern") != "CCoQARoECAEQCiIY" {
 		t.Fatalf("unexpected URL %s", u.String())
+	}
+
+	clashCfg := buildClashConfig(ib, cl, "example.com", "", "测试")
+	for _, want := range []string{
+		"- name: '测试'",
+		"type: mieru",
+		"server: example.com",
+		"port-range: '1000-1005'",
+		"transport: UDP",
+		"username: 'alice@home'",
+		"password: 'p:@/?#'",
+		"multiplexing: MULTIPLEXING_HIGH",
+		"handshake-mode: HANDSHAKE_NO_WAIT",
+		"traffic-pattern: 'CCoQARoECAEQCiIY'",
+	} {
+		if !strings.Contains(clashCfg, want) {
+			t.Fatalf("Mieru Clash config missing %q:\n%s", want, clashCfg)
+		}
+	}
+	if strings.Contains(clashCfg, "\n  port:") {
+		t.Fatalf("Mieru Clash config should not emit port alongside port-range:\n%s", clashCfg)
 	}
 }

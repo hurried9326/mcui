@@ -112,6 +112,7 @@ export interface ShareLinkItem {
   protocol: ProtocolType;
   port: number;
   link: string;
+  clashConfig?: string;
 }
 
 export interface SubscriptionBundle {

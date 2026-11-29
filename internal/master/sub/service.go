@@ -31,6 +31,7 @@ type ShareLinkItem struct {
 	Protocol      proto.ProtocolType `json:"protocol"`
 	Port          int                `json:"port"`
 	Link          string             `json:"link"`
+	ClashConfig   string             `json:"clashConfig,omitempty"`
 }
 
 type SubscriptionBundle struct {
@@ -101,6 +102,7 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		}
 		remark := fmt.Sprintf("%s-%s", ib.Remark, cl.Email)
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
+			clashCfg := buildClashConfig(ib, cl, host, flow, remark)
 			bundle.Links = append(bundle.Links, uri)
 			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
 				CoreType:      ib.CoreType,
@@ -111,6 +113,7 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 				Protocol:      ib.Protocol,
 				Port:          ib.Port,
 				Link:          uri,
+				ClashConfig:   clashCfg,
 			})
 		}
 	}
