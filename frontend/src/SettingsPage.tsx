@@ -69,14 +69,15 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
           <Form
             form={form}
             layout="vertical"
+            autoComplete="on"
             initialValues={{ newUsername: user.username }}
             onFinish={onFinish}
           >
             <Form.Item name="newUsername" label="管理员用户名" rules={[{ required: true, message: '请输入管理员用户名' }]}>
-              <Input />
+              <Input autoComplete="username" />
             </Form.Item>
             <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: '请输入当前密码' }]}>
-              <Input.Password />
+              <Input.Password autoComplete="current-password" />
             </Form.Item>
             <Form.Item
               name="newPassword"
@@ -86,7 +87,7 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
                 { min: 6, message: '密码至少 6 位' },
               ]}
             >
-              <Input.Password />
+              <Input.Password autoComplete="new-password" />
             </Form.Item>
             <Button type="primary" htmlType="submit" loading={loading}>
               保存并吊销旧会话

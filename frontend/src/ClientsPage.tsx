@@ -235,6 +235,7 @@ export default function ClientsPage() {
         <div className="mcui-filter-bar">
           <Input
             allowClear
+            autoComplete="off"
             prefix={<SearchOutlined />}
             placeholder="搜索 Email / SubID / 备注"
             value={keyword}
@@ -434,7 +435,7 @@ export default function ClientsPage() {
         confirmLoading={saveMutation.isPending}
         width={640}
       >
-        <Form form={form} layout="vertical" onFinish={(v) => saveMutation.mutate(v)}>
+        <Form form={form} layout="vertical" autoComplete="off" onFinish={(v) => saveMutation.mutate(v)}>
           <div className="mcui-form-grid-3">
             <Form.Item name="email" label="客户端标识 (Email / Mieru 用户名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />

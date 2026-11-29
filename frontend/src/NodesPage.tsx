@@ -189,6 +189,7 @@ export default function NodesPage() {
         <div className="mcui-filter-bar">
           <Input
             allowClear
+            autoComplete="off"
             prefix={<SearchOutlined />}
             placeholder="搜索节点名 / IP / 备注"
             value={keyword}
@@ -343,7 +344,7 @@ export default function NodesPage() {
         onOk={() => form.submit()}
         confirmLoading={createMutation.isPending}
       >
-        <Form form={form} layout="vertical" onFinish={(v) => createMutation.mutate(v)}>
+        <Form form={form} layout="vertical" autoComplete="off" onFinish={(v) => createMutation.mutate(v)}>
           <Form.Item name="name" label="节点名称" rules={[{ required: true, message: '请输入节点名称' }]}>
             <Input placeholder="例如: HK-BGP-01 / Tokyo-CN2" />
           </Form.Item>
@@ -371,6 +372,7 @@ export default function NodesPage() {
         <Form
           form={editForm}
           layout="vertical"
+          autoComplete="off"
           onFinish={(v) => editingNode && updateMutation.mutate({ id: editingNode.id, ...v })}
         >
           <Form.Item name="name" label="节点名称" rules={[{ required: true }]}>

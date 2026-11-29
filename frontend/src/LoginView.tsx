@@ -88,12 +88,12 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
           </Typography.Text>
         </div>
 
-        <Form layout="vertical" onFinish={handleFinish} requiredMark={false}>
+        <Form layout="vertical" autoComplete="on" onFinish={handleFinish} requiredMark={false}>
           <Form.Item name="username" rules={[{ required: true, message: '请输入管理员账号' }]}>
-            <Input size="large" prefix={<UserOutlined />} placeholder="用户名" autoFocus />
+            <Input size="large" prefix={<UserOutlined />} placeholder="用户名" autoComplete="username" autoFocus />
           </Form.Item>
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码" />
+            <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码" autoComplete="current-password" />
           </Form.Item>
           <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 6, height: 42 }}>
             登 录

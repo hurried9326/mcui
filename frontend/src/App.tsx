@@ -120,6 +120,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
+  const allowPasswordAutofill = location.pathname === '/login' || location.pathname === '/settings';
 
   const activeNavKey = resolveNavKey(location.pathname);
   const activeRouteMeta = useMemo(
@@ -143,6 +144,24 @@ export default function App() {
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (allowPasswordAutofill) return;
+
+    const selector = 'input, textarea, select';
+    const markFields = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches(selector)) node.setAttribute('data-bwignore', 'true');
+      node.querySelectorAll(selector).forEach((field) => field.setAttribute('data-bwignore', 'true'));
+    };
+
+    markFields(document.body);
+    const observer = new MutationObserver((mutations) => {
+      mutations.forEach((mutation) => mutation.addedNodes.forEach(markFields));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [allowPasswordAutofill]);
 
   useEffect(() => {
     apiRequest<User>('/api/auth/me')
@@ -306,6 +325,9 @@ export default function App() {
   return (
     <ConfigProvider
       locale={zhCN}
+      input={{ autoComplete: 'off' }}
+      textArea={{ autoComplete: 'off' }}
+      select={{ autoComplete: 'off' }}
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
