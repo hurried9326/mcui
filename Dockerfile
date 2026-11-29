@@ -33,7 +33,7 @@ RUN mkdir -p /out/bin \
 
 FROM alpine:3.22 AS runtime
 
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata su-exec \
     && addgroup -S -g 10001 mcui \
     && adduser -S -D -H -u 10001 -G mcui mcui \
     && mkdir -p /app/bin /data \
@@ -42,8 +42,8 @@ RUN apk add --no-cache ca-certificates tzdata \
 WORKDIR /app
 COPY --from=go-builder /out/mcui-master ./mcui-master
 COPY --from=go-builder /out/bin/ ./bin/
+COPY --chmod=0755 docker-entrypoint.sh ./docker-entrypoint.sh
 
-USER 10001:10001
 EXPOSE 2053
-ENTRYPOINT ["./mcui-master"]
+ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["-addr", ":2053", "-db", "/data/mcui.db", "-bin-dir", "/app/bin"]

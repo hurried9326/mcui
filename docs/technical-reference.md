@@ -238,6 +238,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 - Master 使用 `-version` 输出构建版本，Agent 会向 Master 上报自身构建版本：GitHub Release 与 GHCR 镜像自动注入对应的发布标签，未注入版本的本地构建显示 `dev`。
 - Go 工具链镜像固定为 Go `1.26.11`，与 `go.mod` 的最低版本保持一致。更新补丁版本时应一并更新 `go.mod` 和 `Dockerfile`。
+- 运行时镜像通过 [`docker-entrypoint.sh`](../docker-entrypoint.sh) 启动：以 `root` 启动时检查 `/data` 属主并在需要时自动 `chown -R 10001:10001 /data`，再通过 `su-exec 10001:10001` 降权运行 `mcui-master`；若显式以非 `root` 用户启动则跳过权限修正直接执行。
 - 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Master / Agent 版本或 Go 工具链版本：
 
 ```bash

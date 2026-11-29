@@ -69,6 +69,7 @@
 > [!NOTE]
 > - **初始凭据**：数据库首次初始化时，未设置的管理员用户名和密码将分别随机生成 8 位和 12 位字符，并仅在启动日志中输出一次（可通过 `docker compose -f compose.yaml logs master` 查看）。请妥善保管日志并在登录后及时修改凭据；环境变量仅在首次初始化时读取，已有账号在升级镜像后保持不变。
 > - **数据与网络**：数据库保存在 Docker 命名卷 `mcui-data` 中，重建或升级容器不会丢失数据；停止服务可执行 `docker compose -f compose.yaml down`。请确保节点服务器能通过 HTTPS 域名访问面板。
+> - **数据目录权限**：容器启动入口脚本（[`docker-entrypoint.sh`](docker-entrypoint.sh)）会在需要时自动将 `/data` 属主修正为 `10001:10001`，随后通过 `su-exec` 降权为非特权用户（UID/GID `10001`）运行 `mcui-master`，同时兼容默认命名卷和宿主机目录挂载（如 `./data:/data`）。若使用不支持容器内 `chown` 的存储（如开启 `root_squash` 的 NFS）仍报数据库无写入权限，可在 `compose.yaml` 中临时设置 `user: "0:0"` 与 `entrypoint: ["./mcui-master"]` 直接以 `root` 运行，或在宿主机预先将挂载目录属主设为 `10001:10001` 并以 `user: "10001:10001"` 启动。
 > - **自建/Fork 发布提示**：若从 Fork 仓库首次将镜像发布到 GHCR，需在 GitHub Packages 设置中将 `mcui` 镜像设为 **Public**，服务器方可免登录拉取。
 
 ## 快速上手
