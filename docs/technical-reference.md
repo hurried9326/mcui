@@ -1,0 +1,225 @@
+# MCUI 技术参考文档
+
+本文档汇总 MCUI 的入站协议参数细节、订阅与 Clash（Mihomo）兼容性说明、Agent 安装脚本与命令行参数、内核运行与遥测机制，以及源码构建与真实内核回归测试说明。
+
+## 目录
+
+- [入站协议与参数](#入站协议与参数)
+  - [通用编排机制](#通用编排机制)
+  - [Xray-core 协议参数](#xray-core-协议参数)
+  - [Mieru (mita) 协议参数](#mieru-mita-协议参数)
+- [订阅格式与 Clash 兼容](#订阅格式与-clash-兼容)
+- [Agent 部署与命令行参数](#agent-部署与命令行参数)
+  - [install-agent.sh 脚本行为](#install-agentsh-脚本行为)
+  - [关闭证书校验作用域](#关闭证书校验作用域)
+  - [二进制命令行参数](#二进制命令行参数)
+- [内核运行与遥测机制](#内核运行与遥测机制)
+  - [配置校验与 LKG 回滚](#配置校验与-lkg-回滚)
+  - [节点遥测与 CPU 指数平滑](#节点遥测与-cpu-指数平滑)
+- [开发构建与真实内核测试](#开发构建与真实内核测试)
+
+---
+
+## 入站协议与参数
+
+### 通用编排机制
+
+- **安装前置检查**：新建入站前，目标节点对应的内核插槽（Core Slot）必须已完成安装，否则 Master 会拒绝创建。
+- **表单与 JSON 双模式**：入站表单根据所选内核的能力动态展示协议、传输层、安全层与密钥生成工具；也可随时切换至 **「JSON 配置」** 模式直接编辑 `settings` 与 `streamSettings`（适用于扩展内核或自定义高级字段）。
+- **端口冲突检查**：同一节点下所有入站（含 Mieru 端口范围）会由 Master 自动校验端口区间是否重叠。
+
+### Xray-core 协议参数
+
+- **支持协议**：`VLESS`、`Trojan`、`VMess`、`Shadowsocks`
+- **传输层（Network）**：`TCP (Raw)`、`WebSocket (WS)`、`gRPC`、`XHTTP (SplitHTTP)`（也支持通过 JSON 模式配置 `HTTPUpgrade` 等传输层）。
+- **安全层（Security）**：`REALITY`、`TLS`、`无加密 (None)`。
+
+#### VLESS Encryption
+
+- 默认值为 `none`。
+- 在面板点击 **「生成加密参数」** 可生成匹配的 X25519 认证参数，也可填写 `xray vlessenc` 生成的参数：
+  - `decryption` 下发至服务端 Xray 配置；
+  - `encryption` 写入客户端分享链接与聚合订阅。
+- 服务端 `decryption` 与客户端 `encryption` 必须同时启用或同时为 `none`。
+- 需要使用支持 VLESS Encryption 的 Xray 与客户端；重新生成参数后需更新客户端订阅。
+
+#### REALITY
+
+- 支持配置回落目标（`dest`）、伪装域名（`serverNames` / SNI）、X25519 公私钥对、Show 调试日志、uTLS 客户端指纹（`chrome` / `firefox` / `safari` / `ios` / `android` / `edge` / `360` / `qq` / `random` / `randomized`）、最大时间差（毫秒，`0` 表示不限制）、`SpiderX`（须以 `/` 开头）与多个 `Short ID`（每个为 2–16 位偶数长度十六进制字符）。
+- 新建入站或点击 **「重新生成密钥对」** 时会自动生成 4 个随机 Short ID；也可自行增删，分享链接与 Clash 配置默认使用第一个 Short ID。
+- 修改密钥或 Short ID 后需更新客户端订阅。
+
+#### Shadowsocks 与 Shadowsocks 2022
+
+- **支持加密方法**：
+  - 传统 AEAD：`chacha20-ietf-poly1305`、`aes-256-gcm`、`aes-128-gcm`
+  - Shadowsocks 2022：`2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`、`2022-blake3-chacha20-poly1305`
+- **SS 2022 入站密钥规则**：
+  - 密钥须为标准 Base64 编码：`2022-blake3-aes-128-gcm` 需 16 字节，`2022-blake3-aes-256-gcm` 和 `2022-blake3-chacha20-poly1305` 需 32 字节。
+  - 可在入站表单中查看、修改或点击生成；新建入站或切换加密方法时留空会自动生成随机密钥，编辑同加密方法的已有入站时留空则保留原密钥。
+  - 修改服务端密钥后需所有绑定客户端更新订阅。
+- **多用户 vs 单用户模式**：
+  - **SS 2022 AES**（`2022-blake3-aes-128-gcm` / `2022-blake3-aes-256-gcm`）：多用户模式会基于客户密码派生各自的 PSK，并在订阅中组合 `<serverKey>:<userKey>`。请为客户设置高强度密码。
+  - **SS 2022 ChaCha20**（`2022-blake3-chacha20-poly1305`）：Xray 上游仅支持**共享密钥单用户模式**，所有绑定客户共享同一入站密钥，无法单独撤销某客户或统计其独立流量；当入站没有绑定任何启用客户时，该入站不会启动。如需独立客户控制请选择 SS 2022 AES。
+
+---
+
+### Mieru (mita) 协议参数
+
+- **核心特性与监听方式**：使用 `mita` 运行，支持 `TCP`、`UDP` 与端口范围（`portRange`，例如 `10000-10010`），监听所有网络接口。
+- **实例级共享作用域**：同节点所有 Mieru 入站共用同一个服务端进程、全局参数与用户集合；绑定任一启用 Mieru 入站的客户端，可通过该节点的所有 Mieru 端口连接。客户端 `Email` 对应 Mieru 用户名，`Password` 对应 Mieru 密码。
+- **Profile 预设（参考 [NoBrand-OneClick v3.2.6](https://github.com/ike-sh/NoBrand-OneClick/releases/tag/v3.2.6)）**：
+  - `IPLC / 专线性能`（`iplc`）：TCP、MTU 1400、关闭服务端流量模式。
+  - `普通公网`（`balanced`）：TCP、MTU 1400、启用保守 `trafficPattern`（`NONCE_TYPE_PRINTABLE` 长度 4–8，UDP 全包启用，最大尾填充 128）。
+  - `强化伪装`（`stealth`）：TCP、MTU 1400、启用 `tcpFragment`（`maxSleepMs: 8`）与更大填充/随机 nonce（nonce 长度 6–12，最大中间填充 64，最大尾填充 255）。
+  - `高级自定义`（`custom`）：当修改传输协议（如改为 UDP）、MTU（有效范围 `1280–1400`）、客户端多路复用、握手模式或流量模式 JSON 后，Profile 自动转为自定义。
+  - 三种预设默认均采用 `TCP`、`MTU 1400`、`MULTIPLEXING_OFF`、`HANDSHAKE_NO_WAIT` 与关闭低熵。同节点新增 Mieru 入站时默认沿用该节点已有入站的预设；服务端 `trafficPattern`、`mtu`、`loggingLevel`、`dns` 等实例级配置在同节点各入站间需保持一致（存在冲突时会拒绝渲染配置）。
+  - **版本要求**：启用服务端 `trafficPattern` 需要 `mita >= 3.28.0`。
+- **分享链接与流量模式编码**：
+  - Mieru 分享链接采用 `mierus://` 格式，包含用户名、密码、端口或端口范围、传输协议，以及客户端侧的 `multiplexing`、`handshake-mode` 与客户端 `traffic-pattern` 参数。
+  - 客户端流量模式需在表单高级配置「客户端流量模式」中填写 `mieru export traffic-pattern` 输出的编码；服务端 `trafficPattern` 与客户端编码相互独立，不会自动转换。
+  - `trafficPattern` 结构详情见 [Mieru 官方文档](https://github.com/enfein/mieru/blob/main/docs/traffic-pattern.md)。
+- **流量统计限制与快照机制**：
+  - `mita get metrics` 提供累计的每用户上传与下载字节数；Agent 在内核目录维护原子持久化快照 `metrics-snapshot.json` 并上报相邻采样间的增量，重启后从快照继续计算，并自动处理计数器归零。首次无快照时以当前值建立基线，不会把此前累计值补记到 MCUI。
+  - Mita 自身指标会持久化在系统级 `/var/lib/mita/metrics.pb`。
+  - MCUI 按客户端 `Email` 汇总该用户在不同节点的流量；由于 Mieru 上游不按监听端口拆分用户计数，MCUI 不展示 Mieru 入站的独立分端口流量。
+
+---
+
+## 订阅格式与 Clash 兼容
+
+- **聚合订阅端点**：`GET /sub/{subId}`
+  - 默认返回 Base64 编码的多节点 URI 列表；附加 `?format=raw` 参数可返回未编码的明文逐行 URI 列表。
+  - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
+- **单节点 Clash（Mihomo）配置切换**：
+  - 客户端详情弹窗中每个节点均可切换标准分享链接与 Clash（Mihomo）`proxies` 单节点 YAML 配置，支持以下组合：
+    - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
+    - `VMess`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与无加密；默认 `udp: true`）
+    - `Trojan`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
+    - `Shadowsocks`（含传统 AEAD 与 SS 2022；默认启用 `udp: true` 与 `udp-over-tcp: true`）
+    - `Mieru`（`type: mieru`，支持 `TCP` / `UDP` 与 `port-range`；默认启用 `udp: true`，并透传 `multiplexing`、`handshake-mode`、`traffic-pattern`）
+  - **以下情况不支持 Clash 配置导出**（前端按钮将禁用并提示）：
+    - 使用 `xhttp` 传输层；
+    - 启用非 `none` 的 VLESS Encryption；
+    - `VMess` 使用 `REALITY`；
+    - 缺失服务端密钥的 SS 2022 入站。
+
+---
+
+## Agent 部署与命令行参数
+
+### install-agent.sh 脚本行为
+
+Master 提供动态脚本端点 `GET /install-agent.sh` 与二进制下载端点 `GET /dl/mcui-agent-linux-{amd64|arm64}`：
+
+```sh
+# 安装（install 子命令可省略以兼容旧格式）
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
+
+# 更新 Agent 二进制并重启服务（保留配置、凭证与内核数据）
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- update
+
+# 卸载 Agent（不删除 Master 面板中的节点记录）
+curl -fsSL http://主控地址:2053/install-agent.sh | sh -s -- uninstall
+```
+
+- **最小化环境（如 Alpine Linux）**：无 `curl` 时可改用 BusyBox `wget`；脚本会自动检测缺失的 `/etc/ssl/certs/ca-certificates.crt` 并尝试通过 `apk add --no-cache ca-certificates` 安装根证书：
+  ```sh
+  wget -qO- http://主控地址:2053/install-agent.sh | sh -s -- install --token 注册令牌
+  ```
+- **一次性注册令牌**：有效期为 24 小时。在面板重新打开节点的「操作命令」弹窗会轮换新令牌，并使此前未使用的旧令牌失效。
+- **安装路径与防覆盖保护**：
+  - 二进制路径：`/usr/local/bin/mcui-agent`
+  - 配置文件：`/etc/mcui-agent/agent.json`（权限 `600`；已存在时 `install` 会拒绝覆盖，需改用 `update` 或先 `uninstall`）
+  - 数据与内核目录：`/var/lib/mcui-agent`（包含 `cores/xray`、`cores/mita` 等）
+  - 服务单元：`systemd` 环境安装 `/etc/systemd/system/mcui-agent.service`；`OpenRC`（Alpine）环境安装 `/etc/init.d/mcui-agent`（使用 `supervise-daemon` 守护，日志位于 `/var/log/mcui-agent.log`）。
+- **无服务管理器环境**：在容器等既无 `systemd` 也无 `OpenRC` 的环境中，脚本仍会下载二进制并生成 `/etc/mcui-agent/agent.json`，需自行托管启动与重启：
+  ```sh
+  /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json
+  ```
+
+### 关闭证书校验作用域
+
+节点「操作命令」弹窗顶部的 **「关闭证书校验（insecure）」** 默认关闭。开启后，弹窗中的三条 `curl` 命令都会附加 `-k`（拉取 `install-agent.sh` 脚本时跳过 TLS 校验），且 `install` 与 `update` 命令会额外附加 `--insecure`（若手动改用 `wget` 拉取脚本，则需自行加上 `--no-check-certificate`）。具体作用范围如下：
+
+1. 拉取 `install-agent.sh` 脚本时跳过 TLS 证书校验；
+2. 执行 `install` / `update` 下载 `mcui-agent` 二进制时跳过校验；
+3. 执行 `install` 时在 `/etc/mcui-agent/agent.json` 中写入 `"insecureTls": true`，使 Agent 后续连接 Master 时跳过 TLS 校验。
+
+> [!NOTE]
+> `update` 会保留节点已有的 `agent.json` 连接配置，不会修改此前保存的 `insecureTls` 状态。仅在确需使用自签名等无法验证的证书时开启此选项。
+
+### 二进制命令行参数
+
+#### `mcui-master` 参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-addr` | `:2053` | HTTP / HTTPS 监听地址 |
+| `-db` | `./data/mcui.db` | SQLite 数据库文件路径 |
+| `-bin-dir` | `./bin` | 存放预编译 `mcui-agent` 二进制的目录（用于 `/dl/{artifact}` 分发） |
+| `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |
+| `-tls-key` | 空 | 可选 TLS 私钥 PEM 文件路径 |
+
+首次初始化数据库时支持环境变量 `MCUI_ADMIN_USER` 与 `MCUI_ADMIN_PASS`（仅当 `users` 表为空时读取；留空则分别生成 8 位用户名和 12 位密码并输出到启动日志）。
+
+#### `mcui-agent` 参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-config` | `/etc/mcui-agent/agent.json` | Agent JSON 配置文件路径 |
+| `-master` | 空 | Master 基础 URL（覆盖配置文件） |
+| `-enroll-token` | 空 | 一次性注册令牌 |
+| `-token` | 空 | 持久化节点令牌 |
+| `-data-dir` | `/var/lib/mcui-agent` | Agent 数据与内核存储目录 |
+| `-insecure` | `false` | 连接 Master 时跳过 TLS 证书校验 |
+
+---
+
+## 内核运行与遥测机制
+
+### 配置校验与 LKG 回滚
+
+- **Xray 预检与回滚**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后才写入 `config.json` 并重启生效。若启动失败，自动回滚至上一次已知良好配置 `config.lkg.json`。刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
+- **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会立即停止 `mita` 并清除 `config.json` 与 `config.lkg.json`。当新配置校验或启动失败时，Driver 会通过用户/密码一致性比对（`safeRollback`），确保回滚操作绝不会恢复已被停用或修改密码的用户凭据。
+- **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。
+
+### 节点遥测与 CPU 指数平滑
+
+- **CPU 平滑采样**：Agent 每 4 秒向 Master 上报系统指标；对于 CPU 采集，仅处理间隔至少 **3 秒** 的有效采样，并按 **12 秒时间常数**做指数平滑（`1 - exp(-dt / 12)`）。首次采集用于建立基线，第二次有效采样后才开始显示使用率。概览页与节点页展示同一上报值，Agent 重启后会重新建立基线。
+- **公网 IP 探测**：Agent 通过 `https://api4.ipify.org` 与 `https://api6.ipify.org` 探测节点公网 IPv4 / IPv6 并缓存 **10 分钟**。
+
+---
+
+## 开发构建与真实内核测试
+
+### 版本注入与镜像构建
+
+- Agent 会向 Master 上报自身构建版本：GitHub Release 与 GHCR 镜像自动注入对应的发布标签，未注入版本的本地构建显示 `dev`。
+- 本地构建 Docker 镜像时，可通过 `--build-arg` 指定 Agent 版本：
+
+```bash
+docker build --build-arg AGENT_VERSION=vX.Y.Z -t mcui:local .
+```
+
+> [!IMPORTANT]
+> 更新或重建 Master 镜像不会自动升级已经部署在各节点机器上的 Agent；请在主控节点弹窗复制更新命令或在节点执行 `install-agent.sh update` 完成 Agent 升级。
+
+### 真实内核集成测试
+
+全量单元测试 `make test`（`go test -race ./...`）默认会跳过依赖真实代理二进制的测试。如需在本地运行真实内核回归测试，请按需设置以下环境变量：
+
+1. **真实 Xray 驱动测试**（需保证 `xray` 同目录下存在 `geoip.dat`）：
+
+   ```bash
+   MCUI_TEST_XRAY_BINARY=/path/to/xray go test ./internal/agent/core/xray -run TestApplyStateWithRealXray -v
+   ```
+
+2. **真实 Mita 驱动测试**（可在 Linux 执行，测试会短暂监听一个空闲端口）：
+
+   ```bash
+   MCUI_TEST_MITA_BINARY=/path/to/mita go test ./internal/agent/core/mita -run TestApplyStateWithRealMita -v
+
+   # 同时提供客户端 mieru 二进制时，将额外通过 curl 请求外网验证真实代理转发与用户流量统计
+   MCUI_TEST_MITA_BINARY=/path/to/mita MCUI_TEST_MIERU_BINARY=/path/to/mieru go test ./internal/agent/core/mita -run TestApplyStateWithRealMita -v
+   ```
