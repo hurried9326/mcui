@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -241,12 +242,20 @@ func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 
 
 	hasher := sha256.New()
 	total := resp.ContentLength
+	const maxArchiveSize = 256 << 20
+	if total > maxArchiveSize {
+		return errors.New("xray archive too large")
+	}
+	reader := io.LimitReader(resp.Body, maxArchiveSize+1)
 	var written int64
 	buf := make([]byte, 64*1024)
 
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := reader.Read(buf)
 		if n > 0 {
+			if written+int64(n) > maxArchiveSize {
+				return errors.New("xray archive too large")
+			}
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				return werr
 			}
@@ -421,6 +430,17 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	defer os.Remove(testCfgPath)
 
 	if err := d.preflightTest(ctx, testCfgPath); err != nil {
+		old, readErr := os.ReadFile(d.configPath())
+		if readErr != nil || !safeCredentialRollback(old, rawCfg) {
+			d.stopLocked()
+			d.state = proto.CoreError
+			d.configHash = ""
+			d.errorMsg = fmt.Sprintf("xray config test failed: %v; stopped to revoke stale credentials", err)
+			if blockErr := os.WriteFile(d.lkgBlockPath(), []byte("revoked"), 0o600); blockErr != nil {
+				return proto.ApplyStateResponse{}, fmt.Errorf("%s; block stale config: %w", d.errorMsg, blockErr)
+			}
+			return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+		}
 		return proto.ApplyStateResponse{}, fmt.Errorf("xray config test failed: %w", err)
 	}
 
@@ -488,12 +508,7 @@ func (d *Driver) RestoreLKG(_ context.Context) error {
 		if string(block) != configDigest(raw) {
 			return nil
 		}
-		if err := os.WriteFile(d.configPath(), raw, 0o600); err != nil {
-			return err
-		}
-		sum := sha256.Sum256(raw)
-		d.configHash = hex.EncodeToString(sum[:16])
-		return d.startLocked()
+		return d.restoreConfigLocked(raw)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -505,12 +520,105 @@ func (d *Driver) RestoreLKG(_ context.Context) error {
 	if err != nil {
 		return err
 	}
+	return d.restoreConfigLocked(raw)
+}
+
+func (d *Driver) restoreConfigLocked(raw []byte) error {
+	var cfg FullConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("parse xray last-known-good config: %w", err)
+	}
+	for _, inbound := range cfg.Inbounds {
+		if inbound["tag"] != "mcui-api" {
+			continue
+		}
+		port, ok := inbound["port"].(float64)
+		if !ok || port < 1 || port > 65535 || port != float64(int(port)) {
+			return errors.New("invalid xray API port in last-known-good config")
+		}
+		d.apiPort = int(port)
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", d.apiPort))
+		if err != nil {
+			d.apiPort, err = pickFreeLocalPort()
+			if err != nil {
+				return err
+			}
+			inbound["port"] = d.apiPort
+			raw, err = json.MarshalIndent(cfg, "", "  ")
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(d.lkgConfigPath(), raw, 0o600); err != nil {
+				return err
+			}
+			// A matching block means this LKG was committed before a crash.
+			if _, err := os.Stat(d.lkgBlockPath()); err == nil {
+				if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(raw)), 0o600); err != nil {
+					return err
+				}
+			}
+		} else {
+			_ = listener.Close()
+		}
+		break
+	}
+	if d.apiPort == 0 {
+		return errors.New("missing xray API port in last-known-good config")
+	}
 	if err := os.WriteFile(d.configPath(), raw, 0o600); err != nil {
 		return err
 	}
 	sum := sha256.Sum256(raw)
 	d.configHash = hex.EncodeToString(sum[:16])
 	return d.startLocked()
+}
+
+// Keeping the old process is safe only if every old inbound and credential
+// remains allowed by the candidate. In particular, removed SS2022 single-user
+// inbounds and changed server passwords must also be withdrawn.
+func safeCredentialRollback(old, desired []byte) bool {
+	var a, b FullConfig
+	if json.Unmarshal(old, &a) != nil || json.Unmarshal(desired, &b) != nil {
+		return false
+	}
+	for _, previous := range a.Inbounds {
+		if previous["tag"] == "mcui-api" {
+			continue
+		}
+		matched := false
+		for _, next := range b.Inbounds {
+			if previous["tag"] != next["tag"] || previous["protocol"] != next["protocol"] || previous["port"] != next["port"] || previous["listen"] != next["listen"] {
+				continue
+			}
+			oldSettings, okA := previous["settings"].(map[string]any)
+			newSettings, okB := next["settings"].(map[string]any)
+			if !okA || !okB || oldSettings["password"] != newSettings["password"] {
+				return false
+			}
+			oldClients, _ := oldSettings["clients"].([]any)
+			newClients, _ := newSettings["clients"].([]any)
+			for _, client := range oldClients {
+				found := false
+				oldJSON, _ := json.Marshal(client)
+				for _, candidate := range newClients {
+					newJSON, _ := json.Marshal(candidate)
+					if bytes.Equal(oldJSON, newJSON) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return false
+				}
+			}
+			matched = true
+			break
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *Driver) preflightTest(ctx context.Context, cfgPath string) error {

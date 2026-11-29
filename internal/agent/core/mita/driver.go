@@ -78,6 +78,13 @@ func version(path string) string {
 	return "v" + v
 }
 func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) (retErr error) {
+	req.SHA256 = strings.TrimSpace(req.SHA256)
+	if len(req.SHA256) != sha256.Size*2 {
+		return errors.New("mita SHA-256 must be 64 hexadecimal characters")
+	}
+	if _, err := hex.DecodeString(req.SHA256); err != nil {
+		return errors.New("mita SHA-256 must be 64 hexadecimal characters")
+	}
 	d.mu.Lock()
 	if d.state == proto.CoreInstalling {
 		d.mu.Unlock()
@@ -151,7 +158,7 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) (ret
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if req.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), req.SHA256) {
+	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), req.SHA256) {
 		return errors.New("mita archive SHA-256 mismatch")
 	}
 	archive, err := os.Open(f.Name())

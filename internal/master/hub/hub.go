@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -15,16 +16,15 @@ type Event struct {
 
 type Hub struct {
 	mu      sync.Mutex
-	clients map[*websocket.Conn]struct{}
+	clients map[*websocket.Conn]*sync.Mutex
 }
 
 func New() *Hub {
-	return &Hub{clients: make(map[*websocket.Conn]struct{})}
+	return &Hub{clients: make(map[*websocket.Conn]*sync.Mutex)}
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true },
-}
+// The default origin check accepts only requests whose Origin host matches Host.
+var upgrader = websocket.Upgrader{}
 
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -32,7 +32,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	h.clients[conn] = struct{}{}
+	h.clients[conn] = &sync.Mutex{}
 	h.mu.Unlock()
 
 	go func() {
@@ -56,11 +56,21 @@ func (h *Hub) Broadcast(eventType string, data any) {
 		return
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	for conn := range h.clients {
-		if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
+	clients := make(map[*websocket.Conn]*sync.Mutex, len(h.clients))
+	for conn, mu := range h.clients {
+		clients[conn] = mu
+	}
+	h.mu.Unlock()
+	for conn, mu := range clients {
+		mu.Lock()
+		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		err := conn.WriteMessage(websocket.TextMessage, raw)
+		mu.Unlock()
+		if err != nil {
 			_ = conn.Close()
+			h.mu.Lock()
 			delete(h.clients, conn)
+			h.mu.Unlock()
 		}
 	}
 }

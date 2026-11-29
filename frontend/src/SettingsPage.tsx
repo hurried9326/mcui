@@ -85,6 +85,7 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
               rules={[
                 { required: true, message: '请输入新密码' },
                 { min: 6, message: '密码至少 6 位' },
+				{ validator: (_, value: string) => new TextEncoder().encode(value || '').length <= 72 ? Promise.resolve() : Promise.reject(new Error('密码不能超过 72 字节')) },
               ]}
             >
               <Input.Password autoComplete="new-password" />

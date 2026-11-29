@@ -104,7 +104,8 @@ esac
 	sum := sha256.Sum256(buf.Bytes())
 	archive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
 	defer archive.Close()
-	_, install := doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/install", token, service.InstallNodeCoreInput{CoreType: proto.CoreMita, Version: "v3.39.0", ArchiveURL: archive.URL, SHA256: hex.EncodeToString(sum[:])})
+	srv.CoreService().SetArchiveURLForTest(archive.URL)
+	_, install := doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/install", token, service.InstallNodeCoreInput{CoreType: proto.CoreMita, Version: "v3.39.0", SHA256: hex.EncodeToString(sum[:])})
 	if !install.Success {
 		t.Fatal(install.Msg)
 	}

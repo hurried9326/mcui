@@ -85,6 +85,9 @@ func seedDefaultAdmin(gdb *gorm.DB) error {
 			return fmt.Errorf("generate initial admin password: %w", err)
 		}
 	}
+	if len(initialPass) > 72 {
+		return fmt.Errorf("MCUI_ADMIN_PASS must not exceed 72 bytes")
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(initialPass), bcrypt.DefaultCost)
 	if err != nil {
 		return err

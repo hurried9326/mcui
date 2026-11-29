@@ -1,0 +1,90 @@
+package service_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/internal/master/service"
+	"github.com/hurried9326/mcui/pkg/proto"
+)
+
+func TestExpiredClientsDisabledWithoutTraffic(t *testing.T) {
+	gdb := openReleaseTestDB(t)
+	node := model.Node{Name: "expiry-node", Enabled: true}
+	if err := gdb.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	inbound := model.Inbound{NodeID: node.ID, CoreType: proto.CoreXray, Tag: "ss2022", Protocol: proto.ProtocolShadowsocks, Port: 12345}
+	if err := gdb.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	clients := service.NewClientService(gdb, nil)
+	now := time.Now().UnixMilli()
+	for i, expiry := range []int64{now - 1, now, now + 60000, 0} {
+		client := model.Client{Email: []string{"past", "due", "future", "unlimited"}[i], UUID: "11111111-1111-1111-1111-111111111111", SubID: []string{"past", "due", "future", "unlimited"}[i], Enable: true, ExpiryTime: expiry}
+		if err := gdb.Create(&client).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := gdb.Create(&model.ClientInbound{ClientID: client.ID, InboundID: inbound.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := clients.DisableExpired(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := clients.DisableExpired(now); err != nil {
+		t.Fatal(err)
+	}
+	var stored []model.Client
+	if err := gdb.Order("id").Find(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, client := range stored {
+		if client.Enable != (i >= 2) {
+			t.Errorf("client %s enabled=%v", client.Email, client.Enable)
+		}
+	}
+	if err := gdb.First(&node, node.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !node.ConfigDirty {
+		t.Fatal("expired client did not mark associated node dirty")
+	}
+}
+
+func TestClientInputRejectsInvalidUUIDAndNegativeLimits(t *testing.T) {
+	svc := service.NewClientService(openReleaseTestDB(t), nil)
+	client, err := svc.CreateClient(context.Background(), service.ClientInput{Email: "valid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []service.ClientInput{{UUID: "invalid"}, {TotalBytes: -1}, {ExpiryTime: -1}} {
+		input.Email = "bad"
+		if _, err := svc.CreateClient(context.Background(), input); err == nil {
+			t.Fatal("invalid client created")
+		}
+		if _, err := svc.UpdateClient(context.Background(), client.ID, input); err == nil {
+			t.Fatal("invalid client update accepted")
+		}
+	}
+}
+
+func TestCredentialPasswordLength(t *testing.T) {
+	t.Setenv("MCUI_ADMIN_USER", "admin")
+	t.Setenv("MCUI_ADMIN_PASS", "password")
+	gdb := openReleaseTestDB(t)
+	auth, err := service.NewAuthService(gdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, user, err := auth.Login("admin", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.ChangeCredentials(user.ID, "password", "", strings.Repeat("x", 73)); err == nil || !strings.Contains(err.Error(), "72 bytes") {
+		t.Fatalf("password limit: %v", err)
+	}
+}

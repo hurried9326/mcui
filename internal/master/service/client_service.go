@@ -88,6 +88,9 @@ func (s *ClientService) GetClient(id uint) (*model.Client, error) {
 }
 
 func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*model.Client, error) {
+	if err := validateClientInput(in); err != nil {
+		return nil, err
+	}
 	email := strings.TrimSpace(in.Email)
 	if err := validateIdentifier("email", email); err != nil {
 		return nil, err
@@ -162,6 +165,9 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 }
 
 func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInput) (*model.Client, error) {
+	if err := validateClientInput(in); err != nil {
+		return nil, err
+	}
 	var existing model.Client
 	if err := s.db.WithContext(ctx).First(&existing, id).Error; err != nil {
 		return nil, err
@@ -243,6 +249,38 @@ func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInpu
 	cl.SyncStatus = syncResult.SyncStatus
 	cl.SyncErrors = syncResult.SyncErrors
 	return cl, nil
+}
+
+func validateClientInput(in ClientInput) error {
+	if in.TotalBytes < 0 || in.ExpiryTime < 0 {
+		return errors.New("totalBytes and expiryTime must not be negative")
+	}
+	if value := strings.TrimSpace(in.UUID); value != "" {
+		if _, err := uuid.Parse(value); err != nil || len(value) != 36 {
+			return errors.New("uuid must be a valid UUID in canonical format")
+		}
+	}
+	return nil
+}
+
+// DisableExpired runs independently of traffic reports, including SS2022 single-user mode.
+func (s *ClientService) DisableExpired(now int64) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var ids []uint
+		if err := tx.Model(&model.Client{}).Where("enable = ? AND expiry_time > 0 AND expiry_time <= ?", true, now).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := tx.Model(&model.Client{}).Where("id IN ?", ids).Update("enable", false).Error; err != nil {
+			return err
+		}
+		nodes := tx.Model(&model.Inbound{}).Select("inbounds.node_id").
+			Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
+			Where("client_inbounds.client_id IN ?", ids)
+		return tx.Model(&model.Node{}).Where("id IN (?)", nodes).Update("config_dirty", true).Error
+	})
 }
 
 func (s *ClientService) ResetClientTraffic(ctx context.Context, id uint) (*model.Client, error) {

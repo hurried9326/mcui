@@ -6,12 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/dist"
@@ -42,6 +47,8 @@ type Server struct {
 	tunnels      *tunnel.Manager
 	wsHub        *hub.Hub
 	cfg          Config
+	loginMu      sync.Mutex
+	loginLimits  map[string]loginWindow
 }
 
 func New(
@@ -83,7 +90,7 @@ func New(
 				}
 				// Reconcile when a core just finished installing or when a client depleted quota.
 				for _, cs := range rep.Cores {
-					if cs.Installed && (cs.ConfigHash == "" || (cs.State == proto.CoreStopped && cs.ConfigHash != "empty")) {
+					if cs.Installed && cs.ConfigHash == "" {
 						go func(nid uint) {
 							ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 							defer cancel()
@@ -135,6 +142,9 @@ func (s *Server) StartBackgroundLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := s.clientSvc.DisableExpired(time.Now().UnixMilli()); err != nil {
+					slog.Error("disable expired clients", "err", err)
+				}
 				s.reconcileSvc.ReconcileAllDirty(ctx)
 			}
 		}
@@ -201,7 +211,19 @@ func (s *Server) Handler() http.Handler {
 	// Embedded SPA fallback
 	mux.Handle("/", s.spaHandler())
 
-	return mux
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+			if r.ContentLength != 0 {
+				mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || mediaType != "application/json" {
+					writeJSON(w, http.StatusUnsupportedMediaType, proto.APIEnvelope[any]{Msg: "Content-Type must be application/json"})
+					return
+				}
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 type adminHandler func(w http.ResponseWriter, r *http.Request, user *model.User)
@@ -234,6 +256,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if !s.allowLogin(r.RemoteAddr, body.Username, time.Now()) {
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, proto.APIEnvelope[any]{Msg: "too many login attempts; retry in one minute"})
 		return
 	}
 	tok, user, err := s.authSvc.Login(body.Username, body.Password)
@@ -480,6 +507,10 @@ func (s *Server) handleInstallNodeCore(w http.ResponseWriter, r *http.Request, _
 	var in service.InstallNodeCoreInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if in.ArchiveURL != "" {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "archiveUrl is not supported; select an official core version"})
 		return
 	}
 	st, err := s.coreSvc.InstallOnNode(r.Context(), id, in)
@@ -774,6 +805,11 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !validInstallHost(r.Host) {
+		http.Error(w, "invalid Host", http.StatusBadRequest)
+		return
+	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
@@ -786,7 +822,7 @@ set -eu
 
 ACTION="install"
 ENROLL_TOKEN=""
-MASTER_URL="%s"
+MASTER_URL='%s'
 INSECURE_FLAG=""
 
 if [ $# -gt 0 ]; then
@@ -802,6 +838,17 @@ while [ $# -gt 0 ]; do
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
+
+# Only an HTTP(S) origin and a hexadecimal enrollment token are written to JSON.
+MASTER_URL=${MASTER_URL%%/}
+if ! echo "$MASTER_URL" | LC_ALL=C grep -Eq '^https?://[][A-Za-z0-9.:_-]+$'; then
+  echo "Error: --master must be an HTTP(S) origin" >&2; exit 1
+fi
+if [ "$ACTION" = "install" ]; then
+  if [ "${#ENROLL_TOKEN}" -ne 40 ] || echo "$ENROLL_TOKEN" | LC_ALL=C grep -q '[^0-9a-fA-F]'; then
+    echo "Error: --token must be a 40-character hexadecimal enrollment token" >&2; exit 1
+  fi
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Error: run this script as root" >&2
@@ -984,7 +1031,6 @@ func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Reques
 	}
 	candidates := []string{
 		filepath.Join(binDir, fmt.Sprintf("mcui-agent-%s-%s", goos, goarch)),
-		filepath.Join(binDir, "mcui-agent"),
 	}
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -992,7 +1038,80 @@ func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	http.Error(w, "agent binary not found on master (build bin/mcui-agent first)", http.StatusNotFound)
+	http.Error(w, "agent binary not found on master (build bin/mcui-agent-linux-"+goarch+" first)", http.StatusNotFound)
+}
+
+func validInstallHost(host string) bool {
+	if strings.ContainsAny(host, "\r\n\t /\\'\"$`(){}") {
+		return false
+	}
+	u, err := url.Parse("http://" + host)
+	if err != nil || u.Host != host || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	} else if strings.HasSuffix(host, ":") {
+		return false
+	}
+	hostname := u.Hostname()
+	if net.ParseIP(hostname) != nil {
+		return !strings.Contains(hostname, ":") || strings.HasPrefix(host, "[")
+	}
+	if len(hostname) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(hostname, "."), ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type loginWindow struct {
+	count int
+	until time.Time
+}
+
+func (s *Server) allowLogin(remoteAddr, username string, now time.Time) bool {
+	ip, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		ip = remoteAddr
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginLimits == nil {
+		s.loginLimits = make(map[string]loginWindow)
+	}
+	for key, window := range s.loginLimits {
+		if !now.Before(window.until) {
+			delete(s.loginLimits, key)
+		}
+	}
+	keys := []string{"ip:" + ip, "user:" + strings.TrimSpace(username)}
+	for _, key := range keys {
+		if s.loginLimits[key].count >= 10 || len(s.loginLimits) >= 4096 {
+			return false
+		}
+	}
+	for _, key := range keys {
+		window, ok := s.loginLimits[key]
+		if !ok {
+			window.until = now.Add(time.Minute)
+		}
+		window.count++
+		s.loginLimits[key] = window
+	}
+	return true
 }
 
 func (s *Server) spaHandler() http.Handler {

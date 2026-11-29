@@ -29,12 +29,13 @@ type CoreService struct {
 	httpClient  *http.Client
 	releasesURL string
 
-	mu             sync.Mutex
-	cachedVersions []string
-	cachedAt       time.Time
-	mitaURL        string
-	mitaVersions   []string
-	mitaCachedAt   time.Time
+	mu                sync.Mutex
+	cachedVersions    []string
+	cachedAt          time.Time
+	mitaURL           string
+	mitaVersions      []string
+	mitaCachedAt      time.Time
+	archiveURLForTest string
 }
 
 func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
@@ -52,6 +53,8 @@ func (s *CoreService) SetReleasesURLForTest(url string) {
 }
 
 func (s *CoreService) SetMitaReleasesURLForTest(url string) { s.mitaURL = url }
+
+func (s *CoreService) SetArchiveURLForTest(url string) { s.archiveURLForTest = url }
 
 type githubRelease struct {
 	TagName    string `json:"tag_name"`
@@ -264,6 +267,9 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	}
 
 	archiveURL := strings.TrimSpace(in.ArchiveURL)
+	if archiveURL == "" {
+		archiveURL = s.archiveURLForTest
+	}
 	sha256Hex := strings.TrimSpace(in.SHA256)
 	if archiveURL == "" {
 		if in.CoreType == proto.CoreMita {
@@ -292,13 +298,11 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			}
 		}
 	}
-	if in.CoreType == proto.CoreXray {
-		normalizedSHA256, checksumErr := normalizeSHA256(sha256Hex)
-		if checksumErr != nil {
-			return proto.CoreStatus{}, fmt.Errorf("xray checksum: %w", checksumErr)
-		}
-		sha256Hex = normalizedSHA256
+	normalizedSHA256, checksumErr := normalizeSHA256(sha256Hex)
+	if checksumErr != nil {
+		return proto.CoreStatus{}, fmt.Errorf("%s checksum: %w", in.CoreType, checksumErr)
 	}
+	sha256Hex = normalizedSHA256
 
 	st, err := s.tunnels.InstallCore(ctx, nodeID, proto.InstallCoreRequest{
 		CoreType:   in.CoreType,

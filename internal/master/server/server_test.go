@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -234,12 +235,12 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	}))
 	defer releaseSrv.Close()
 	srv.CoreService().SetReleasesURLForTest(releaseSrv.URL + "/releases")
+	srv.CoreService().SetArchiveURLForTest(releaseSrv.URL + "/Xray-linux-64.zip")
 
 	code, installEnv := doAdminJSON[proto.CoreStatus](t, http.MethodPost, ts.URL+"/api/nodes/1/cores/install", adminToken, service.InstallNodeCoreInput{
-		CoreType:   proto.CoreXray,
-		Version:    "v26.10.31",
-		ArchiveURL: releaseSrv.URL + "/Xray-linux-64.zip",
-		SHA256:     zipSHA,
+		CoreType: proto.CoreXray,
+		Version:  "v26.10.31",
+		SHA256:   zipSHA,
 	})
 	if code != http.StatusAccepted || !installEnv.Success {
 		t.Fatalf("install core failed: HTTP %d %+v", code, installEnv)
@@ -341,6 +342,25 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	if len(linksEnv.Obj.LinkItems) != 1 || linksEnv.Obj.LinkItems[0].NodeName != "tokyo-01" || linksEnv.Obj.LinkItems[0].Link != subText {
 		t.Fatalf("unexpected linkItems in client links response: %+v", linksEnv.Obj.LinkItems)
 	}
+
+	// An ordinary report must not undo an explicit stop with configured inbounds.
+	stopAt := time.Now().UnixMilli()
+	code, stopped := doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/action", adminToken, map[string]string{"action": "stop"})
+	if code != http.StatusOK || stopped.Obj.State != proto.CoreStopped {
+		t.Fatalf("stop failed: %+v", stopped)
+	}
+	deadline = time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		_, node := doAdminJSON[model.Node](t, "GET", ts.URL+"/api/nodes/1", adminToken, nil)
+		if node.Obj.LastSeenAt > stopAt+4000 {
+			if node.Obj.Cores[0].State != proto.CoreStopped {
+				t.Fatal("manual stop undone by telemetry report")
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("did not receive reports after explicit stop")
 }
 
 func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
@@ -380,6 +400,9 @@ func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
 
 	indexBytes, err := fs.ReadFile(dist.Assets, "index.html")
 	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI requires a built frontend before running SPA tests")
+		}
 		t.Skip("internal/master/dist/index.html not embedded (run via make test)")
 	}
 
@@ -550,7 +573,7 @@ func TestInstallScript_SupportsSystemdAndOpenRC(t *testing.T) {
 	script := rec.Body.String()
 	for _, want := range []string{
 		`#!/usr/bin/env sh`,
-		`MASTER_URL="https://panel.example.com:2053"`,
+		`MASTER_URL='https://panel.example.com:2053'`,
 		`apk add --no-cache ca-certificates`,
 		`curl -fsSL`,
 		`wget -q --no-check-certificate`,

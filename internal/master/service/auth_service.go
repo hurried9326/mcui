@@ -20,8 +20,9 @@ import (
 const sessionSecretSettingKey = "session_hmac_secret"
 
 type AuthService struct {
-	db     *gorm.DB
-	secret []byte
+	db        *gorm.DB
+	secret    []byte
+	dummyHash []byte
 }
 
 func NewAuthService(gdb *gorm.DB) (*AuthService, error) {
@@ -39,12 +40,17 @@ func NewAuthService(gdb *gorm.DB) (*AuthService, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	return &AuthService{db: gdb, secret: []byte(row.Value)}, nil
+	dummyHash, err := bcrypt.GenerateFromPassword([]byte("invalid-login-placeholder"), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	return &AuthService{db: gdb, secret: []byte(row.Value), dummyHash: dummyHash}, nil
 }
 
 func (s *AuthService) Login(username, password string) (string, *model.User, error) {
 	var u model.User
 	if err := s.db.Where("username = ?", strings.TrimSpace(username)).First(&u).Error; err != nil {
+		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
 		return "", nil, errors.New("invalid username or password")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
@@ -105,6 +111,9 @@ func (s *AuthService) ChangeCredentials(userID uint, currentPassword, newUsernam
 	}
 	if len(newPassword) < 6 {
 		return errors.New("new password must be at least 6 characters")
+	}
+	if len(newPassword) > 72 {
+		return errors.New("new password must not exceed 72 bytes")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
