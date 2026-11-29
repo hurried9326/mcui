@@ -7,7 +7,7 @@
 - **双静态单二进制**：纯 Go 编译（`CGO_ENABLED=0`），仅 `mcui-master`（内嵌前端 SPA + 管理 API + 聚合订阅）与 `mcui-agent`（无状态执行面）。
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放额外管理端口，天然穿透 NAT 与防火墙。
 - **按需安装 Core（多内核插槽）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发指定官方版本内核（自动校验 SHA-256 并冒烟测试，当前内置 `Xray-core` 与 `Mieru (mita)` 驱动），随后再编排入站。
-- **Xray 路由与出站分流**：支持按节点独立编排 Xray `outbounds`（`freedom` / `blackhole` / `VLESS` / `VMess` / `Trojan` / `Shadowsocks` / `WireGuard` / `SOCKS` / `HTTP` / `dialerProxy` 多跳链式代理，支持分享链接与面板已有节点入站导入）与 `routing` 规则/负载均衡器。
+- **Xray 路由与出站分流**：深度对标 `3x-ui` 编排模型，支持按节点独立管理 Xray `outbounds`（`freedom` 含 `fragment`/`noises`、`blackhole`、`VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`WireGuard`/`WARP`、`SOCKS`、`HTTP`、`DNS`、`Loopback` 及 `dialerProxy` 多跳链式代理，支持弹窗内单链接转 JSON/表单、批量 Base64 订阅与面板节点导入）、`RoutingBasic` 基础分流与规则启停、`Balancers` + `Observatory`/`BurstObservatory`、以及 `DNS` / `FakeDNS`。
 - **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站，统一统计流量配额与到期时间，支持生成聚合订阅链接（`/sub/{subId}`）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
 - **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持亮/暗色模式、WebSocket 实时状态推送与标准路径路由，支持可视化表单与 JSON 双模式入站编排。
 - **平滑遥测与故障恢复**：Agent 平滑上报 CPU、内存、磁盘、网络与流量增量，并维护 LKG（Last Known Good）本地配置以保障节点重启后快速恢复。

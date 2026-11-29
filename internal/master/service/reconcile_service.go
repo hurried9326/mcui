@@ -48,6 +48,11 @@ func (s *ReconcileService) BuildDesiredSpec(nodeID uint, coreType proto.CoreType
 		if err == nil {
 			spec.Outbounds = rawOrNil(xrayCfg.Outbounds)
 			spec.Routing = rawOrNil(xrayCfg.Routing)
+			spec.DNS = rawOrNil(xrayCfg.DNS)
+			spec.FakeDNS = rawOrNil(xrayCfg.FakeDNS)
+			spec.Observatory = rawOrNil(xrayCfg.Observatory)
+			spec.BurstObservatory = rawOrNil(xrayCfg.BurstObservatory)
+			spec.Reverse = rawOrNil(xrayCfg.Reverse)
 		}
 	}
 

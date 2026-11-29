@@ -65,7 +65,7 @@
 
 ### Xray-core 路由与出站配置
 
-每个节点的 Xray-core 实例可独立配置 `outbounds` 与 `routing`（数据持久化于 Master `node_xray_configs` 表，通过 `GET/PUT/DELETE /api/nodes/{id}/xray-config` 管理，并在对账时随 `DesiredCoreSpec` 下发至 Agent）。
+每个节点的 Xray-core 实例可独立配置 `outbounds`、`routing` 及可选的 `dns`、`fakedns`、`observatory`、`burstObservatory`、`reverse`（数据持久化于 Master `node_xray_configs` 表，通过 `GET/PUT/DELETE /api/nodes/{id}/xray-config` 管理，并在对账时随 `DesiredCoreSpec` 下发至 Agent）。
 
 - **默认配置兼容**：未自定义出站与路由的节点继续使用 MCUI 内置默认配置：
   - `outbounds`：`direct`（`freedom`）与 `blocked`（`blackhole`）；
@@ -73,13 +73,17 @@
 - **保留标签与内部 API 保护**：
   - `mcui-api` 为系统保留标签，Master 与 Agent 均拒绝将其用作自定义出站 `tag`、负载均衡器 `tag`、规则 `outboundTag`/`balancerTag` 或 `inboundTag`。
   - Agent 渲染最终 `config.json` 时始终将 `inboundTag: ["mcui-api"] -> outboundTag: "mcui-api"` 置于 `rules[0]`，确保流量统计与管理 API 通道不受自定义规则影响。
-- **出站协议与链式代理**：
-  - 可视化表单支持 `freedom`（含 `domainStrategy`、`redirect`、`fragment`）、`blackhole`、`vless`、`vmess`、`trojan`、`shadowsocks`（含 UoT）、`wireguard`（含 `reserved` 等 WARP 字段）、`socks`、`http`、`dns`、`loopback`，以及 `streamSettings.sockopt.dialerProxy` 前置代理与 `mux` 多路复用；`outbounds[0]` 为默认出站。
-  - 支持从标准分享链接（`vless://`、`vmess://`、`trojan://`、`ss://`、`socks://`、`http://`）解析导入出站，也支持直接从面板已有客户端绑定的 Xray 入站生成链式出站（自动携带 REALITY 公钥、VLESS Encryption 与 SS 2022 派生密钥）。
-  - 可随时切换至 **「JSON 配置」** 模式直接编排任意高级字段或 `balancers`。
+- **出站协议、分享链接解析与链式代理**：
+  - 添加/编辑出站弹窗支持 **「可视化表单 / JSON 配置」** 双向同步，并在弹窗顶部内置 **分享链接实时解析**：粘贴 `vless://`、`vmess://`、`trojan://`、`ss://`、`hy2://` / `hysteria2://`、`wireguard://` / `wg://`、`socks://`、`http://` 可直接解析填充至表单与 JSON（支持 ECH、REALITY `pqv`、XHTTP `extra`、`finalmask` 等参数，同时支持多行与 Base64 订阅批量导入，以及从面板已有节点入站生成链式出站）。
+  - 支持 `freedom`（含 `domainStrategy`、`redirect`、`fragment`、`noises`）、`blackhole`、`vless`、`vmess`、`trojan`、`shadowsocks`（含 UoT）、`hysteria`（v2）、`wireguard`（含 `reserved` 等 WARP 字段及多 Peer）、`socks`、`http`、`dns`、`loopback`，以及 `streamSettings.sockopt`（`dialerProxy` 多跳前置代理、TFO、MPTCP、HappyEyeballs）与 `mux`；`outbounds[0]` 为默认出站。
+- **RoutingBasic、规则启停与高级模块**：
+  - **基础分流 (`RoutingBasic`)**：快捷配置默认出站、一键屏蔽 BT/私有 IP/广告、国内 IP 与域名直连、以及强制 IPv4 分流（自动同步 `direct`/`blocked`/`IPv4` 出站）；更改出站 `tag` 时自动联动重命名关联规则、`balancers` 及 `dialerProxy`。
+  - **路由规则**：支持规则 `enabled` 开关（停用规则保留在面板但不写入 Agent `config.json`）、`comment` 备注、`sourceIP`（渲染时规范化为 `source`）、`sourcePort`、`localPort`、`vlessRoute`、HTTP `attrs`，并支持规则 JSON 批量导入/复制。
+  - **负载均衡器与测速**：支持 `random`、`roundRobin`、`leastPing`、`leastLoad`（含 `baselines`/`costs`）、跨均衡器 `fallbackTag` 自动维护 `_bl_` 回环出站与路由规则，并自动联动生成/清理 `observatory` 与 `burstObservatory`。
+  - **DNS 与 FakeDNS**：支持开关节点内置 Xray DNS、管理 `DNS Servers`（含 Cloudflare / Google / Quad9 / AdGuard / Control D 快速预设）、静态 `hosts` 与 `fakedns` 地址池，并在「高级 JSON」视图中按区块直接编辑完整模板。
 - **Master 校验与 Agent 预检**：
-  - Master 在保存前校验 `tag` 唯一性、`dialerProxy` 引用有效性、`domainStrategy` / `domainMatcher` 合法性以及路由规则目标（`outboundTag` / `balancerTag`）与匹配条件完整性。
-  - 下发到在线 Agent 后仍需经过 `xray run -test -config` 预检；若预检失败且未发生入站凭据撤回，Agent 会保留原运行进程并将错误通过 `syncStatus: "pending"` / `syncErrors` 回传面板。
+  - Master 在保存前校验 `tag` 唯一性、`dialerProxy` 与均衡器 `fallbackTag` 引用有效性、`domainStrategy` / `domainMatcher` 合法性以及路由规则目标与匹配条件完整性，并校验可选顶层 JSON 对象结构。
+  - Agent 渲染最终配置时自动剔除已禁用规则与面板元数据（`enabled`、`comment`），将 `sourceIP` 规范化为 `source`；下发到在线 Agent 后仍需经过 `xray run -test -config` 预检，若预检失败且未发生入站凭据撤回，Agent 会保留原运行进程并将错误通过 `syncStatus: "pending"` / `syncErrors` 回传面板。
 
 ---
 

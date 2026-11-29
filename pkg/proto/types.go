@@ -111,10 +111,15 @@ type InboundSpec struct {
 
 // DesiredCoreSpec represents the declarative state of a single Core on an Agent node.
 type DesiredCoreSpec struct {
-	CoreType  CoreType        `json:"coreType"`
-	Inbounds  []InboundSpec   `json:"inbounds"`
-	Outbounds json.RawMessage `json:"outbounds,omitempty"`
-	Routing   json.RawMessage `json:"routing,omitempty"`
+	CoreType         CoreType        `json:"coreType"`
+	Inbounds         []InboundSpec   `json:"inbounds"`
+	Outbounds        json.RawMessage `json:"outbounds,omitempty"`
+	Routing          json.RawMessage `json:"routing,omitempty"`
+	DNS              json.RawMessage `json:"dns,omitempty"`
+	FakeDNS          json.RawMessage `json:"fakedns,omitempty"`
+	Observatory      json.RawMessage `json:"observatory,omitempty"`
+	BurstObservatory json.RawMessage `json:"burstObservatory,omitempty"`
+	Reverse          json.RawMessage `json:"reverse,omitempty"`
 }
 
 type ApplyStateResponse struct {

@@ -12,13 +12,18 @@ import (
 )
 
 type FullConfig struct {
-	Log       map[string]any   `json:"log"`
-	API       map[string]any   `json:"api"`
-	Stats     map[string]any   `json:"stats"`
-	Policy    map[string]any   `json:"policy"`
-	Inbounds  []map[string]any `json:"inbounds"`
-	Outbounds []map[string]any `json:"outbounds"`
-	Routing   map[string]any   `json:"routing"`
+	Log              map[string]any   `json:"log"`
+	API              map[string]any   `json:"api"`
+	DNS              any              `json:"dns,omitempty"`
+	FakeDNS          any              `json:"fakedns,omitempty"`
+	Stats            map[string]any   `json:"stats"`
+	Policy           map[string]any   `json:"policy"`
+	Inbounds         []map[string]any `json:"inbounds"`
+	Outbounds        []map[string]any `json:"outbounds"`
+	Routing          map[string]any   `json:"routing"`
+	Observatory      any              `json:"observatory,omitempty"`
+	BurstObservatory any              `json:"burstObservatory,omitempty"`
+	Reverse          any              `json:"reverse,omitempty"`
 }
 
 func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, error) {
@@ -83,9 +88,14 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 				"statsOutboundDownlink": true,
 			},
 		},
-		Inbounds:  inbounds,
-		Outbounds: outbounds,
-		Routing:   routing,
+		Inbounds:         inbounds,
+		Outbounds:        outbounds,
+		Routing:          routing,
+		DNS:              decodeOptionalSection(spec.DNS),
+		FakeDNS:          decodeOptionalSection(spec.FakeDNS),
+		Observatory:      decodeOptionalSection(spec.Observatory),
+		BurstObservatory: decodeOptionalSection(spec.BurstObservatory),
+		Reverse:          decodeOptionalSection(spec.Reverse),
 	}
 
 	raw, err := json.MarshalIndent(cfg, "", "  ")
@@ -94,6 +104,18 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 	}
 	sum := sha256.Sum256(raw)
 	return raw, hex.EncodeToString(sum[:16]), nil
+}
+
+func decodeOptionalSection(raw json.RawMessage) any {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	var out any
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return nil
+	}
+	return out
 }
 
 const reservedAPITag = "mcui-api"
@@ -181,6 +203,7 @@ func renderRouting(raw json.RawMessage) (map[string]any, error) {
 		if !ok {
 			return nil, fmt.Errorf("routing.rules must be an array")
 		}
+		userRules = make([]any, 0, len(list))
 		for i, item := range list {
 			rule, ok := item.(map[string]any)
 			if !ok || rule == nil {
@@ -199,8 +222,25 @@ func renderRouting(raw json.RawMessage) (map[string]any, error) {
 					}
 				}
 			}
+			// Drop disabled rules and strip panel-only metadata keys before Xray loads config.json.
+			if enabled, ok := rule["enabled"].(bool); ok && !enabled {
+				continue
+			}
+			cleaned := make(map[string]any, len(rule))
+			for k, v := range rule {
+				if k == "enabled" || k == "comment" {
+					continue
+				}
+				cleaned[k] = v
+			}
+			if srcIP, hasSrcIP := cleaned["sourceIP"]; hasSrcIP {
+				if _, hasSrc := cleaned["source"]; !hasSrc {
+					cleaned["source"] = srcIP
+				}
+				delete(cleaned, "sourceIP")
+			}
+			userRules = append(userRules, cleaned)
 		}
-		userRules = list
 	}
 
 	finalRules := make([]any, 0, len(userRules)+1)

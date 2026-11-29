@@ -73,13 +73,24 @@ func TestNodeXrayConfigEndpoints(t *testing.T) {
 		t.Fatalf("expected 400 for invalid routing, got HTTP %d %+v", code, badEnv)
 	}
 
-	// Valid PUT succeeds
+	// Valid PUT succeeds (including 3x-ui parity fields: enabled, comment, dns, fakedns, observatory)
 	code, putEnv := doAdminJSON[service.NodeXrayConfigView](t, http.MethodPut, endpoint, token, service.NodeXrayConfigInput{
-		Outbounds: json.RawMessage(`[{"tag":"direct","protocol":"freedom","settings":{}},{"tag":"blocked","protocol":"blackhole","settings":{}}]`),
-		Routing:   json.RawMessage(`{"domainStrategy":"IPIfNonMatch","rules":[{"type":"field","protocol":["bittorrent"],"outboundTag":"blocked"}]}`),
+		Outbounds:   json.RawMessage(`[{"tag":"direct","protocol":"freedom","settings":{}},{"tag":"blocked","protocol":"blackhole","settings":{}}]`),
+		Routing:     json.RawMessage(`{"domainStrategy":"IPIfNonMatch","rules":[{"type":"field","enabled":false,"comment":"bt block","protocol":["bittorrent"],"outboundTag":"blocked"}]}`),
+		DNS:         json.RawMessage(`{"tag":"dns_inbound","queryStrategy":"UseIP","servers":["1.1.1.1"]}`),
+		FakeDNS:     json.RawMessage(`[{"ipPool":"198.18.0.0/15","poolSize":65535}]`),
+		Observatory: json.RawMessage(`{"subjectSelector":["direct"],"probeInterval":"1m"}`),
 	})
 	if code != http.StatusOK || !putEnv.Success || putEnv.Obj.IsDefault {
 		t.Fatalf("unexpected PUT response: HTTP %d %+v", code, putEnv)
+	}
+	if len(putEnv.Obj.DNS) == 0 || len(putEnv.Obj.FakeDNS) == 0 || len(putEnv.Obj.Observatory) == 0 {
+		t.Fatalf("expected dns/fakedns/observatory in PUT response: %+v", putEnv.Obj)
+	}
+
+	code, customGetEnv := doAdminJSON[service.NodeXrayConfigView](t, http.MethodGet, endpoint, token, nil)
+	if code != http.StatusOK || !customGetEnv.Success || len(customGetEnv.Obj.DNS) == 0 {
+		t.Fatalf("expected persisted dns on GET: HTTP %d %+v", code, customGetEnv)
 	}
 
 	// Reset DELETE restores default

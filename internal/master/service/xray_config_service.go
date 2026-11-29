@@ -24,19 +24,29 @@ func NewXrayConfigService(gdb *gorm.DB, reconcile *ReconcileService) *XrayConfig
 }
 
 type NodeXrayConfigInput struct {
-	Outbounds json.RawMessage `json:"outbounds"`
-	Routing   json.RawMessage `json:"routing"`
+	Outbounds        json.RawMessage `json:"outbounds"`
+	Routing          json.RawMessage `json:"routing"`
+	DNS              json.RawMessage `json:"dns,omitempty"`
+	FakeDNS          json.RawMessage `json:"fakedns,omitempty"`
+	Observatory      json.RawMessage `json:"observatory,omitempty"`
+	BurstObservatory json.RawMessage `json:"burstObservatory,omitempty"`
+	Reverse          json.RawMessage `json:"reverse,omitempty"`
 }
 
 type NodeXrayConfigView struct {
-	NodeID     uint            `json:"nodeId"`
-	NodeName   string          `json:"nodeName"`
-	IsDefault  bool            `json:"isDefault"`
-	Outbounds  json.RawMessage `json:"outbounds"`
-	Routing    json.RawMessage `json:"routing"`
-	UpdatedAt  int64           `json:"updatedAt,omitempty"`
-	SyncStatus string          `json:"syncStatus,omitempty"`
-	SyncErrors []string        `json:"syncErrors,omitempty"`
+	NodeID           uint            `json:"nodeId"`
+	NodeName         string          `json:"nodeName"`
+	IsDefault        bool            `json:"isDefault"`
+	Outbounds        json.RawMessage `json:"outbounds"`
+	Routing          json.RawMessage `json:"routing"`
+	DNS              json.RawMessage `json:"dns,omitempty"`
+	FakeDNS          json.RawMessage `json:"fakedns,omitempty"`
+	Observatory      json.RawMessage `json:"observatory,omitempty"`
+	BurstObservatory json.RawMessage `json:"burstObservatory,omitempty"`
+	Reverse          json.RawMessage `json:"reverse,omitempty"`
+	UpdatedAt        int64           `json:"updatedAt,omitempty"`
+	SyncStatus       string          `json:"syncStatus,omitempty"`
+	SyncErrors       []string        `json:"syncErrors,omitempty"`
 }
 
 func defaultXrayOutbounds() []map[string]any {
@@ -95,12 +105,17 @@ func (s *XrayConfigService) GetNodeConfig(nodeID uint) (*NodeXrayConfigView, err
 		return nil, err
 	}
 	return &NodeXrayConfigView{
-		NodeID:    node.ID,
-		NodeName:  node.Name,
-		IsDefault: false,
-		Outbounds: json.RawMessage(stored.Outbounds),
-		Routing:   json.RawMessage(stored.Routing),
-		UpdatedAt: stored.UpdatedAt,
+		NodeID:           node.ID,
+		NodeName:         node.Name,
+		IsDefault:        false,
+		Outbounds:        json.RawMessage(stored.Outbounds),
+		Routing:          json.RawMessage(stored.Routing),
+		DNS:              rawOrNil(stored.DNS),
+		FakeDNS:          rawOrNil(stored.FakeDNS),
+		Observatory:      rawOrNil(stored.Observatory),
+		BurstObservatory: rawOrNil(stored.BurstObservatory),
+		Reverse:          rawOrNil(stored.Reverse),
+		UpdatedAt:        stored.UpdatedAt,
 	}, nil
 }
 
@@ -110,33 +125,45 @@ func (s *XrayConfigService) UpdateNodeConfig(ctx context.Context, nodeID uint, i
 		return nil, err
 	}
 
-	obJSON, rtJSON, err := ValidateXrayConfig(in.Outbounds, in.Routing)
+	norm, err := ValidateFullXrayConfig(in)
 	if err != nil {
 		return nil, err
 	}
 
 	rec := model.NodeXrayConfig{
-		NodeID:    nodeID,
-		Outbounds: obJSON,
-		Routing:   rtJSON,
+		NodeID:           nodeID,
+		Outbounds:        norm.Outbounds,
+		Routing:          norm.Routing,
+		DNS:              norm.DNS,
+		FakeDNS:          norm.FakeDNS,
+		Observatory:      norm.Observatory,
+		BurstObservatory: norm.BurstObservatory,
+		Reverse:          norm.Reverse,
 	}
 	if err := s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "node_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"outbounds", "routing", "updated_at"}),
+		Columns: []clause.Column{{Name: "node_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"outbounds", "routing", "dns", "fake_dns", "observatory", "burst_observatory", "reverse", "updated_at",
+		}),
 	}).Create(&rec).Error; err != nil {
 		return nil, err
 	}
 
 	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{nodeID})
 	return &NodeXrayConfigView{
-		NodeID:     node.ID,
-		NodeName:   node.Name,
-		IsDefault:  false,
-		Outbounds:  json.RawMessage(obJSON),
-		Routing:    json.RawMessage(rtJSON),
-		UpdatedAt:  rec.UpdatedAt,
-		SyncStatus: syncResult.SyncStatus,
-		SyncErrors: syncResult.SyncErrors,
+		NodeID:           node.ID,
+		NodeName:         node.Name,
+		IsDefault:        false,
+		Outbounds:        json.RawMessage(norm.Outbounds),
+		Routing:          json.RawMessage(norm.Routing),
+		DNS:              rawOrNil(norm.DNS),
+		FakeDNS:          rawOrNil(norm.FakeDNS),
+		Observatory:      rawOrNil(norm.Observatory),
+		BurstObservatory: rawOrNil(norm.BurstObservatory),
+		Reverse:          rawOrNil(norm.Reverse),
+		UpdatedAt:        rec.UpdatedAt,
+		SyncStatus:       syncResult.SyncStatus,
+		SyncErrors:       syncResult.SyncErrors,
 	}, nil
 }
 
@@ -161,38 +188,60 @@ func (s *XrayConfigService) ResetNodeConfig(ctx context.Context, nodeID uint) (*
 	}, nil
 }
 
-// ValidateXrayConfig validates user-supplied Xray outbounds and routing JSON,
-// returning normalized JSON strings ready for persistence and Agent dispatch.
+type normalizedXrayConfig struct {
+	Outbounds        string
+	Routing          string
+	DNS              string
+	FakeDNS          string
+	Observatory      string
+	BurstObservatory string
+	Reverse          string
+}
+
+// ValidateXrayConfig validates user-supplied Xray outbounds and routing JSON.
 func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, string, error) {
-	trimmedOB := strings.TrimSpace(string(outboundsRaw))
+	norm, err := ValidateFullXrayConfig(NodeXrayConfigInput{
+		Outbounds: outboundsRaw,
+		Routing:   routingRaw,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return norm.Outbounds, norm.Routing, nil
+}
+
+// ValidateFullXrayConfig validates outbounds, routing, and optional Xray top-level sections
+// (dns, fakedns, observatory, burstObservatory, reverse).
+func ValidateFullXrayConfig(in NodeXrayConfigInput) (normalizedXrayConfig, error) {
+	trimmedOB := strings.TrimSpace(string(in.Outbounds))
 	if trimmedOB == "" || trimmedOB == "null" {
-		return "", "", errors.New("outbounds must be a non-empty JSON array")
+		return normalizedXrayConfig{}, errors.New("outbounds must be a non-empty JSON array")
 	}
 
 	var outbounds []map[string]any
 	if err := json.Unmarshal([]byte(trimmedOB), &outbounds); err != nil {
-		return "", "", fmt.Errorf("invalid outbounds JSON: %w", err)
+		return normalizedXrayConfig{}, fmt.Errorf("invalid outbounds JSON: %w", err)
 	}
 	if len(outbounds) == 0 {
-		return "", "", errors.New("at least one outbound is required")
+		return normalizedXrayConfig{}, errors.New("at least one outbound is required")
 	}
 
 	outboundTags := make(map[string]struct{}, len(outbounds))
 	dialerRefs := make(map[string]string)
 	for i, ob := range outbounds {
 		if ob == nil {
-			return "", "", fmt.Errorf("outbound[%d] must be a JSON object", i)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound[%d] must be a JSON object", i)
 		}
 		tag, _ := ob["tag"].(string)
 		tag = strings.TrimSpace(tag)
 		if tag == "" {
-			return "", "", fmt.Errorf("outbound[%d] tag is required", i)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound[%d] tag is required", i)
 		}
 		if tag == reservedXrayAPITag {
-			return "", "", fmt.Errorf("outbound tag %q is reserved", reservedXrayAPITag)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound tag %q is reserved", reservedXrayAPITag)
 		}
 		if _, exists := outboundTags[tag]; exists {
-			return "", "", fmt.Errorf("duplicate outbound tag %q", tag)
+			return normalizedXrayConfig{}, fmt.Errorf("duplicate outbound tag %q", tag)
 		}
 		ob["tag"] = tag
 		outboundTags[tag] = struct{}{}
@@ -200,7 +249,7 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 		protocol, _ := ob["protocol"].(string)
 		protocol = strings.TrimSpace(protocol)
 		if protocol == "" {
-			return "", "", fmt.Errorf("outbound %q protocol is required", tag)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound %q protocol is required", tag)
 		}
 		ob["protocol"] = protocol
 
@@ -214,13 +263,13 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 	}
 	for tag, dp := range dialerRefs {
 		if dp == tag {
-			return "", "", fmt.Errorf("outbound %q dialerProxy cannot reference itself", tag)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound %q dialerProxy cannot reference itself", tag)
 		}
 		if dp == reservedXrayAPITag {
-			return "", "", fmt.Errorf("outbound %q dialerProxy cannot reference %q", tag, reservedXrayAPITag)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound %q dialerProxy cannot reference %q", tag, reservedXrayAPITag)
 		}
 		if _, ok := outboundTags[dp]; !ok {
-			return "", "", fmt.Errorf("outbound %q references unknown dialerProxy %q", tag, dp)
+			return normalizedXrayConfig{}, fmt.Errorf("outbound %q references unknown dialerProxy %q", tag, dp)
 		}
 	}
 
@@ -228,11 +277,11 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 		"domainStrategy": "AsIs",
 		"rules":          []any{},
 	}
-	trimmedRT := strings.TrimSpace(string(routingRaw))
+	trimmedRT := strings.TrimSpace(string(in.Routing))
 	if trimmedRT != "" && trimmedRT != "null" {
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(trimmedRT), &parsed); err != nil || parsed == nil {
-			return "", "", errors.New("routing must be a JSON object")
+			return normalizedXrayConfig{}, errors.New("routing must be a JSON object")
 		}
 		routing = parsed
 	}
@@ -241,11 +290,11 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 		switch ds {
 		case "AsIs", "IPIfNonMatch", "IPOnDemand":
 		default:
-			return "", "", fmt.Errorf("unsupported routing domainStrategy %q", ds)
+			return normalizedXrayConfig{}, fmt.Errorf("unsupported routing domainStrategy %q", ds)
 		}
 	} else {
 		if _, exists := routing["domainStrategy"]; exists && routing["domainStrategy"] != "" {
-			return "", "", errors.New("routing.domainStrategy must be a string")
+			return normalizedXrayConfig{}, errors.New("routing.domainStrategy must be a string")
 		}
 		routing["domainStrategy"] = "AsIs"
 	}
@@ -253,12 +302,12 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 	if dm, exists := routing["domainMatcher"]; exists && dm != "" {
 		dms, ok := dm.(string)
 		if !ok {
-			return "", "", errors.New("routing.domainMatcher must be a string")
+			return normalizedXrayConfig{}, errors.New("routing.domainMatcher must be a string")
 		}
 		switch dms {
 		case "hybrid", "linear":
 		default:
-			return "", "", fmt.Errorf("unsupported routing domainMatcher %q", dms)
+			return normalizedXrayConfig{}, fmt.Errorf("unsupported routing domainMatcher %q", dms)
 		}
 	}
 
@@ -266,29 +315,38 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 	if rawBalancers, exists := routing["balancers"]; exists && rawBalancers != nil {
 		balancers, ok := rawBalancers.([]any)
 		if !ok {
-			return "", "", errors.New("routing.balancers must be an array")
+			return normalizedXrayConfig{}, errors.New("routing.balancers must be an array")
 		}
 		for i, item := range balancers {
 			b, ok := item.(map[string]any)
 			if !ok || b == nil {
-				return "", "", fmt.Errorf("routing.balancers[%d] must be an object", i)
+				return normalizedXrayConfig{}, fmt.Errorf("routing.balancers[%d] must be an object", i)
 			}
 			tag, _ := b["tag"].(string)
 			tag = strings.TrimSpace(tag)
 			if tag == "" {
-				return "", "", fmt.Errorf("routing.balancers[%d] tag is required", i)
+				return normalizedXrayConfig{}, fmt.Errorf("routing.balancers[%d] tag is required", i)
 			}
 			if tag == reservedXrayAPITag {
-				return "", "", fmt.Errorf("balancer tag %q is reserved", reservedXrayAPITag)
+				return normalizedXrayConfig{}, fmt.Errorf("balancer tag %q is reserved", reservedXrayAPITag)
 			}
 			if _, exists := balancerTags[tag]; exists {
-				return "", "", fmt.Errorf("duplicate balancer tag %q", tag)
+				return normalizedXrayConfig{}, fmt.Errorf("duplicate balancer tag %q", tag)
 			}
 			b["tag"] = tag
 			balancerTags[tag] = struct{}{}
 			if sel, ok := b["selector"]; ok {
 				if err := validateStringArray(sel, fmt.Sprintf("routing.balancers[%d].selector", i), true); err != nil {
-					return "", "", err
+					return normalizedXrayConfig{}, err
+				}
+			}
+			if fb, ok := b["fallbackTag"].(string); ok && strings.TrimSpace(fb) != "" {
+				fb = strings.TrimSpace(fb)
+				if fb == reservedXrayAPITag {
+					return normalizedXrayConfig{}, fmt.Errorf("balancer %q fallbackTag cannot reference %q", tag, reservedXrayAPITag)
+				}
+				if _, ok := outboundTags[fb]; !ok {
+					return normalizedXrayConfig{}, fmt.Errorf("balancer %q fallbackTag references unknown outbound %q", tag, fb)
 				}
 			}
 		}
@@ -297,28 +355,89 @@ func ValidateXrayConfig(outboundsRaw, routingRaw json.RawMessage) (string, strin
 	if rawRules, exists := routing["rules"]; exists && rawRules != nil {
 		rules, ok := rawRules.([]any)
 		if !ok {
-			return "", "", errors.New("routing.rules must be an array")
+			return normalizedXrayConfig{}, errors.New("routing.rules must be an array")
 		}
 		for i, item := range rules {
 			r, ok := item.(map[string]any)
 			if !ok || r == nil {
-				return "", "", fmt.Errorf("routing.rules[%d] must be an object", i)
+				return normalizedXrayConfig{}, fmt.Errorf("routing.rules[%d] must be an object", i)
 			}
 			if err := validateRoutingRule(r, i, outboundTags, balancerTags); err != nil {
-				return "", "", err
+				return normalizedXrayConfig{}, err
 			}
 		}
 	}
 
 	obBytes, err := json.Marshal(outbounds)
 	if err != nil {
-		return "", "", err
+		return normalizedXrayConfig{}, err
 	}
 	rtBytes, err := json.Marshal(routing)
 	if err != nil {
-		return "", "", err
+		return normalizedXrayConfig{}, err
 	}
-	return string(obBytes), string(rtBytes), nil
+	dnsText, err := normalizeOptionalJSONObject(in.DNS, "dns")
+	if err != nil {
+		return normalizedXrayConfig{}, err
+	}
+	fakeDNSText, err := normalizeOptionalJSONAny(in.FakeDNS, "fakedns")
+	if err != nil {
+		return normalizedXrayConfig{}, err
+	}
+	obsText, err := normalizeOptionalJSONObject(in.Observatory, "observatory")
+	if err != nil {
+		return normalizedXrayConfig{}, err
+	}
+	burstText, err := normalizeOptionalJSONObject(in.BurstObservatory, "burstObservatory")
+	if err != nil {
+		return normalizedXrayConfig{}, err
+	}
+	revText, err := normalizeOptionalJSONObject(in.Reverse, "reverse")
+	if err != nil {
+		return normalizedXrayConfig{}, err
+	}
+
+	return normalizedXrayConfig{
+		Outbounds:        string(obBytes),
+		Routing:          string(rtBytes),
+		DNS:              dnsText,
+		FakeDNS:          fakeDNSText,
+		Observatory:      obsText,
+		BurstObservatory: burstText,
+		Reverse:          revText,
+	}, nil
+}
+
+func normalizeOptionalJSONObject(raw json.RawMessage, name string) (string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
+		return "", fmt.Errorf("%s must be a JSON object", name)
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func normalizeOptionalJSONAny(raw json.RawMessage, name string) (string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "", nil
+	}
+	var val any
+	if err := json.Unmarshal([]byte(trimmed), &val); err != nil || val == nil {
+		return "", fmt.Errorf("invalid %s JSON", name)
+	}
+	b, err := json.Marshal(val)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func validateRoutingRule(r map[string]any, idx int, outboundTags, balancerTags map[string]struct{}) error {
@@ -332,6 +451,17 @@ func validateRoutingRule(r map[string]any, idx int, outboundTags, balancerTags m
 		}
 	} else {
 		r["type"] = "field"
+	}
+
+	if enabled, exists := r["enabled"]; exists && enabled != nil {
+		if _, ok := enabled.(bool); !ok {
+			return fmt.Errorf("routing.rules[%d].enabled must be a boolean", idx)
+		}
+	}
+	if comment, exists := r["comment"]; exists && comment != nil {
+		if _, ok := comment.(string); !ok {
+			return fmt.Errorf("routing.rules[%d].comment must be a string", idx)
+		}
 	}
 
 	outTag, hasOut := r["outboundTag"].(string)
@@ -370,7 +500,7 @@ func validateRoutingRule(r map[string]any, idx int, outboundTags, balancerTags m
 		r["balancerTag"] = balTag
 	}
 
-	for _, field := range []string{"domain", "ip", "source", "user", "inboundTag", "protocol"} {
+	for _, field := range []string{"domain", "ip", "source", "sourceIP", "user", "inboundTag", "protocol"} {
 		val, exists := r[field]
 		if !exists || val == nil {
 			continue
@@ -387,7 +517,7 @@ func validateRoutingRule(r map[string]any, idx int, outboundTags, balancerTags m
 		}
 	}
 
-	for _, field := range []string{"port", "sourcePort", "network"} {
+	for _, field := range []string{"port", "sourcePort", "localPort", "vlessRoute", "network"} {
 		val, exists := r[field]
 		if !exists || val == nil {
 			continue
@@ -421,12 +551,12 @@ func validateStringArray(val any, path string, nonEmpty bool) error {
 }
 
 func ruleHasCondition(r map[string]any) bool {
-	for _, field := range []string{"domain", "ip", "source", "user", "inboundTag", "protocol"} {
+	for _, field := range []string{"domain", "ip", "source", "sourceIP", "user", "inboundTag", "protocol"} {
 		if arr, ok := r[field].([]any); ok && len(arr) > 0 {
 			return true
 		}
 	}
-	for _, field := range []string{"port", "sourcePort", "network"} {
+	for _, field := range []string{"port", "sourcePort", "localPort", "vlessRoute", "network"} {
 		if s, ok := r[field].(string); ok && strings.TrimSpace(s) != "" {
 			return true
 		}

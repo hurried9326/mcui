@@ -110,6 +110,8 @@ export interface XrayOutbound {
 
 export interface XrayRoutingRule {
   type?: string;
+  enabled?: boolean;
+  comment?: string;
   ruleTag?: string;
   inboundTag?: string[];
   outboundTag?: string;
@@ -118,8 +120,10 @@ export interface XrayRoutingRule {
   ip?: string[];
   port?: string;
   sourcePort?: string;
+  vlessRoute?: string;
   network?: string;
   source?: string[];
+  sourceIP?: string[];
   user?: string[];
   protocol?: string[];
   attrs?: Record<string, string>;
@@ -129,8 +133,10 @@ export interface XrayRoutingRule {
 export interface XrayRoutingBalancer {
   tag: string;
   selector: string[];
+  fallbackTag?: string;
   strategy?: {
     type?: string;
+    settings?: Record<string, any>;
   };
   [key: string]: any;
 }
@@ -143,12 +149,59 @@ export interface XrayRoutingConfig {
   [key: string]: any;
 }
 
+export interface XrayDnsServerObject {
+  address: string;
+  port?: number;
+  domains?: string[];
+  expectedIPs?: string[];
+  unexpectedIPs?: string[];
+  queryStrategy?: string;
+  skipFallback?: boolean;
+  disableCache?: boolean;
+  finalQuery?: boolean;
+  id?: string;
+  tag?: string;
+  clientIP?: string;
+  serveStale?: boolean;
+  serveExpiredTTL?: number;
+  timeoutMs?: number;
+  [key: string]: any;
+}
+
+export type XrayDnsServerEntry = string | XrayDnsServerObject;
+
+export interface XrayDnsConfig {
+  tag?: string;
+  clientIp?: string;
+  queryStrategy?: string;
+  disableCache?: boolean;
+  disableFallback?: boolean;
+  disableFallbackIfMatch?: boolean;
+  enableParallelQuery?: boolean;
+  useSystemHosts?: boolean;
+  serveStale?: boolean;
+  serveExpiredTTL?: number;
+  hosts?: Record<string, string | string[]>;
+  servers?: XrayDnsServerEntry[];
+  [key: string]: any;
+}
+
+export interface XrayFakeDnsEntry {
+  ipPool: string;
+  poolSize: number;
+}
+
 export interface NodeXrayConfigView extends ConfigSyncResult {
   nodeId: number;
   nodeName: string;
   isDefault: boolean;
   outbounds: XrayOutbound[];
   routing: XrayRoutingConfig;
+  dns?: XrayDnsConfig;
+  fakedns?: XrayFakeDnsEntry[];
+  observatory?: Record<string, any>;
+  burstObservatory?: Record<string, any>;
+  reverse?: Record<string, any>;
   updatedAt?: number;
 }
 

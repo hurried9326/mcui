@@ -93,6 +93,22 @@ func TestXrayConfigServiceCRUDReconcileAndValidation(t *testing.T) {
 			},
 			err: "match condition",
 		},
+		{
+			name: "balancer unknown fallbackTag",
+			in: service.NodeXrayConfigInput{
+				Outbounds: json.RawMessage(`[{"tag":"direct","protocol":"freedom"}]`),
+				Routing:   json.RawMessage(`{"domainStrategy":"AsIs","rules":[],"balancers":[{"tag":"pool","selector":["direct"],"strategy":{"type":"random"},"fallbackTag":"missing-ob"}]}`),
+			},
+			err: "fallbackTag",
+		},
+		{
+			name: "balancer reserved fallbackTag",
+			in: service.NodeXrayConfigInput{
+				Outbounds: json.RawMessage(`[{"tag":"direct","protocol":"freedom"}]`),
+				Routing:   json.RawMessage(`{"domainStrategy":"AsIs","rules":[],"balancers":[{"tag":"pool","selector":["direct"],"strategy":{"type":"random"},"fallbackTag":"mcui-api"}]}`),
+			},
+			err: "reserved",
+		},
 	}
 
 	for _, tc := range badInputs {
@@ -103,7 +119,7 @@ func TestXrayConfigServiceCRUDReconcileAndValidation(t *testing.T) {
 		})
 	}
 
-	// 3. Save valid chained outbound + routing configuration
+	// 3. Save valid chained outbound + routing + balancers + DNS + FakeDNS + BurstObservatory + Reverse
 	validOutbounds := json.RawMessage(`[
 		{"tag":"direct","protocol":"freedom","settings":{"domainStrategy":"UseIPv4"}},
 		{"tag":"relay-jp","protocol":"vless","settings":{"vnext":[{"address":"jp.example.com","port":443,"users":[{"id":"01234567-89ab-cdef-0123-456789abcdef","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","sockopt":{"dialerProxy":"direct"}}},
@@ -112,15 +128,26 @@ func TestXrayConfigServiceCRUDReconcileAndValidation(t *testing.T) {
 	validRouting := json.RawMessage(`{
 		"domainStrategy":"IPIfNonMatch",
 		"domainMatcher":"hybrid",
+		"balancers":[
+			{"tag":"pool-1","selector":["relay-"],"strategy":{"type":"leastLoad"},"fallbackTag":"direct"}
+		],
 		"rules":[
-			{"type":"field","inboundTag":["ib-hk-443"],"domain":["geosite:openai"],"outboundTag":"relay-jp"},
-			{"type":"field","ip":["geoip:private"],"outboundTag":"blocked"}
+			{"type":"field","enabled":false,"comment":"paused rule","ip":["geoip:private"],"outboundTag":"blocked"},
+			{"type":"field","enabled":true,"comment":"openai via jp","inboundTag":["ib-hk-443"],"domain":["geosite:openai"],"sourceIP":["10.0.0.0/8"],"vlessRoute":"1000-2000","outboundTag":"relay-jp"}
 		]
 	}`)
+	validDNS := json.RawMessage(`{"tag":"dns_inbound","queryStrategy":"UseIP","servers":["1.1.1.1"]}`)
+	validFakeDNS := json.RawMessage(`[{"ipPool":"198.18.0.0/15","poolSize":65535}]`)
+	validBurst := json.RawMessage(`{"subjectSelector":["relay-"],"pingConfig":{"destination":"https://www.google.com/generate_204"}}`)
+	validReverse := json.RawMessage(`{"bridges":[{"tag":"br","domain":"reverse.internal"}]}`)
 
 	saved, err := xrayCfg.UpdateNodeConfig(ctx, nodeID, service.NodeXrayConfigInput{
-		Outbounds: validOutbounds,
-		Routing:   validRouting,
+		Outbounds:        validOutbounds,
+		Routing:          validRouting,
+		DNS:              validDNS,
+		FakeDNS:          validFakeDNS,
+		BurstObservatory: validBurst,
+		Reverse:          validReverse,
 	})
 	if err != nil {
 		t.Fatalf("update node xray config: %v", err)
@@ -128,14 +155,29 @@ func TestXrayConfigServiceCRUDReconcileAndValidation(t *testing.T) {
 	if saved.IsDefault || saved.SyncStatus != "pending" {
 		t.Fatalf("unexpected saved view: %+v", saved)
 	}
+	if len(saved.DNS) == 0 || len(saved.FakeDNS) == 0 || len(saved.BurstObservatory) == 0 || len(saved.Reverse) == 0 {
+		t.Fatalf("expected optional sections in saved view, got %+v", saved)
+	}
 
-	// 4. BuildDesiredSpec includes outbounds & routing for Xray, not Mita
+	// 4. BuildDesiredSpec includes outbounds, routing & optional sections for Xray
 	xraySpec, err := reconcile.BuildDesiredSpec(nodeID, proto.CoreXray)
 	if err != nil {
 		t.Fatalf("BuildDesiredSpec xray: %v", err)
 	}
-	if len(xraySpec.Outbounds) == 0 || len(xraySpec.Routing) == 0 {
-		t.Fatalf("expected outbounds and routing in DesiredCoreSpec, got %+v", xraySpec)
+	if len(xraySpec.Outbounds) == 0 || len(xraySpec.Routing) == 0 || len(xraySpec.DNS) == 0 || len(xraySpec.FakeDNS) == 0 || len(xraySpec.BurstObservatory) == 0 || len(xraySpec.Reverse) == 0 {
+		t.Fatalf("expected full Xray sections in DesiredCoreSpec, got %+v", xraySpec)
+	}
+
+	// 4b. Clearing optional sections via update removes them cleanly
+	cleared, err := xrayCfg.UpdateNodeConfig(ctx, nodeID, service.NodeXrayConfigInput{
+		Outbounds: validOutbounds,
+		Routing:   json.RawMessage(`{"domainStrategy":"AsIs","rules":[]}`),
+	})
+	if err != nil {
+		t.Fatalf("clear optional sections: %v", err)
+	}
+	if len(cleared.DNS) != 0 || len(cleared.FakeDNS) != 0 || len(cleared.BurstObservatory) != 0 || len(cleared.Reverse) != 0 {
+		t.Fatalf("expected optional sections cleared, got %+v", cleared)
 	}
 
 	// 5. Reset restores default

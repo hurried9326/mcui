@@ -119,11 +119,16 @@ type Setting struct {
 	Value string `json:"value" gorm:"type:text"`
 }
 
-// NodeXrayConfig stores per-node Xray outbounds and routing overrides.
+// NodeXrayConfig stores per-node Xray outbounds, routing, DNS, and observatory overrides.
 type NodeXrayConfig struct {
-	ID        uint   `json:"id" gorm:"primaryKey;autoIncrement"`
-	NodeID    uint   `json:"nodeId" gorm:"uniqueIndex;not null"`
-	Outbounds string `json:"-" gorm:"type:text;not null"`
-	Routing   string `json:"-" gorm:"type:text;not null"`
-	UpdatedAt int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	ID               uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	NodeID           uint   `json:"nodeId" gorm:"uniqueIndex;not null"`
+	Outbounds        string `json:"-" gorm:"type:text;not null"`
+	Routing          string `json:"-" gorm:"type:text;not null"`
+	DNS              string `json:"-" gorm:"type:text"`
+	FakeDNS          string `json:"-" gorm:"type:text"`
+	Observatory      string `json:"-" gorm:"type:text"`
+	BurstObservatory string `json:"-" gorm:"type:text"`
+	Reverse          string `json:"-" gorm:"type:text"`
+	UpdatedAt        int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
