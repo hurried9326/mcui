@@ -164,6 +164,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 | `-version` | `false` | 打印 Master 构建版本并退出 |
 | `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |
 | `-tls-key` | 空 | 可选 TLS 私钥 PEM 文件路径 |
+| `-trusted-proxies` | `127.0.0.1/32,::1/128`（可用 `MCUI_TRUSTED_PROXIES` 覆盖） | 信任读取 `X-Forwarded-For`、`X-Real-IP` 与 `X-Forwarded-Proto` 的反代 IP/CIDR（`compose.yaml` 默认额外包含 Docker 桥接网段 `172.16.0.0/12`） |
 
 `-tls-cert` 与 `-tls-key` 必须同时提供或同时省略。只提供一个参数时，Master 会在打开数据库和监听端口前退出，不会静默退回 HTTP。两者都省略时监听协议仍由 `-addr` 和前置反向代理决定。
 
@@ -199,8 +200,9 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 ### 管理 API 与客户到期
 
 - 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。
-- 登录按直连来源 IP 和用户名分别限制每分钟 10 次，不使用客户端可伪造的转发 IP 头；不存在的用户名同样执行 bcrypt 比对。
-- REST 内核安装只接受官方版本选择，拒绝 `archiveUrl`；所有内核安装都必须校验 SHA-256，Xray 与 Mita 下载上限均为 256 MiB。
+- 登录按可信客户端来源 IP 与 `(IP + 用户名)` 分别限制每分钟最多 10 次失败尝试（登录成功立即清零对应计数，反代场景下需确保直连代理位于 `-trusted-proxies` / `MCUI_TRUSTED_PROXIES` 内并由代理传入真实客户端 IP）；不存在的用户名同样执行 bcrypt 比对。
+- REST 内核安装只接受官方版本选择（严格校验语义版本号格式，拒绝路径穿越字符），并拒绝外部覆盖 `archiveUrl` 或 `sha256`；所有内核安装都必须校验 SHA-256，Xray 与 Mita 下载上限均为 256 MiB。
+- 登出时服务端同步递增 `SessionEpoch` 吊销当前会话；`/sub/{subId}` 与 `/install-agent.sh` 响应均禁止缓存。
 - 客户到期每 10 秒扫描一次，停用到期客户并标记关联节点待同步，无需依赖客户流量上报。管理员停止内核后，普通遥测不会将其自动启动；后续配置变更或节点重连仍按期望配置对账。
 - 安装脚本响应禁止缓存，Host 必须为合法主机名/IP 与可选端口。`--master` 仅接受 HTTP(S) 源地址（不含路径、查询或凭据），注册令牌须为 40 位十六进制，避免写入非法 JSON。
 

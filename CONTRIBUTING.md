@@ -83,8 +83,8 @@ make build
 1. **启动 Master 后端**（确保先执行过 `make dist-stub` 或 `make build-frontend`）：
 
    ```bash
-   # 如需同时测试 Agent 下载或注册，可先编译好 bin/mcui-agent
-   go build -o bin/mcui-agent ./cmd/agent
+   # 如需同时测试 Agent 下载或注册，可先编译好对应架构产物（或执行 make build-go）
+   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/mcui-agent-linux-amd64 ./cmd/agent
    MCUI_ADMIN_USER=admin MCUI_ADMIN_PASS=admin123 go run ./cmd/master -addr :2053 -db ./data/mcui.db -bin-dir ./bin
    ```
 
@@ -110,7 +110,7 @@ make build
    make test
    ```
 
-   `make test` 会先准备 `dist-stub`，再执行 `go test -race ./...`（覆盖 Agent 注册、内核状态对账、入站管理、流量汇总与订阅生成等端到端测试）。
+   `make test` 会先构建前端资源到 `internal/master/dist/`，再执行 `go test -race ./...`（覆盖 Agent 注册、内核状态对账、入站管理、流量汇总与订阅生成等端到端测试）。
 
 2. **前端类型检查与构建**（涉及 `frontend/` 改动时必跑）：
 

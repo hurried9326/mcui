@@ -44,11 +44,24 @@
    docker compose -f compose.yaml logs -f master
    ```
 
-4. 配置可信 HTTPS 反向代理，将域名流量转发到 `127.0.0.1:2053`，再通过 `https://面板域名` 访问。例如 Caddy 可使用：
+4. 配置可信 HTTPS 反向代理，将域名流量转发到 `127.0.0.1:2053`，再通过 `https://面板域名` 访问。例如 Caddy 或 Nginx 可使用：
 
    ```caddyfile
    panel.example.com {
        reverse_proxy 127.0.0.1:2053
+   }
+   ```
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:2053;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection $connection_upgrade;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $remote_addr;
+       proxy_set_header X-Forwarded-Proto $scheme;
    }
    ```
 

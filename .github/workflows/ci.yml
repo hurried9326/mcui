@@ -29,15 +29,16 @@ jobs:
           node-version: 22
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10.34.9
 
-      - name: Build frontend before backend checks
+      - name: Build and audit frontend before backend checks
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
           pnpm run build
+          pnpm audit --audit-level=high
 
       - name: Check backend
         run: |
@@ -49,7 +50,7 @@ jobs:
       - name: Check workflows and release script
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          actionlint
+          "$(go env GOPATH)/bin/actionlint"
           shellcheck scripts/validate-release-tag.sh
           bash scripts/validate-release-tag.sh v1.0.0
           bash scripts/validate-release-tag.sh v1.0.0-rc.1
