@@ -1,0 +1,665 @@
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6859
+    HTTP/1 server crash due to MaxBytesReader header race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6859
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.11
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 1537 found symbols
+
+Vulnerability #2: GO-2026-6809
+    Distrust compromised intermediate certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-6809
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.10
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #3: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 4285 found symbols
+
+Vulnerability #4: GO-2026-6613
+    HTTP/1 server connection desynchronization after 2xx CONNECT response in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6613
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 1537 found symbols
+
+Vulnerability #5: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 4285 found symbols
+
+Vulnerability #6: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 4305 found symbols
+
+Vulnerability #7: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.Client.CloseIdleConnections
+      #2: http.Client.CloseIdleConnections
+      #3: http.Client.CloseIdleConnections
+      #4: http.Client.CloseIdleConnections
+      #5: http.Client.CloseIdleConnections
+      Use '-show traces' to see the other 681 found symbols
+
+Vulnerability #8: GO-2026-6609
+    Lack of limit on size of parsed Range headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6609
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.ServeContent
+      #2: http.ServeContent
+      #3: http.ServeContent
+      #4: http.ServeContent
+      #5: http.ServeContent
+      Use '-show traces' to see the other 50 found symbols
+
+Vulnerability #9: GO-2026-6608
+    Memory limit bypass when parsing MIME headers in net/textproto,
+    mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-6608
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.9
+    Vulnerable symbols found:
+      #1: multipart.Reader.NextPart
+      #2: multipart.Reader.NextRawPart
+      #3: multipart.Reader.ReadForm
+      #4: textproto.Reader.ReadContinuedLine
+      #5: textproto.Reader.ReadContinuedLineBytes
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #10: GO-2026-6607
+    Reject malformed ECH outer extension references in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6607
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.9
+    Vulnerable symbols found:
+      #1: tls.Conn.Handshake
+      #2: tls.Conn.Handshake
+      #3: tls.Conn.Handshake
+      #4: tls.Conn.Handshake
+      #5: tls.Conn.HandshakeContext
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #11: GO-2026-6605
+    HTTP/1 client connection desynchronization after CONNECT rejection in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6605
+  Standard library
+    Found in: net/http/httputil@go1.26
+    Fixed in: net/http/httputil@go1.26.9
+    Vulnerable symbols found:
+      #1: http.Client.CloseIdleConnections
+      #2: http.Client.CloseIdleConnections
+      #3: http.Client.CloseIdleConnections
+      #4: http.Client.CloseIdleConnections
+      #5: http.Client.CloseIdleConnections
+      Use '-show traces' to see the other 253 found symbols
+
+Vulnerability #12: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.CanonicalHeaderKey
+      #3: http.CanonicalHeaderKey
+      #4: http.CanonicalHeaderKey
+      #5: http.CanonicalHeaderKey
+      Use '-show traces' to see the other 4285 found symbols
+
+Vulnerability #13: GO-2026-6600
+    Recognize yield as regexp preceder keyword in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6600
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.9
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #14: GO-2026-6599
+    Reset context tracking on consecutive template expressions in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6599
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.9
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #15: GO-2026-6278
+    Gorilla WebSocket Uses Cryptographically Weak PRNG for WebSocket Mask Key in
+    github.com/gorilla/websocket
+  More info: https://pkg.go.dev/vuln/GO-2026-6278
+  Module: github.com/gorilla/websocket
+    Found in: github.com/gorilla/websocket@v1.5.3
+    Fixed in: github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4
+    Vulnerable symbols found:
+      #1: websocket.Conn.Close
+      #2: websocket.Conn.NextReader
+      #3: websocket.Conn.NextWriter
+      #4: websocket.Conn.ReadJSON
+      #5: websocket.Conn.ReadMessage
+      Use '-show traces' to see the other 28 found symbols
+
+Vulnerability #16: GO-2026-6218
+    Avoid quadratic complexity in resolvePath in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-6218
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.6
+    Vulnerable symbols found:
+      #1: url.URL.Parse
+      #2: url.URL.Parse
+      #3: url.URL.ResolveReference
+
+Vulnerability #17: GO-2026-6091
+    Fix Javascript regexp context tracking in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-6091
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.6
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #18: GO-2026-6090
+    Limit handshake messages we are willing to accept post-handshake in
+    crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6090
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.6
+    Vulnerable symbols found:
+      #1: tls.Conn.Handshake
+      #2: tls.Conn.Handshake
+      #3: tls.Conn.Handshake
+      #4: tls.Conn.Handshake
+      #5: tls.Conn.HandshakeContext
+      Use '-show traces' to see the other 34 found symbols
+
+Vulnerability #19: GO-2026-6089
+    Apply ReadHeaderTimeout when doing unencrypted HTTP/2 check in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6089
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Vulnerable symbols found:
+      #1: http.ListenAndServe
+      #2: http.ListenAndServe
+      #3: http.ListenAndServe
+      #4: http.ListenAndServe
+      #5: http.ListenAndServe
+      Use '-show traces' to see the other 83 found symbols
+
+Vulnerability #20: GO-2026-6088
+    Add recursion depth guard during decode in encoding/xml
+  More info: https://pkg.go.dev/vuln/GO-2026-6088
+  Standard library
+    Found in: encoding/xml@go1.26
+    Fixed in: encoding/xml@go1.26.6
+    Vulnerable symbols found:
+      #1: xml.Decoder.Decode
+      #2: xml.Decoder.DecodeElement
+      #3: xml.Decoder.RawToken
+      #4: xml.Decoder.Skip
+      #5: xml.Decoder.Token
+      Use '-show traces' to see the other 1 found symbols
+
+Vulnerability #21: GO-2026-5972
+    Enforce maximum recursion depth in encoding/asn1
+  More info: https://pkg.go.dev/vuln/GO-2026-5972
+  Standard library
+    Found in: encoding/asn1@go1.26
+    Fixed in: encoding/asn1@go1.26.6
+    Vulnerable symbols found:
+      #1: asn1.Unmarshal
+      #2: asn1.UnmarshalWithParams
+
+Vulnerability #22: GO-2026-5942
+    Parsing an invalid SVCB or HTTPS RR can panic in
+    golang.org/x/net/dns/dnsmessage
+  More info: https://pkg.go.dev/vuln/GO-2026-5942
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.6
+    Vulnerable symbols found:
+      #1: net.LookupCNAME
+      #2: net.LookupCNAME
+      #3: net.LookupCNAME
+      #4: net.Resolver.LookupCNAME
+      #5: net.Resolver.LookupCNAME
+      Use '-show traces' to see the other 1 found symbols
+
+Vulnerability #23: GO-2026-5856
+    Invoking Encrypted Client Hello privacy leak in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-5856
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.5
+    Vulnerable symbols found:
+      #1: tls.Conn.Handshake
+      #2: tls.Conn.Handshake
+      #3: tls.Conn.Handshake
+      #4: tls.Conn.Handshake
+      #5: tls.Conn.HandshakeContext
+      Use '-show traces' to see the other 35 found symbols
+
+Vulnerability #24: GO-2026-5039
+    Arbitrary inputs are included in errors without any escaping in
+    net/textproto
+  More info: https://pkg.go.dev/vuln/GO-2026-5039
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.4
+    Vulnerable symbols found:
+      #1: textproto.Error.Error
+      #2: textproto.Reader.ReadCodeLine
+      #3: textproto.Reader.ReadMIMEHeader
+      #4: textproto.Reader.ReadMIMEHeader
+      #5: textproto.Reader.ReadResponse
+
+Vulnerability #25: GO-2026-5038
+    Quadratic complexity in WordDecoder.DecodeHeader in mime
+  More info: https://pkg.go.dev/vuln/GO-2026-5038
+  Standard library
+    Found in: mime@go1.26
+    Fixed in: mime@go1.26.4
+    Vulnerable symbols found:
+      #1: mime.WordDecoder.DecodeHeader
+
+Vulnerability #26: GO-2026-5037
+    Inefficient candidate hostname parsing in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-5037
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.4
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 4 found symbols
+
+Vulnerability #27: GO-2026-5026
+    Invoking failure to reject ASCII-only Punycode-encoded labels in
+    golang.org/x/net/idna
+  More info: https://pkg.go.dev/vuln/GO-2026-5026
+  Standard library
+    Found in: net/http/internal/http2@go1.26
+    Fixed in: net/http/internal/http2@go1.26.6
+    Vulnerable symbols found:
+      #1: http.Client.CloseIdleConnections
+      #2: http.Client.CloseIdleConnections
+      #3: http.Client.CloseIdleConnections
+      #4: http.Client.CloseIdleConnections
+      #5: http.Client.CloseIdleConnections
+      Use '-show traces' to see the other 267 found symbols
+
+Vulnerability #28: GO-2026-4986
+    Quadratic string concatentation in consumeComment in net/mail
+  More info: https://pkg.go.dev/vuln/GO-2026-4986
+  Standard library
+    Found in: net/mail@go1.26
+    Fixed in: net/mail@go1.26.3
+    Vulnerable symbols found:
+      #1: mail.AddressParser.Parse
+      #2: mail.AddressParser.Parse
+      #3: mail.AddressParser.ParseList
+      #4: mail.AddressParser.ParseList
+      #5: mail.Header.AddressList
+      Use '-show traces' to see the other 7 found symbols
+
+Vulnerability #29: GO-2026-4982
+    Bypass of meta content URL escaping causes XSS in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4982
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.3
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #30: GO-2026-4981
+    Crash when handling long CNAME response in net
+  More info: https://pkg.go.dev/vuln/GO-2026-4981
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.3
+    Vulnerable symbols found:
+      #1: net.LookupCNAME
+      #2: net.LookupCNAME
+      #3: net.LookupCNAME
+      #4: net.Resolver.LookupCNAME
+      #5: net.Resolver.LookupCNAME
+      Use '-show traces' to see the other 1 found symbols
+
+Vulnerability #31: GO-2026-4980
+    Escaper bypass leads to XSS in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4980
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.3
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #32: GO-2026-4977
+    Quadratic string concatenation in consumePhrase in net/mail
+  More info: https://pkg.go.dev/vuln/GO-2026-4977
+  Standard library
+    Found in: net/mail@go1.26
+    Fixed in: net/mail@go1.26.3
+    Vulnerable symbols found:
+      #1: mail.AddressParser.Parse
+      #2: mail.AddressParser.Parse
+      #3: mail.AddressParser.ParseList
+      #4: mail.AddressParser.ParseList
+      #5: mail.Header.AddressList
+      Use '-show traces' to see the other 5 found symbols
+
+Vulnerability #33: GO-2026-4976
+    ReverseProxy forwards queries with more than urlmaxqueryparams parameters in
+    net/http/httputil
+  More info: https://pkg.go.dev/vuln/GO-2026-4976
+  Standard library
+    Found in: net/http/httputil@go1.26
+    Fixed in: net/http/httputil@go1.26.3
+    Vulnerable symbols found:
+      #1: httputil.ReverseProxy.ServeHTTP
+      #2: httputil.ReverseProxy.ServeHTTP
+
+Vulnerability #34: GO-2026-4971
+    Panic in Dial and LookupPort when handling NUL byte on Windows in net
+  More info: https://pkg.go.dev/vuln/GO-2026-4971
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.3
+    Vulnerable symbols found:
+      #1: net.Dial
+      #2: net.DialTimeout
+      #3: net.Dialer.Dial
+      #4: net.Dialer.DialContext
+      #5: net.Listen
+      Use '-show traces' to see the other 30 found symbols
+
+Vulnerability #35: GO-2026-4970
+    Root escape via symlink plus trailing slash in os
+  More info: https://pkg.go.dev/vuln/GO-2026-4970
+  Standard library
+    Found in: os@go1.26
+    Fixed in: os@go1.26.5
+    Vulnerable symbols found:
+      #1: os.OpenInRoot
+      #2: os.OpenInRoot
+      #3: os.Root.Create
+      #4: os.Root.Open
+      #5: os.Root.Open
+      Use '-show traces' to see the other 11 found symbols
+
+Vulnerability #36: GO-2026-4947
+    Unexpected work during chain building in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4947
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #37: GO-2026-4946
+    Inefficient policy validation in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4946
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #38: GO-2026-4918
+    Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in
+    net/http/internal/http2 in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4918
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.3
+    Vulnerable symbols found:
+      #1: http.Client.CloseIdleConnections
+      #2: http.Client.CloseIdleConnections
+      #3: http.Client.CloseIdleConnections
+      #4: http.Client.CloseIdleConnections
+      #5: http.Client.CloseIdleConnections
+      Use '-show traces' to see the other 338 found symbols
+
+Vulnerability #39: GO-2026-4870
+    Unauthenticated TLS 1.3 KeyUpdate record can cause persistent connection
+    retention and DoS in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-4870
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.2
+    Vulnerable symbols found:
+      #1: tls.Conn.Handshake
+      #2: tls.Conn.Handshake
+      #3: tls.Conn.Handshake
+      #4: tls.Conn.Handshake
+      #5: tls.Conn.HandshakeContext
+      Use '-show traces' to see the other 34 found symbols
+
+Vulnerability #40: GO-2026-4869
+    Unbounded allocation for old GNU sparse in archive/tar
+  More info: https://pkg.go.dev/vuln/GO-2026-4869
+  Standard library
+    Found in: archive/tar@go1.26
+    Fixed in: archive/tar@go1.26.2
+    Vulnerable symbols found:
+      #1: tar.Reader.Next
+
+Vulnerability #41: GO-2026-4866
+    Case-sensitive excludedSubtrees name constraints cause Auth Bypass in
+    crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4866
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #42: GO-2026-4865
+    JsBraceDepth Context Tracking Bugs (XSS) in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4865
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.2
+    Vulnerable symbols found:
+      #1: template.Error.Error
+      #2: template.HTMLEscaper
+      #3: template.JSEscape
+      #4: template.JSEscapeString
+      #5: template.JSEscaper
+      Use '-show traces' to see the other 27 found symbols
+
+Vulnerability #43: GO-2026-4864
+    TOCTOU permits root escape on Linux via Root.Chmod in os in
+    internal/syscall/unix
+  More info: https://pkg.go.dev/vuln/GO-2026-4864
+  Standard library
+    Found in: internal/syscall/unix@go1.26
+    Fixed in: internal/syscall/unix@go1.26.2
+    Platforms: linux
+    Vulnerable symbols found:
+      #1: unix.Fchmodat
+
+Vulnerability #44: GO-2026-4603
+    URLs in meta content attribute actions are not escaped in html/template
+  More info: https://pkg.go.dev/vuln/GO-2026-4603
+  Standard library
+    Found in: html/template@go1.26
+    Fixed in: html/template@go1.26.1
+    Vulnerable symbols found:
+      #1: template.Template.Execute
+      #2: template.Template.Execute
+      #3: template.Template.Execute
+      #4: template.Template.Execute
+      #5: template.Template.Execute
+      Use '-show traces' to see the other 9 found symbols
+
+Vulnerability #45: GO-2026-4602
+    FileInfo can escape from a Root in os
+  More info: https://pkg.go.dev/vuln/GO-2026-4602
+  Standard library
+    Found in: os@go1.26
+    Fixed in: os@go1.26.1
+    Vulnerable symbols found:
+      #1: os.OpenInRoot
+      #2: os.OpenInRoot
+      #3: os.Root.Open
+      #4: os.Root.Open
+      #5: os.Root.ReadFile
+      Use '-show traces' to see the other 7 found symbols
+
+Vulnerability #46: GO-2026-4601
+    Incorrect parsing of IPv6 host literals in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-4601
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.1
+    Vulnerable symbols found:
+      #1: url.JoinPath
+      #2: url.Parse
+      #3: url.ParseRequestURI
+      #4: url.URL.Parse
+      #5: url.URL.Parse
+      Use '-show traces' to see the other 1 found symbols
+
+Vulnerability #47: GO-2026-4600
+    Panic in name constraint checking for malformed certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4600
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #48: GO-2026-4599
+    Incorrect enforcement of email constraints in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4599
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Vulnerable symbols found:
+      #1: x509.Certificate.Verify
+      #2: x509.Certificate.Verify
+      #3: x509.Certificate.Verify
+      #4: x509.Certificate.Verify
+      #5: x509.Certificate.Verify
+      Use '-show traces' to see the other 2 found symbols
+
+Your code is affected by 48 vulnerabilities from 1 module and the Go standard library.
+This scan found no other vulnerabilities in packages you import or modules you
+require.
+Use '-show verbose' for more details.

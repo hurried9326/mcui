@@ -1,0 +1,543 @@
+package xray
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hurried9326/mcui/pkg/proto"
+)
+
+// The copied test executable is a small cross-platform stand-in for the Xray
+// process. These tests exercise Driver's real subprocess and file lifecycle;
+// they do not claim to verify Xray's wire protocol.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version":
+			fmt.Println("Xray 26.10.31")
+			os.Exit(0)
+		case "run":
+			releaseCheckRunCore()
+			os.Exit(0)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+func releaseCheckRunCore() {
+	args := os.Args[2:]
+	for _, arg := range args {
+		if arg == "-test" {
+			if os.Getenv("MCUI_RELEASECHECK_FAIL_PREFLIGHT") == "1" {
+				fmt.Fprintln(os.Stderr, "deliberately rejected candidate")
+				os.Exit(9)
+			}
+			return
+		}
+	}
+	configPath := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-config" {
+			configPath = args[i+1]
+		}
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(10)
+	}
+	var cfg struct {
+		Inbounds []struct {
+			Tag      string `json:"tag"`
+			Port     int    `json:"port"`
+			Settings struct {
+				Clients []struct {
+					ID string `json:"id"`
+				} `json:"clients"`
+			} `json:"settings"`
+		} `json:"inbounds"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(11)
+	}
+	for _, ib := range cfg.Inbounds {
+		if ib.Tag == "mcui-api" {
+			continue
+		}
+		allowed := map[string]bool{}
+		for _, user := range ib.Settings.Clients {
+			allowed[user.ID] = true
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ib.Port))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(12)
+		}
+		go func(ln net.Listener, allowed map[string]bool) {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+					line, _ := bufio.NewReader(conn).ReadString('\n')
+					if allowed[strings.TrimSpace(line)] {
+						_, _ = io.WriteString(conn, "allowed\n")
+					} else {
+						_, _ = io.WriteString(conn, "denied\n")
+					}
+				}(conn)
+			}
+		}(ln, allowed)
+	}
+	for {
+		time.Sleep(time.Second)
+	}
+}
+
+func releaseCheckDriver(t *testing.T) *Driver {
+	t.Helper()
+	d := NewDriver(t.TempDir())
+	if err := os.MkdirAll(d.baseDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.binaryPath(), raw, 0755); err != nil {
+		t.Fatal(err)
+	}
+	d.refreshInstalledVersion()
+	if d.state == proto.CoreUninstalled {
+		t.Fatal("fake executable was not installed")
+	}
+	t.Cleanup(func() { _ = d.Stop(context.Background()) })
+	return d
+}
+
+func releaseCheckSpec(t *testing.T, credential string) proto.DesiredCoreSpec {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return proto.DesiredCoreSpec{CoreType: proto.CoreXray, Inbounds: []proto.InboundSpec{{
+		Tag: "releasecheck", Protocol: proto.ProtocolVLESS,
+		Listen: "127.0.0.1", Port: port,
+		Settings: json.RawMessage(`{"decryption":"none"}`),
+		Users:    []proto.InboundUserSpec{{Email: "releasecheck", UUID: credential}},
+	}}}
+}
+
+func releaseCheckCredential(spec proto.DesiredCoreSpec, credential string) bool {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", spec.Inbounds[0].Port), time.Second)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	_, _ = io.WriteString(conn, credential+"\n")
+	line, _ := bufio.NewReader(conn).ReadString('\n')
+	return line == "allowed\n"
+}
+
+func TestReleaseSecurityEmptyStateSurvivesRestart(t *testing.T) {
+	t.Setenv("MCUI_RELEASECHECK_FAIL_PREFLIGHT", "")
+	d := releaseCheckDriver(t)
+	spec := releaseCheckSpec(t, "11111111-1111-1111-1111-111111111111")
+	if _, err := d.ApplyState(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if !releaseCheckCredential(spec, spec.Inbounds[0].Users[0].UUID) {
+		t.Fatal("initial subprocess did not accept its configured credential")
+	}
+	if _, err := d.ApplyState(context.Background(), proto.DesiredCoreSpec{CoreType: proto.CoreXray}); err != nil {
+		t.Fatal(err)
+	}
+	block, err := os.ReadFile(d.lkgBlockPath())
+	if err != nil || string(block) != "empty" {
+		t.Fatalf("empty block: %q, %v", block, err)
+	}
+	for _, path := range []string{d.configPath(), d.lkgConfigPath()} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("revoked configuration still exists: %s (%v)", path, err)
+		}
+	}
+	restarted := NewDriver(filepath.Dir(filepath.Dir(d.baseDir)))
+	t.Cleanup(func() { _ = restarted.Stop(context.Background()) })
+	if err := restarted.RestoreLKG(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Start(context.Background()); err == nil {
+		t.Fatal("empty-state block allowed an explicit start")
+	}
+	if restarted.Status().State == proto.CoreRunning || releaseCheckCredential(spec, spec.Inbounds[0].Users[0].UUID) {
+		t.Fatal("revoked listener or credential restored after restart")
+	}
+}
+
+func TestReleaseSecurityBlockRejectsOldConfigAndLKG(t *testing.T) {
+	d := releaseCheckDriver(t)
+	spec := releaseCheckSpec(t, "11111111-1111-1111-1111-111111111111")
+	raw, _, err := RenderConfig(spec, 12345)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{d.configPath(), d.lkgConfigPath()} {
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest([]byte("different desired configuration"))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(context.Background()); err == nil {
+		t.Fatal("block allowed stale current configuration to start")
+	}
+	if err := d.RestoreLKG(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.Status().State == proto.CoreRunning || releaseCheckCredential(spec, spec.Inbounds[0].Users[0].UUID) {
+		t.Fatal("block allowed stale LKG to start")
+	}
+}
+
+func TestReleaseSecurityMatchingBlockCanRecoverCommittedLKG(t *testing.T) {
+	d := releaseCheckDriver(t)
+	spec := releaseCheckSpec(t, "22222222-2222-2222-2222-222222222222")
+	raw, _, err := RenderConfig(spec, 12345)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.lkgConfigPath(), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(raw)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RestoreLKG(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.Status().State != proto.CoreRunning || !releaseCheckCredential(spec, spec.Inbounds[0].Users[0].UUID) {
+		t.Fatal("matching committed LKG did not recover")
+	}
+}
+
+func TestReleaseSecurityArchiveDigestIsMandatory(t *testing.T) {
+	var requests atomic.Int32
+	body := []byte("a known local archive payload")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(body)
+	valid := hex.EncodeToString(sum[:])
+	d := &Driver{}
+	for _, invalid := range []string{"", "abc", strings.Repeat("g", 64)} {
+		before := requests.Load()
+		dest := filepath.Join(t.TempDir(), "archive")
+		if err := d.downloadArchive(context.Background(), srv.URL, dest, invalid); err == nil {
+			t.Fatalf("invalid digest %q accepted", invalid)
+		}
+		if requests.Load() != before {
+			t.Fatalf("invalid digest %q reached download", invalid)
+		}
+	}
+	if err := d.downloadArchive(context.Background(), srv.URL, filepath.Join(t.TempDir(), "archive"), strings.Repeat("0", 64)); err == nil {
+		t.Fatal("mismatched digest accepted")
+	}
+	for _, digest := range []string{valid, strings.ToUpper(valid)} {
+		dest := filepath.Join(t.TempDir(), "archive")
+		if err := d.downloadArchive(context.Background(), srv.URL, dest, digest); err != nil {
+			t.Fatalf("valid digest rejected: %v", err)
+		}
+		got, err := os.ReadFile(dest)
+		if err != nil || string(got) != string(body) {
+			t.Fatalf("download payload: %q, %v", got, err)
+		}
+	}
+	for _, invalid := range []string{"", "abc", strings.Repeat("g", 64)} {
+		before := requests.Load()
+		installDriver := NewDriver(t.TempDir())
+		if err := installDriver.Install(context.Background(), proto.InstallCoreRequest{ArchiveURL: srv.URL, SHA256: invalid}); err == nil {
+			t.Fatalf("Install accepted invalid digest %q", invalid)
+		}
+		if requests.Load() != before {
+			t.Fatalf("Install with invalid digest %q downloaded executable content", invalid)
+		}
+	}
+}
+
+// This regression intentionally asserts fail-closed revocation. On the reviewed
+// baseline, preflight errors happen before a block is written or the old process
+// is stopped, so this case is expected to reproduce the remaining problem.
+func TestReleaseSecurityPreflightFailureDoesNotKeepRevokedCredential(t *testing.T) {
+	t.Setenv("MCUI_RELEASECHECK_FAIL_PREFLIGHT", "")
+	d := releaseCheckDriver(t)
+	oldCredential := "11111111-1111-1111-1111-111111111111"
+	spec := releaseCheckSpec(t, oldCredential)
+	if _, err := d.ApplyState(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if !releaseCheckCredential(spec, oldCredential) {
+		t.Fatal("initial subprocess did not accept its configured credential")
+	}
+	desired := spec
+	desired.Inbounds = append([]proto.InboundSpec(nil), spec.Inbounds...)
+	desired.Inbounds[0].Users = []proto.InboundUserSpec{{Email: "replacement", UUID: "22222222-2222-2222-2222-222222222222"}}
+	t.Setenv("MCUI_RELEASECHECK_FAIL_PREFLIGHT", "1")
+	if _, err := d.ApplyState(context.Background(), desired); err == nil {
+		t.Fatal("deliberate preflight failure was accepted")
+	}
+	if releaseCheckCredential(spec, oldCredential) {
+		t.Fatal("revoked credential remains accepted by the old running subprocess after rejected replacement configuration")
+	}
+}
+
+// This optional test talks only to a temporary loopback Xray instance and a
+// temporary loopback HTTP server. It never targets the installed management API
+// or any deployment. A positive control deliberately allows only that test
+// listener, proving the VLESS request encoding works with the selected binary.
+func TestReleaseSecurityRealXrayBlocksPrivateDomain(t *testing.T) {
+	bin := os.Getenv("MCUI_TEST_XRAY_BINARY")
+	if bin == "" {
+		t.Skip("set MCUI_TEST_XRAY_BINARY for the real, loopback-only routing regression")
+	}
+	bin, err := filepath.Abs(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := exec.Command(bin, "version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("Xray version: %v: %s", err, version)
+	}
+	t.Logf("real Xray: %s", strings.TrimSpace(string(version)))
+	var hits atomic.Int32
+	const marker = "mcui-releasecheck-local-target"
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, marker)
+	}))
+	defer local.Close()
+	_, targetPortText, err := net.SplitHostPort(strings.TrimPrefix(local.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targetPort int
+	if _, err := fmt.Sscan(targetPortText, &targetPort); err != nil {
+		t.Fatal(err)
+	}
+	credential := "11111111-1111-1111-1111-111111111111"
+	spec := releaseCheckSpec(t, credential)
+	raw, _, err := RenderConfig(spec, releaseCheckSpec(t, credential).Inbounds[0].Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(name string, config []byte) func() {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		if err := os.WriteFile(path, config, 0600); err != nil {
+			t.Fatal(err)
+		}
+		logFile, err := os.Create(filepath.Join(dir, "xray.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin, "run", "-config", path)
+		cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+filepath.Dir(bin))
+		cmd.Stdout, cmd.Stderr = logFile, logFile
+		if err := cmd.Start(); err != nil {
+			_ = logFile.Close()
+			t.Fatal(err)
+		}
+		stopped := false
+		stop := func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			_ = logFile.Close()
+			if logs, err := os.ReadFile(logFile.Name()); err == nil {
+				t.Logf("%s Xray output: %s", name, strings.TrimSpace(string(logs)))
+			}
+		}
+		t.Cleanup(stop)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", spec.Inbounds[0].Port), 100*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				return stop
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		stop()
+		t.Fatalf("%s Xray did not listen on the test port", name)
+		return nil
+	}
+	var control FullConfig
+	if err := json.Unmarshal(raw, &control); err != nil {
+		t.Fatal(err)
+	}
+	control.Routing["rules"] = []map[string]any{{"type": "field", "inboundTag": []string{"mcui-api"}, "outboundTag": "mcui-api"}}
+	control.Outbounds[0]["settings"] = map[string]any{"finalRules": []map[string]any{{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.1/32", "::1/128"}, "port": targetPort}}}
+	controlRaw, err := json.Marshal(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopControl := start("positive control", controlRaw)
+	if response := releaseCheckVlessHTTP(t, spec.Inbounds[0].Port, credential, "localhost", targetPort); !strings.Contains(response, marker) {
+		stopControl()
+		t.Fatalf("positive control could not reach the test HTTP listener: %q", response)
+	}
+	stopControl()
+	hits.Store(0)
+	stopBaseline := start("project default", raw)
+	defer stopBaseline()
+	for _, target := range []string{"127.0.0.1", "localhost"} {
+		response := releaseCheckVlessHTTP(t, spec.Inbounds[0].Port, credential, target, targetPort)
+		if strings.Contains(response, marker) || hits.Load() != 0 {
+			t.Fatalf("project configuration allowed an authenticated proxy client to reach the temporary loopback HTTP listener via target %q", target)
+		}
+	}
+}
+
+func TestReleaseSecurityRealXrayEmptyStateSurvivesRestart(t *testing.T) {
+	bin := os.Getenv("MCUI_TEST_XRAY_BINARY")
+	if bin == "" {
+		t.Skip("set MCUI_TEST_XRAY_BINARY for the real empty-state restart regression")
+	}
+	bin, err := filepath.Abs(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	driver := NewDriver(dataDir)
+	if err := os.MkdirAll(driver.baseDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	copyFile := func(source, destination string, mode os.FileMode) {
+		t.Helper()
+		input, err := os.Open(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, copyErr := io.Copy(output, input)
+		closeErr := output.Close()
+		if copyErr != nil {
+			t.Fatal(copyErr)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+	}
+	copyFile(bin, driver.binaryPath(), 0700)
+	copyFile(filepath.Join(filepath.Dir(bin), "geoip.dat"), filepath.Join(driver.baseDir, "geoip.dat"), 0600)
+	driver.refreshInstalledVersion()
+	t.Cleanup(func() { _ = driver.Stop(context.Background()) })
+	spec := releaseCheckSpec(t, "11111111-1111-1111-1111-111111111111")
+	result, err := driver.ApplyState(context.Background(), spec)
+	if err != nil || !result.Applied || driver.Status().State != proto.CoreRunning {
+		t.Fatalf("real Xray initial state: result=%+v status=%+v err=%v", result, driver.Status(), err)
+	}
+	address := fmt.Sprintf("127.0.0.1:%d", spec.Inbounds[0].Port)
+	initial, err := net.DialTimeout("tcp", address, time.Second)
+	if err != nil {
+		t.Fatalf("real Xray did not open the initial VLESS listener: %v", err)
+	}
+	_ = initial.Close()
+	result, err = driver.ApplyState(context.Background(), proto.DesiredCoreSpec{CoreType: proto.CoreXray})
+	if err != nil || !result.Applied || driver.Status().State != proto.CoreStopped {
+		t.Fatalf("real Xray empty state: result=%+v status=%+v err=%v", result, driver.Status(), err)
+	}
+	block, err := os.ReadFile(driver.lkgBlockPath())
+	if err != nil || string(block) != "empty" {
+		t.Fatalf("empty state was not persisted: block=%q err=%v", block, err)
+	}
+	for _, path := range []string{driver.configPath(), driver.lkgConfigPath()} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("revoked real Xray configuration still exists: %s: %v", path, err)
+		}
+	}
+	// Model an Agent restart while Master is unreachable: construct a fresh
+	// driver from the same files and call only the local restore path.
+	restarted := NewDriver(dataDir)
+	t.Cleanup(func() { _ = restarted.Stop(context.Background()) })
+	if err := restarted.RestoreLKG(context.Background()); err != nil {
+		t.Fatalf("restore after revocation: %v", err)
+	}
+	if restarted.Status().State != proto.CoreStopped {
+		t.Fatalf("revoked real Xray was restored after restart: %+v", restarted.Status())
+	}
+	if err := restarted.Start(context.Background()); err == nil {
+		t.Fatal("explicit start bypassed the persisted empty-state block")
+	}
+	if stale, err := net.DialTimeout("tcp", address, time.Second); err == nil {
+		_ = stale.Close()
+		t.Fatal("old real Xray VLESS port remains reachable after empty state and restart")
+	}
+}
+
+func releaseCheckVlessHTTP(t *testing.T, inboundPort int, credential, target string, targetPort int) string {
+	t.Helper()
+	uid, err := hex.DecodeString(strings.ReplaceAll(credential, "-", ""))
+	if err != nil || len(uid) != 16 {
+		t.Fatal("invalid test UUID")
+	}
+	header := []byte{0}
+	header = append(header, uid...)
+	header = append(header, 0, 1, byte(targetPort>>8), byte(targetPort)) // no addons; TCP; port
+	if ip := net.ParseIP(target); ip != nil && ip.To4() != nil {
+		header = append(header, 1)
+		header = append(header, ip.To4()...)
+	} else {
+		header = append(header, 2, byte(len(target)))
+		header = append(header, target...)
+	}
+	header = append(header, []byte("GET /mcui-releasecheck HTTP/1.0\r\nHost: localhost\r\n\r\n")...)
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", inboundPort), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write(header); err != nil {
+		t.Fatal(err)
+	}
+	response, _ := io.ReadAll(io.LimitReader(conn, 8192))
+	return string(response)
+}

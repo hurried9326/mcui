@@ -1,0 +1,4 @@
+=== RUN   TestReleaseSecurityRealXrayEmptyStateSurvivesRestart
+--- PASS: TestReleaseSecurityRealXrayEmptyStateSurvivesRestart (0.50s)
+PASS
+ok  	github.com/hurried9326/mcui/internal/agent/core/xray	1.515s

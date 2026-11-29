@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hurried9326/mcui/pkg/proto"
-	"github.com/hurried9326/mcui/pkg/wsconn"
 	"github.com/gorilla/websocket"
 	"github.com/hashicorp/yamux"
+	"github.com/hurried9326/mcui/pkg/proto"
+	"github.com/hurried9326/mcui/pkg/wsconn"
 )
 
 var ErrNodeOffline = errors.New("agent node is offline")

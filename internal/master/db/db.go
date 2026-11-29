@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/glebarez/sqlite"
+	"github.com/hurried9326/mcui/internal/master/model"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"

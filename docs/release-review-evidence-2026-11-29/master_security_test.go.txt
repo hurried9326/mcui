@@ -1,0 +1,323 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/pkg/proto"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type releaseCheckFixture struct {
+	db            *gorm.DB
+	ns            *NodeService
+	a, b          model.Node
+	ia, ib        model.Inbound
+	shared, onlyB model.Client
+}
+
+func newReleaseCheckFixture(t *testing.T) *releaseCheckFixture {
+	t.Helper()
+	gdb, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "releasecheck.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := gdb.AutoMigrate(&model.Node{}, &model.NodeCore{}, &model.Inbound{}, &model.Client{}, &model.ClientInbound{}); err != nil {
+		t.Fatal(err)
+	}
+	f := &releaseCheckFixture{db: gdb, ns: NewNodeService(gdb, nil, nil)}
+	f.a = model.Node{Name: "release-A", NodeTokenHash: "release-hash-A", Hostname: "before", Enabled: true}
+	f.b = model.Node{Name: "release-B", NodeTokenHash: "release-hash-B", Hostname: "before", Enabled: true}
+	for _, value := range []any{&f.a, &f.b} {
+		if err := gdb.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.ia = model.Inbound{NodeID: f.a.ID, CoreType: proto.CoreXray, Tag: "release-inbound-A", Remark: "A", Port: 11001, Protocol: proto.ProtocolVLESS, Enable: true, Up: 7, Down: 8}
+	f.ib = model.Inbound{NodeID: f.b.ID, CoreType: proto.CoreXray, Tag: "release-inbound-B", Remark: "B", Port: 11002, Protocol: proto.ProtocolVLESS, Enable: true}
+	f.shared = model.Client{Email: "release-shared", SubID: "release-sub-shared", UUID: "release-uuid-shared", Password: "release-password", Enable: true, TotalBytes: 1000, Up: 1, Down: 2}
+	f.onlyB = model.Client{Email: "release-only-B", SubID: "release-sub-B", UUID: "release-uuid-B", Password: "release-password", Enable: true, TotalBytes: 100, Up: 10, Down: 5}
+	for _, value := range []any{&f.ia, &f.ib, &f.shared, &f.onlyB} {
+		if err := gdb.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, binding := range []model.ClientInbound{{ClientID: f.shared.ID, InboundID: f.ia.ID}, {ClientID: f.shared.ID, InboundID: f.ib.ID}, {ClientID: f.onlyB.ID, InboundID: f.ib.ID}} {
+		if err := gdb.Create(&binding).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+func releaseCheckClient(t *testing.T, f *releaseCheckFixture, id uint, up, down int64, enabled bool) {
+	t.Helper()
+	var got model.Client
+	if err := f.db.First(&got, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Up != up || got.Down != down || got.Enable != enabled {
+		t.Fatalf("client %d = up:%d down:%d enabled:%v; want %d/%d/%v", id, got.Up, got.Down, got.Enable, up, down, enabled)
+	}
+}
+
+func TestReleaseCheckSEC002BindingAndAggregation(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	affected, err := f.ns.HandleAgentReport(f.a.ID, proto.AgentReport{UserTraffic: map[string]proto.TrafficCounter{
+		f.onlyB.Email: {Up: 95}, f.shared.Email: {Up: 3, Down: 4}, "unknown-client": {Up: 10},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(affected) != 0 {
+		t.Fatalf("unexpected affected nodes: %v", affected)
+	}
+	releaseCheckClient(t, f, f.onlyB.ID, 10, 5, true)
+	releaseCheckClient(t, f, f.shared.ID, 4, 6, true)
+	var b model.Node
+	if err := f.db.First(&b, f.b.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if b.ConfigDirty {
+		t.Fatal("unauthorized report marked B dirty")
+	}
+	if _, err := f.ns.HandleAgentReport(f.b.ID, proto.AgentReport{UserTraffic: map[string]proto.TrafficCounter{f.shared.Email: {Up: 5, Down: 6}}}); err != nil {
+		t.Fatal(err)
+	}
+	releaseCheckClient(t, f, f.shared.ID, 9, 12, true)
+}
+
+func TestReleaseCheckSEC002BoundQuotaMarksAllBoundNodes(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	if err := f.db.Model(&f.shared).Update("total_bytes", 10).Error; err != nil {
+		t.Fatal(err)
+	}
+	affected, err := f.ns.HandleAgentReport(f.a.ID, proto.AgentReport{UserTraffic: map[string]proto.TrafficCounter{f.shared.Email: {Up: 8}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseCheckClient(t, f, f.shared.ID, 9, 2, false)
+	seen := map[uint]bool{}
+	for _, id := range affected {
+		seen[id] = true
+	}
+	if len(seen) != 2 || !seen[f.a.ID] || !seen[f.b.ID] {
+		t.Fatalf("affected nodes = %v, want A and B", affected)
+	}
+	for _, id := range []uint{f.a.ID, f.b.ID} {
+		var node model.Node
+		if err := f.db.First(&node, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !node.ConfigDirty {
+			t.Fatalf("bound node %d not dirty", id)
+		}
+	}
+}
+
+func TestReleaseCheckSEC002NegativeReportIsAtomic(t *testing.T) {
+	for _, kind := range []string{"client-up", "client-down", "inbound-up", "inbound-down"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newReleaseCheckFixture(t)
+			rep := proto.AgentReport{System: proto.SystemMetrics{Hostname: "changed"}, UserTraffic: map[string]proto.TrafficCounter{f.shared.Email: {Up: 5}}, InboundTraffic: map[string]proto.TrafficCounter{f.ia.Tag: {Up: 1}}}
+			switch kind {
+			case "client-up":
+				rep.UserTraffic[f.onlyB.Email] = proto.TrafficCounter{Up: -1}
+			case "client-down":
+				rep.UserTraffic[f.shared.Email] = proto.TrafficCounter{Down: -1}
+			case "inbound-up":
+				rep.InboundTraffic[f.ia.Tag] = proto.TrafficCounter{Up: -1}
+			case "inbound-down":
+				rep.InboundTraffic[f.ia.Tag] = proto.TrafficCounter{Down: -1}
+			}
+			if _, err := f.ns.HandleAgentReport(f.a.ID, rep); err == nil {
+				t.Fatal("negative delta accepted")
+			}
+			releaseCheckClient(t, f, f.shared.ID, 1, 2, true)
+			releaseCheckClient(t, f, f.onlyB.ID, 10, 5, true)
+			var a model.Node
+			if err := f.db.First(&a, f.a.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if a.Hostname != "before" {
+				t.Fatal("negative report partially updated node")
+			}
+			var ia model.Inbound
+			if err := f.db.First(&ia, f.ia.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if ia.Up != 7 || ia.Down != 8 {
+				t.Fatal("negative report partially updated inbound")
+			}
+		})
+	}
+}
+
+func TestReleaseCheckSEC002OverflowRollsBackTransaction(t *testing.T) {
+	for _, kind := range []string{"client-up", "client-down", "client-total", "inbound-up", "inbound-down"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newReleaseCheckFixture(t)
+			clientUp, clientDown := int64(1), int64(2)
+			inboundUp, inboundDown := int64(7), int64(8)
+			rep := proto.AgentReport{System: proto.SystemMetrics{Hostname: "changed"}, Cores: []proto.CoreStatus{{CoreType: proto.CoreXray, Installed: true}}, UserTraffic: map[string]proto.TrafficCounter{f.shared.Email: {Up: 1}}, InboundTraffic: map[string]proto.TrafficCounter{f.ia.Tag: {Up: 1}}}
+			switch kind {
+			case "client-up":
+				clientUp, clientDown = maxTrafficValue-1, 0
+				rep.UserTraffic[f.shared.Email] = proto.TrafficCounter{Up: 2}
+			case "client-down":
+				clientUp, clientDown = 0, maxTrafficValue-1
+				rep.UserTraffic[f.shared.Email] = proto.TrafficCounter{Down: 2}
+			case "client-total":
+				clientUp, clientDown = maxTrafficValue-1, 0
+				rep.UserTraffic[f.shared.Email] = proto.TrafficCounter{Down: 2}
+			case "inbound-up":
+				inboundUp = maxTrafficValue - 1
+				rep.InboundTraffic[f.ia.Tag] = proto.TrafficCounter{Up: 2}
+			case "inbound-down":
+				inboundDown = maxTrafficValue - 1
+				rep.InboundTraffic[f.ia.Tag] = proto.TrafficCounter{Down: 2}
+			}
+			if err := f.db.Model(&f.shared).Updates(map[string]any{"up": clientUp, "down": clientDown}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Model(&f.ia).Updates(map[string]any{"up": inboundUp, "down": inboundDown}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.ns.HandleAgentReport(f.a.ID, rep); err == nil {
+				t.Fatal("overflow accepted")
+			}
+			releaseCheckClient(t, f, f.shared.ID, clientUp, clientDown, true)
+			var ia model.Inbound
+			if err := f.db.First(&ia, f.ia.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if ia.Up != inboundUp || ia.Down != inboundDown {
+				t.Fatal("overflow report partially updated inbound")
+			}
+			var a model.Node
+			if err := f.db.First(&a, f.a.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if a.Hostname != "before" || a.ConfigDirty {
+				t.Fatal("overflow report partially updated node")
+			}
+			var count int64
+			if err := f.db.Model(&model.NodeCore{}).Where("node_id = ?", f.a.ID).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatal("overflow report retained core-status update")
+			}
+		})
+	}
+}
+
+func TestReleaseCheckMasterXrayChecksumFetch(t *testing.T) {
+	valid := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{"not-found", 404, "not found", true},
+		{"missing-sha256", 200, "SHA2-512= " + strings.Repeat("a", 128), true},
+		{"invalid-sha256", 200, "SHA2-256= " + strings.Repeat("z", 64), true},
+		{"valid-sha256", 200, "SHA2-256= " + valid, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); fmt.Fprint(w, tc.body) }))
+			defer srv.Close()
+			svc := &CoreService{httpClient: srv.Client()}
+			got, err := svc.fetchXrayDGST(context.Background(), srv.URL)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checksum=%q error=%v; wantErr=%v", got, err, tc.wantErr)
+			}
+			if !tc.wantErr && got != valid {
+				t.Fatalf("checksum=%q, want %q", got, valid)
+			}
+		})
+	}
+}
+
+// These acceptance checks also probe whether explicitly disabled creations stay disabled.
+func TestReleaseCheckCreateDisabledClientStaysDisabled(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	disabled := false
+	client, err := NewClientService(f.db, nil).CreateClient(context.Background(), ClientInput{Email: "release-disabled-client", Enable: &disabled, InboundIDs: []uint{f.ia.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Enable {
+		t.Fatal("explicitly disabled client was created enabled")
+	}
+	releaseCheckClient(t, f, client.ID, 0, 0, false)
+}
+
+func TestReleaseCheckCreateDisabledInboundStaysDisabled(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	if err := f.db.Create(&model.NodeCore{NodeID: f.a.ID, CoreType: proto.CoreXray, Installed: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	inbound, err := NewInboundService(f.db, nil).CreateInbound(context.Background(), InboundInput{NodeID: f.a.ID, CoreType: proto.CoreXray, Protocol: proto.ProtocolVLESS, Port: 12001, Enable: &disabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inbound.Enable {
+		t.Fatal("explicitly disabled inbound was created enabled")
+	}
+}
+
+// Simulate a normal report arriving after UpdateClient has read a client and before
+// its SQL write. The report must not be erased by an unrelated administrator edit.
+func TestReleaseCheckAdminEditPreservesReportedTraffic(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	fired := false
+	if err := f.db.Callback().Update().Before("gorm:update").Register("releasecheck:interleaved-report", func(tx *gorm.DB) {
+		if fired || tx.Statement.Table != "clients" {
+			return
+		}
+		fired = true
+		_, err := f.ns.HandleAgentReport(f.a.ID, proto.AgentReport{UserTraffic: map[string]proto.TrafficCounter{f.shared.Email: {Up: 1000}}})
+		if err != nil {
+			tx.AddError(fmt.Errorf("interleaved report failed: %w", err))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewClientService(f.db, nil).UpdateClient(context.Background(), f.shared.ID, ClientInput{TotalBytes: f.shared.TotalBytes, Comment: "unrelated edit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fired {
+		t.Fatal("interleaved report was not exercised")
+	}
+	releaseCheckClient(t, f, f.shared.ID, 1001, 2, false)
+}
+
+func TestReleaseCheckMultiplePendingNodesCanBeCreated(t *testing.T) {
+	f := newReleaseCheckFixture(t)
+	for _, name := range []string{"release-pending-1", "release-pending-2"} {
+		if _, err := f.ns.CreateNode(CreateNodeInput{Name: name}); err != nil {
+			t.Fatalf("creating pending node %q: %v", name, err)
+		}
+	}
+}

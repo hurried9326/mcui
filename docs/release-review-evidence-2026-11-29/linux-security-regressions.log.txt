@@ -1,0 +1,67 @@
+=== RUN   TestReleaseCheckSEC002BindingAndAggregation
+--- PASS: TestReleaseCheckSEC002BindingAndAggregation (0.12s)
+=== RUN   TestReleaseCheckSEC002BoundQuotaMarksAllBoundNodes
+--- PASS: TestReleaseCheckSEC002BoundQuotaMarksAllBoundNodes (0.10s)
+=== RUN   TestReleaseCheckSEC002NegativeReportIsAtomic
+=== RUN   TestReleaseCheckSEC002NegativeReportIsAtomic/client-up
+=== RUN   TestReleaseCheckSEC002NegativeReportIsAtomic/client-down
+=== RUN   TestReleaseCheckSEC002NegativeReportIsAtomic/inbound-up
+=== RUN   TestReleaseCheckSEC002NegativeReportIsAtomic/inbound-down
+--- PASS: TestReleaseCheckSEC002NegativeReportIsAtomic (0.38s)
+    --- PASS: TestReleaseCheckSEC002NegativeReportIsAtomic/client-up (0.09s)
+    --- PASS: TestReleaseCheckSEC002NegativeReportIsAtomic/client-down (0.10s)
+    --- PASS: TestReleaseCheckSEC002NegativeReportIsAtomic/inbound-up (0.08s)
+    --- PASS: TestReleaseCheckSEC002NegativeReportIsAtomic/inbound-down (0.10s)
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction/client-up
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction/client-down
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction/client-total
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction/inbound-up
+=== RUN   TestReleaseCheckSEC002OverflowRollsBackTransaction/inbound-down
+--- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction (0.49s)
+    --- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction/client-up (0.10s)
+    --- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction/client-down (0.10s)
+    --- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction/client-total (0.10s)
+    --- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction/inbound-up (0.10s)
+    --- PASS: TestReleaseCheckSEC002OverflowRollsBackTransaction/inbound-down (0.09s)
+=== RUN   TestReleaseCheckMasterXrayChecksumFetch
+=== RUN   TestReleaseCheckMasterXrayChecksumFetch/not-found
+=== RUN   TestReleaseCheckMasterXrayChecksumFetch/missing-sha256
+=== RUN   TestReleaseCheckMasterXrayChecksumFetch/invalid-sha256
+=== RUN   TestReleaseCheckMasterXrayChecksumFetch/valid-sha256
+--- PASS: TestReleaseCheckMasterXrayChecksumFetch (0.01s)
+    --- PASS: TestReleaseCheckMasterXrayChecksumFetch/not-found (0.00s)
+    --- PASS: TestReleaseCheckMasterXrayChecksumFetch/missing-sha256 (0.00s)
+    --- PASS: TestReleaseCheckMasterXrayChecksumFetch/invalid-sha256 (0.00s)
+    --- PASS: TestReleaseCheckMasterXrayChecksumFetch/valid-sha256 (0.00s)
+=== RUN   TestReleaseCheckCreateDisabledClientStaysDisabled
+    releasecheck_security_test.go:269: explicitly disabled client was created enabled
+--- FAIL: TestReleaseCheckCreateDisabledClientStaysDisabled (0.10s)
+=== RUN   TestReleaseCheckCreateDisabledInboundStaysDisabled
+    releasecheck_security_test.go:285: explicitly disabled inbound was created enabled
+--- FAIL: TestReleaseCheckCreateDisabledInboundStaysDisabled (0.09s)
+=== RUN   TestReleaseCheckAdminEditPreservesReportedTraffic
+    releasecheck_security_test.go:313: client 1 = up:1 down:2 enabled:true; want 1001/2/false
+--- FAIL: TestReleaseCheckAdminEditPreservesReportedTraffic (0.10s)
+=== RUN   TestReleaseCheckMultiplePendingNodesCanBeCreated
+    releasecheck_security_test.go:320: creating pending node "release-pending-2": create node: constraint failed: UNIQUE constraint failed: nodes.node_token_hash (2067)
+--- FAIL: TestReleaseCheckMultiplePendingNodesCanBeCreated (0.08s)
+FAIL
+FAIL	github.com/hurried9326/mcui/internal/master/service	1.509s
+=== RUN   TestReleaseSecurityEmptyStateSurvivesRestart
+--- PASS: TestReleaseSecurityEmptyStateSurvivesRestart (3.50s)
+=== RUN   TestReleaseSecurityBlockRejectsOldConfigAndLKG
+--- PASS: TestReleaseSecurityBlockRejectsOldConfigAndLKG (1.08s)
+=== RUN   TestReleaseSecurityMatchingBlockCanRecoverCommittedLKG
+--- PASS: TestReleaseSecurityMatchingBlockCanRecoverCommittedLKG (1.43s)
+=== RUN   TestReleaseSecurityArchiveDigestIsMandatory
+--- PASS: TestReleaseSecurityArchiveDigestIsMandatory (0.01s)
+=== RUN   TestReleaseSecurityPreflightFailureDoesNotKeepRevokedCredential
+    releasecheck_security_test.go:319: revoked credential remains accepted by the old running subprocess after rejected replacement configuration
+--- FAIL: TestReleaseSecurityPreflightFailureDoesNotKeepRevokedCredential (2.48s)
+=== RUN   TestReleaseSecurityRealXrayBlocksPrivateDomain
+    releasecheck_security_test.go:330: set MCUI_TEST_XRAY_BINARY for the real, loopback-only routing regression
+--- SKIP: TestReleaseSecurityRealXrayBlocksPrivateDomain (0.00s)
+FAIL
+FAIL	github.com/hurried9326/mcui/internal/agent/core/xray	8.527s
+FAIL

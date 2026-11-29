@@ -17,14 +17,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
+	"github.com/hashicorp/yamux"
 	"github.com/hurried9326/mcui/internal/agent/api"
 	"github.com/hurried9326/mcui/internal/agent/config"
 	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/internal/agent/sysinfo"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"github.com/hurried9326/mcui/pkg/wsconn"
-	"github.com/gorilla/websocket"
-	"github.com/hashicorp/yamux"
 )
 
 // AgentVersion is set from the release tag at build time.

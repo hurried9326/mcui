@@ -1,0 +1,21 @@
+?   	github.com/hurried9326/mcui/cmd/agent	[no test files]
+?   	github.com/hurried9326/mcui/cmd/master	[no test files]
+?   	github.com/hurried9326/mcui/internal/agent/api	[no test files]
+?   	github.com/hurried9326/mcui/internal/agent/config	[no test files]
+?   	github.com/hurried9326/mcui/internal/agent/core	[no test files]
+ok  	github.com/hurried9326/mcui/internal/agent/core/mita	1.025s
+ok  	github.com/hurried9326/mcui/internal/agent/core/xray	1.031s
+ok  	github.com/hurried9326/mcui/internal/agent/sysinfo	1.024s
+ok  	github.com/hurried9326/mcui/internal/agent/tunnel	1.020s
+ok  	github.com/hurried9326/mcui/internal/master/db	4.172s
+?   	github.com/hurried9326/mcui/internal/master/dist	[no test files]
+?   	github.com/hurried9326/mcui/internal/master/hub	[no test files]
+?   	github.com/hurried9326/mcui/internal/master/model	[no test files]
+ok  	github.com/hurried9326/mcui/internal/master/server	17.910s
+ok  	github.com/hurried9326/mcui/internal/master/service	2.478s
+ok  	github.com/hurried9326/mcui/internal/master/sub	2.495s
+ok  	github.com/hurried9326/mcui/internal/master/tunnel	1.886s
+?   	github.com/hurried9326/mcui/pkg/crypto	[no test files]
+?   	github.com/hurried9326/mcui/pkg/mieru	[no test files]
+?   	github.com/hurried9326/mcui/pkg/proto	[no test files]
+?   	github.com/hurried9326/mcui/pkg/wsconn	[no test files]

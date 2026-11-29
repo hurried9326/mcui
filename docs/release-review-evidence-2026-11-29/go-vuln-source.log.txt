@@ -1,0 +1,1008 @@
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6859
+    HTTP/1 server crash due to MaxBytesReader header race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6859
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.11
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #4: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.Header.Del
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #6: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #7: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #8: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #9: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #10: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #11: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #12: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #13: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #14: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #15: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #16: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #17: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #18: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #19: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #20: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #21: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #22: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #23: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #24: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #25: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #26: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #27: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.checkConnErrorWriter.Write
+      #28: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.chunkWriter.Write
+      #29: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #30: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #31: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #32: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #33: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #34: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #35: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #36: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #37: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #38: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #39: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #40: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #41: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.persistConnWriter.Write
+      #42: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #43: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #44: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #45: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #47: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #48: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #49: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #2: GO-2026-6809
+    Distrust compromised intermediate certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-6809
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.10
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Vulnerability #3: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #3: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #6: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #7: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #8: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #9: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #10: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #11: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #12: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #13: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #14: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #15: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #16: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #17: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #18: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #19: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #20: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #21: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #22: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #23: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #24: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #25: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #26: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #27: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #28: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #29: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #30: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #31: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #32: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #33: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #34: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #35: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #36: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #37: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #38: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #39: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #40: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #41: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #42: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #43: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #44: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #45: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #47: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #48: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #49: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #50: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #51: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #52: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #53: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #54: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #55: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #56: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #57: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #58: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #59: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #60: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #61: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #62: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #63: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #64: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #65: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #66: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #67: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #68: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #69: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #70: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #71: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #72: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #73: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #74: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #75: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #76: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #77: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #78: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #79: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #80: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #81: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #82: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #83: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #84: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #85: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #86: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #87: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #88: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #89: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #90: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #91: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #92: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #93: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #94: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #95: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #96: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #97: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #98: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #99: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #100: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #101: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #102: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #103: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #104: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #105: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #106: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #107: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #108: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #109: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #110: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #111: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #112: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #113: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #114: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #115: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #116: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #117: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #118: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #119: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #120: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #121: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #122: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #123: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #124: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #125: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #126: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #127: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #128: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #129: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #130: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #131: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #132: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #133: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #134: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #135: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #136: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #137: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #138: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #139: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #140: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #141: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #142: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #143: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #144: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #145: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #146: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #147: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+      #148: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #4: GO-2026-6613
+    HTTP/1 server connection desynchronization after 2xx CONNECT response in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6613
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #4: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.Header.Del
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #6: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #7: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #8: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #9: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #10: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #11: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #12: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #13: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #14: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #15: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #16: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #17: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #18: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #19: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #20: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #21: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #22: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #23: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #24: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #25: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #26: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #27: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.checkConnErrorWriter.Write
+      #28: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.chunkWriter.Write
+      #29: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #30: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #31: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #32: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #33: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #34: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #35: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #36: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #37: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #38: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #39: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #40: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #41: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close, which eventually calls http.persistConnWriter.Write
+      #42: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #43: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #44: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #45: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #47: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #48: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #49: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #5: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #3: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #6: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #7: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #8: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #9: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #10: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #11: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #12: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #13: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #14: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #15: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #16: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #17: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #18: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #19: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #20: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #21: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #22: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #23: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #24: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #25: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #26: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #27: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #28: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #29: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #30: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #31: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #32: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #33: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #34: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #35: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #36: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #37: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #38: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #39: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #40: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #41: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #42: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #43: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #44: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #45: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #47: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #48: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #49: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #50: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #51: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #52: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #53: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #54: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #55: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #56: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #57: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #58: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #59: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #60: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #61: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #62: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #63: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #64: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #65: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #66: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #67: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #68: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #69: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #70: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #71: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #72: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #73: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #74: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #75: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #76: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #77: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #78: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #79: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #80: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #81: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #82: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #83: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #84: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #85: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #86: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #87: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #88: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #89: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #90: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #91: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #92: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #93: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #94: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #95: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #96: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #97: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #98: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #99: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #100: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #101: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #102: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #103: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #104: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #105: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #106: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #107: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #108: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #109: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #110: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #111: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #112: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #113: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #114: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #115: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #116: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #117: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #118: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #119: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #120: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #121: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #122: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #123: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #124: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #125: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #126: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #127: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #128: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #129: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #130: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #131: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #132: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #133: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #134: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #135: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #136: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #137: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #138: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #139: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #140: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #141: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #142: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #143: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #144: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #145: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #146: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #147: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+      #148: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #6: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #3: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #6: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #7: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #8: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #9: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #10: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #11: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #12: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #13: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #14: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #15: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #16: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #17: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #18: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #19: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #20: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #21: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #22: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #23: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #24: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #25: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #26: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #27: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #28: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #29: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #30: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #31: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #32: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #33: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #34: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #35: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #36: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #37: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #38: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #39: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #40: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #41: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #42: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #43: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #44: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #45: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #47: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #48: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #49: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #50: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #51: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #52: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #53: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #54: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #55: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #56: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #57: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #58: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #59: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #60: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #61: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #62: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #63: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #64: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #65: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #66: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #67: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #68: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #69: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #70: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #71: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #72: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #73: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #74: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #75: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #76: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #77: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #78: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #79: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #80: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #81: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #82: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #83: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #84: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #85: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #86: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #87: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #88: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #89: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #90: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #91: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #92: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #93: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #94: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #95: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #96: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #97: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #98: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #99: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #100: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #101: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #102: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #103: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #104: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #105: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #106: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #107: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #108: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #109: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #110: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #111: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #112: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #113: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #114: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #115: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #116: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #117: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #118: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #119: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #120: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #121: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #122: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #123: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #124: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #125: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #126: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #127: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #128: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #129: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #130: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #131: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #132: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #133: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #134: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #135: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #136: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #137: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #138: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #139: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #140: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #141: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #142: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #143: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #144: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #145: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #146: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #147: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+      #148: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #7: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #2: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+
+Vulnerability #8: GO-2026-6609
+    Lack of limit on size of parsed Range headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6609
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/master/server/server.go:989:18: server.Server.handleDownloadAgentBinary calls http.ServeFile
+      #2: internal/master/server/server.go:1021:25: server.spaHandler calls http.fileHandler.ServeHTTP
+
+Vulnerability #9: GO-2026-6608
+    Memory limit bypass when parsing MIME headers in net/textproto,
+    mime/multipart
+  More info: https://pkg.go.dev/vuln/GO-2026-6608
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.9
+    Example traces found:
+      #1: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #10: GO-2026-6607
+    Reject malformed ECH outer extension references in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6607
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.9
+    Example traces found:
+      #1: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which calls tls.Conn.Read
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls tls.Conn.Write
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #11: GO-2026-6605
+    HTTP/1 client connection desynchronization after CONNECT rejection in
+    net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6605
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+
+Vulnerability #12: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.9
+    Example traces found:
+      #1: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #2: internal/agent/sysinfo/collector.go:15:2: sysinfo.init calls cpu.init, which eventually calls http.CanonicalHeaderKey
+      #3: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+      #5: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #6: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.Error
+      #7: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #8: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.Header.Get
+      #9: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #10: internal/master/service/core_service.go:84:16: service.CoreService.ListAvailableVersions calls http.Header.Set
+      #11: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #12: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext
+      #13: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #14: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ProxyFromEnvironment
+      #15: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #16: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.ReadResponse
+      #17: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #18: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.AddCookie
+      #19: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #20: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Request.Write
+      #21: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #22: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which calls http.Response.Cookies
+      #23: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #24: internal/master/server/server.go:202:12: server.Server.Handler calls http.ServeMux.Handle
+      #25: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #26: internal/master/server/server.go:148:16: server.Server.Handler calls http.ServeMux.HandleFunc
+      #27: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #28: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #29: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #30: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #31: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #32: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+      #33: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #34: cmd/master/main.go:57:23: master.main calls http.Server.Shutdown
+      #35: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #36: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.body.Close
+      #37: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #38: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.body.Read
+      #39: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #40: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.bodyEOFSignal.Close
+      #41: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #42: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.bodyEOFSignal.Read
+      #43: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #44: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bodyLocked.Read
+      #45: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #46: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.bufioFlushWriter.Write
+      #47: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #48: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.cancelTimerBody.Close
+      #49: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #50: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.cancelTimerBody.Read
+      #51: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #52: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.checkConnErrorWriter.Write
+      #53: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #54: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.chunkWriter.Write
+      #55: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #56: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.connReader.Read
+      #57: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #58: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.expectContinueReader.Close
+      #59: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #60: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.expectContinueReader.Read
+      #61: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #62: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.gzipReader.Close
+      #63: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #64: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.gzipReader.Read
+      #65: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #66: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2ConnectionError.Error
+      #67: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #68: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2ErrCode.String
+      #69: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #70: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameHeader.String
+      #71: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #72: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameType.String
+      #73: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #74: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2FrameWriteRequest.String
+      #75: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #76: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2GoAwayError.Error
+      #77: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #78: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2Setting.String
+      #79: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #80: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2SettingID.String
+      #81: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #82: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2StreamError.Error
+      #83: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #84: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2bufferedWriterTimeoutWriter.Write
+      #85: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #86: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2chunkWriter.Write
+      #87: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #88: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2connError.Error
+      #89: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #90: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2duplicatePseudoHeaderError.Error
+      #91: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #92: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2gzipReader.Close
+      #93: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #94: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2gzipReader.Read
+      #95: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #96: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldNameError.Error
+      #97: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #98: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2headerFieldValueError.Error
+      #99: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #100: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.http2pseudoHeaderError.Error
+      #101: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #102: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.http2requestBody.Close
+      #103: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #104: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.http2requestBody.Read
+      #105: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #106: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.Write
+      #107: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #108: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.http2responseWriter.WriteString
+      #109: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #110: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.http2stickyErrWriter.Write
+      #111: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #112: internal/agent/core/mita/driver.go:113:2: mita.Driver.Install calls http.http2transportResponseBody.Close
+      #113: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #114: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.http2transportResponseBody.Read
+      #115: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #116: internal/agent/core/xray/driver.go:644:27: xray.Driver.CollectTraffic calls fmt.Sprintf, which eventually calls http.http2writeData.String
+      #117: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #118: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close, which calls http.loggingConn.Close
+      #119: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #120: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.loggingConn.Read
+      #121: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #122: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.loggingConn.Write
+      #123: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #124: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.maxBytesReader.Read
+      #125: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #126: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next, which eventually calls http.onceCloseListener.Close
+      #127: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #128: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConn.Read
+      #129: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #130: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.persistConnWriter.ReadFrom
+      #131: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #132: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which eventually calls http.persistConnWriter.Write
+      #133: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #134: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader, which eventually calls http.readTrackingBody.Close
+      #135: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #136: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read, which calls http.readTrackingBody.Read
+      #137: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #138: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read
+      #139: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #140: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls http.response.Hijack
+      #141: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #142: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.ReadFrom
+      #143: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #144: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.Write
+      #145: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #146: internal/agent/core/mita/driver.go:189:17: mita.Driver.Install calls io.Copy, which eventually calls http.response.WriteString
+      #147: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+      #148: internal/agent/core/xray/driver.go:140:25: xray.Install calls http.transportReadFromServerError.Error
+
+Vulnerability #13: GO-2026-6278
+    Gorilla WebSocket Uses Cryptographically Weak PRNG for WebSocket Mask Key in
+    github.com/gorilla/websocket
+  More info: https://pkg.go.dev/vuln/GO-2026-6278
+  Module: github.com/gorilla/websocket
+    Found in: github.com/gorilla/websocket@v1.5.3
+    Fixed in: github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4
+    Example traces found:
+      #1: internal/master/tunnel/manager.go:92:15: tunnel.Manager.AcceptWebSocket calls websocket.Conn.Close
+      #2: pkg/wsconn/wsconn.go:31:38: wsconn.Conn.Read calls websocket.Conn.NextReader
+      #3: internal/master/hub/hub.go:46:36: hub.ServeWS calls websocket.Conn.ReadMessage
+      #4: internal/master/hub/hub.go:61:30: hub.Hub.Broadcast calls websocket.Conn.WriteMessage
+      #5: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext
+      #6: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade
+      #7: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.flateReadWrapper.Read
+      #8: pkg/wsconn/wsconn.go:40:26: wsconn.Conn.Read calls websocket.messageReader.Read
+
+Vulnerability #14: GO-2026-6218
+    Avoid quadratic complexity in resolvePath in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-6218
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.6
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls url.URL.Parse
+
+Vulnerability #15: GO-2026-6090
+    Limit handshake messages we are willing to accept post-handshake in
+    crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-6090
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.6
+    Example traces found:
+      #1: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which calls tls.Conn.Read
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls tls.Conn.Write
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #16: GO-2026-6089
+    Apply ReadHeaderTimeout when doing unencrypted HTTP/2 check in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6089
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe
+      #2: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS
+      #3: internal/master/tunnel/manager.go:147:16: tunnel.AcceptWebSocket calls http.Server.Serve
+
+Vulnerability #17: GO-2026-5972
+    Enforce maximum recursion depth in encoding/asn1
+  More info: https://pkg.go.dev/vuln/GO-2026-5972
+  Standard library
+    Found in: encoding/asn1@go1.26
+    Fixed in: encoding/asn1@go1.26.6
+    Example traces found:
+      #1: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS, which eventually calls asn1.Unmarshal
+
+Vulnerability #18: GO-2026-5856
+    Invoking Encrypted Client Hello privacy leak in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-5856
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.5
+    Example traces found:
+      #1: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which calls tls.Conn.Read
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls tls.Conn.Write
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #19: GO-2026-5039
+    Arbitrary inputs are included in errors without any escaping in
+    net/textproto
+  More info: https://pkg.go.dev/vuln/GO-2026-5039
+  Standard library
+    Found in: net/textproto@go1.26
+    Fixed in: net/textproto@go1.26.4
+    Example traces found:
+      #1: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which eventually calls textproto.Reader.ReadMIMEHeader
+
+Vulnerability #20: GO-2026-5037
+    Inefficient candidate hostname parsing in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-5037
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.4
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+      #2: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which eventually calls x509.Certificate.VerifyHostname
+      #3: internal/agent/core/mita/driver.go:97:29: mita.Install calls errors.joinError.Error, which calls x509.HostnameError.Error
+
+Vulnerability #21: GO-2026-5026
+    Invoking failure to reject ASCII-only Punycode-encoded labels in
+    golang.org/x/net/idna
+  More info: https://pkg.go.dev/vuln/GO-2026-5026
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.6
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+
+Vulnerability #22: GO-2026-4971
+    Panic in Dial and LookupPort when handling NUL byte on Windows in net
+  More info: https://pkg.go.dev/vuln/GO-2026-4971
+  Standard library
+    Found in: net@go1.26
+    Fixed in: net@go1.26.3
+    Example traces found:
+      #1: internal/agent/tunnel/client.go:162:37: tunnel.Client.connectOnce calls websocket.Dialer.DialContext, which eventually calls net.Dialer.DialContext
+      #2: cmd/master/main.go:62:34: master.main calls http.Server.ListenAndServeTLS, which calls net.Listen
+
+Vulnerability #23: GO-2026-4947
+    Unexpected work during chain building in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4947
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Vulnerability #24: GO-2026-4946
+    Inefficient policy validation in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4946
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Vulnerability #25: GO-2026-4918
+    Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in
+    net/http/internal/http2 in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4918
+  Standard library
+    Found in: net/http@go1.26
+    Fixed in: net/http@go1.26.3
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do
+
+Vulnerability #26: GO-2026-4870
+    Unauthenticated TLS 1.3 KeyUpdate record can cause persistent connection
+    retention and DoS in crypto/tls
+  More info: https://pkg.go.dev/vuln/GO-2026-4870
+  Standard library
+    Found in: crypto/tls@go1.26
+    Fixed in: crypto/tls@go1.26.2
+    Example traces found:
+      #1: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe, which eventually calls tls.Conn.HandshakeContext
+      #2: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which calls tls.Conn.Read
+      #3: internal/master/tunnel/manager.go:80:31: tunnel.Manager.AcceptWebSocket calls websocket.Upgrader.Upgrade, which calls tls.Conn.Write
+      #4: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls tls.Dialer.DialContext
+
+Vulnerability #27: GO-2026-4869
+    Unbounded allocation for old GNU sparse in archive/tar
+  More info: https://pkg.go.dev/vuln/GO-2026-4869
+  Standard library
+    Found in: archive/tar@go1.26
+    Fixed in: archive/tar@go1.26.2
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:170:23: mita.Driver.Install calls tar.Reader.Next
+
+Vulnerability #28: GO-2026-4866
+    Case-sensitive excludedSubtrees name constraints cause Auth Bypass in
+    crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4866
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.2
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Vulnerability #29: GO-2026-4601
+    Incorrect parsing of IPv6 host literals in net/url
+  More info: https://pkg.go.dev/vuln/GO-2026-4601
+  Standard library
+    Found in: net/url@go1.26
+    Fixed in: net/url@go1.26.1
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:105:44: mita.Driver.Install calls http.NewRequestWithContext, which calls url.Parse
+      #2: cmd/master/main.go:64:31: master.main calls http.Server.ListenAndServe, which eventually calls url.ParseRequestURI
+      #3: internal/agent/core/mita/driver.go:109:58: mita.Driver.Install calls http.Client.Do, which eventually calls url.URL.Parse
+
+Vulnerability #30: GO-2026-4600
+    Panic in name constraint checking for malformed certificates in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4600
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Vulnerability #31: GO-2026-4599
+    Incorrect enforcement of email constraints in crypto/x509
+  More info: https://pkg.go.dev/vuln/GO-2026-4599
+  Standard library
+    Found in: crypto/x509@go1.26
+    Fixed in: crypto/x509@go1.26.1
+    Example traces found:
+      #1: internal/agent/core/mita/driver.go:126:25: mita.Driver.Install calls http.readWriteCloserBody.Read, which eventually calls x509.Certificate.Verify
+
+Your code is affected by 31 vulnerabilities from 1 module and the Go standard library.
+This scan also found 7 vulnerabilities in packages you import and 11
+vulnerabilities in modules you require, but your code doesn't appear to call
+these vulnerabilities.
+Use '-show verbose' for more details.

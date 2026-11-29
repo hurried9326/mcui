@@ -1,0 +1,171 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.58kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.4s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#3 resolve docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183 0.1s done
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/library/node:22-alpine
+#4 ...
+
+#5 [internal] load metadata for docker.io/library/alpine:3.22
+#5 DONE 0.5s
+
+#4 [internal] load metadata for docker.io/library/node:22-alpine
+#4 DONE 0.5s
+
+#6 [internal] load metadata for docker.io/library/golang:1.26-alpine
+#6 DONE 0.5s
+
+#7 [internal] load .dockerignore
+#7 transferring context: 211B done
+#7 DONE 0.0s
+
+#8 [internal] load build context
+#8 DONE 0.0s
+
+#9 [frontend-builder 1/7] FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+#9 resolve docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+#9 resolve docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a 0.2s done
+#9 DONE 0.2s
+
+#10 [runtime 1/5] FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+#10 resolve docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f 0.2s done
+#10 DONE 0.2s
+
+#11 [go-builder 1/7] FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+#11 resolve docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab 0.2s done
+#11 DONE 0.2s
+
+#8 [internal] load build context
+#8 transferring context: 5.12kB 0.0s done
+#8 DONE 0.0s
+
+#12 [go-builder 2/7] WORKDIR /src
+#12 CACHED
+
+#13 [frontend-builder 3/7] RUN npm install --global pnpm@10
+#13 CACHED
+
+#14 [frontend-builder 2/7] WORKDIR /src
+#14 CACHED
+
+#15 [go-builder 3/7] COPY go.mod go.sum ./
+#15 CACHED
+
+#16 [frontend-builder 4/7] COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./frontend/
+#16 CACHED
+
+#17 [go-builder 4/7] RUN go mod download
+#17 ...
+
+#18 [frontend-builder 5/7] RUN cd frontend && pnpm install --frozen-lockfile
+#18 1.676 Lockfile is up to date, resolution step is skipped
+#18 1.752 Progress: resolved 1, reused 0, downloaded 0, added 0
+#18 1.869 Packages: +140
+#18 1.869 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+#18 2.488 
+#18 2.488    ╭──────────────────────────────────────────────────────────────────────╮
+#18 2.488    │                                                                      │
+#18 2.488    │                 Update available! 10.34.9 → 12.23.0.                 │
+#18 2.488    │                 Changelog: https://pnpm.io/v/12.23.0                 │
+#18 2.488    │   To update, run: curl -fsSL https://get.pnpm.io/install.sh | sh -   │
+#18 2.488    │                                                                      │
+#18 2.488    ╰──────────────────────────────────────────────────────────────────────╯
+#18 2.488 
+#18 2.755 Progress: resolved 140, reused 0, downloaded 8, added 0
+#18 3.756 Progress: resolved 140, reused 0, downloaded 42, added 12
+#18 4.782 Progress: resolved 140, reused 0, downloaded 84, added 24
+#18 5.785 Progress: resolved 140, reused 0, downloaded 139, added 81
+#18 6.690 Progress: resolved 140, reused 0, downloaded 140, added 140, done
+#18 6.832 .../esbuild@0.25.12/node_modules/esbuild postinstall$ node install.js
+#18 6.977 .../esbuild@0.25.12/node_modules/esbuild postinstall: Done
+#18 7.451 
+#18 7.451 dependencies:
+#18 7.451 + @ant-design/icons 6.3.4
+#18 7.451 + @tanstack/react-query 5.108.4
+#18 7.451 + antd 6.7.2
+#18 7.451 + dayjs 1.11.23
+#18 7.451 + qrcode.react 4.2.0
+#18 7.451 + react 19.3.1
+#18 7.451 + react-dom 19.3.1
+#18 7.451 + react-router-dom 7.18.7
+#18 7.451 
+#18 7.451 devDependencies:
+#18 7.451 + @types/react 19.3.3
+#18 7.451 + @types/react-dom 19.3.0
+#18 7.451 + @vitejs/plugin-react 5.2.0
+#18 7.451 + typescript 5.9.3
+#18 7.451 + vite 6.4.6
+#18 7.451 
+#18 7.518 Done in 7.2s using pnpm v10.34.9
+#18 ...
+
+#17 [go-builder 4/7] RUN go mod download
+#17 DONE 12.2s
+
+#18 [frontend-builder 5/7] RUN cd frontend && pnpm install --frozen-lockfile
+#18 DONE 12.2s
+
+#19 [go-builder 5/7] COPY . .
+#19 ...
+
+#20 [frontend-builder 6/7] COPY frontend/ ./frontend/
+#20 DONE 0.7s
+
+#19 [go-builder 5/7] COPY . .
+#19 DONE 0.7s
+
+#21 [frontend-builder 7/7] RUN mkdir -p internal/master/dist && cd frontend && pnpm run build
+#21 1.066 
+#21 1.066 > mcui-frontend@0.1.0 build /src/frontend
+#21 1.066 > tsc --noEmit && vite build
+#21 1.066 
+#21 9.343 vite v6.4.6 building for production...
+#21 9.474 transforming...
+#21 23.11 ✓ 3209 modules transformed.
+#21 25.23 rendering chunks...
+#21 25.27 computing gzip size...
+#21 25.35 ../internal/master/dist/index.html                     0.44 kB │ gzip:   0.34 kB
+#21 25.35 ../internal/master/dist/assets/index-BcwVZEzN.css      5.81 kB │ gzip:   1.68 kB
+#21 25.35 ../internal/master/dist/assets/index-CGuf8OOL.js   1,531.65 kB │ gzip: 490.95 kB
+#21 25.35 
+#21 25.35 (!) Some chunks are larger than 500 kB after minification. Consider:
+#21 25.35 - Using dynamic import() to code-split the application
+#21 25.35 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+#21 25.35 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+#21 25.35 ✓ built in 15.95s
+#21 DONE 25.6s
+
+#22 [go-builder 6/7] COPY --from=frontend-builder /src/internal/master/dist/ ./internal/master/dist/
+#22 DONE 0.2s
+
+#23 [go-builder 7/7] RUN mkdir -p /out/bin     && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/mcui-master ./cmd/master     && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X github.com/hurried9326/mcui/internal/agent/tunnel.AgentVersion=v1.0.0-check" -o /out/bin/mcui-agent-linux-amd64 ./cmd/agent
+#23 DONE 43.1s
+
+#24 [runtime 2/5] RUN apk add --no-cache ca-certificates tzdata     && addgroup -S -g 10001 mcui     && adduser -S -D -H -u 10001 -G mcui mcui     && mkdir -p /app/bin /data     && chown -R mcui:mcui /data
+#24 CACHED
+
+#25 [runtime 3/5] WORKDIR /app
+#25 CACHED
+
+#26 [runtime 4/5] COPY --from=go-builder /out/mcui-master ./mcui-master
+#26 DONE 0.2s
+
+#27 [runtime 5/5] COPY --from=go-builder /out/bin/ ./bin/
+#27 DONE 0.2s
+
+#28 exporting to oci image format
+#28 exporting layers
+#28 exporting layers 1.4s done
+#28 exporting manifest sha256:ceedefdbad93426c463d50c33d78921f50831bcfc33db5c920a7cbb6171f449b 0.0s done
+#28 exporting config sha256:d19f8517a91bb3960dff14d4032065f23ab248cdd5e775d8a986ae35ade3a1a2 0.0s done
+#28 sending tarball
+#28 sending tarball 0.6s done
+#28 DONE 2.0s

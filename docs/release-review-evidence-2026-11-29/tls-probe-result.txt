@@ -1,0 +1,4 @@
+Command: mcui-master -addr 127.0.0.1:<temporary-port> -db <new-temporary-db> -tls-cert <missing-cert.pem>
+tls-key was omitted.
+Observed: plaintext HTTP GET / returned 200.
+Result: reproduced TLS configuration fail-open; test process stopped.

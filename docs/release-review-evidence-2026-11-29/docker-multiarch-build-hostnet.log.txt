@@ -1,0 +1,100 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.58kB done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.4s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#3 resolve docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183 0.1s done
+#3 CACHED
+
+#4 [linux/arm64 internal] load metadata for docker.io/library/alpine:3.22
+#4 ...
+
+#5 [linux/amd64 internal] load metadata for docker.io/library/alpine:3.22
+#5 DONE 0.5s
+
+#6 [linux/amd64 internal] load metadata for docker.io/library/golang:1.26-alpine
+#6 DONE 0.5s
+
+#7 [linux/amd64 internal] load metadata for docker.io/library/node:22-alpine
+#7 DONE 0.5s
+
+#4 [linux/arm64 internal] load metadata for docker.io/library/alpine:3.22
+#4 DONE 0.5s
+
+#8 [internal] load .dockerignore
+#8 transferring context: 211B done
+#8 DONE 0.0s
+
+#9 [internal] load build context
+#9 DONE 0.0s
+
+#10 [linux/amd64 go-builder 1/7] FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+#10 resolve docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+#10 resolve docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab 0.2s done
+#10 DONE 0.2s
+
+#11 [linux/amd64 frontend-builder 1/7] FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+#11 resolve docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a 0.2s done
+#11 DONE 0.2s
+
+#9 [internal] load build context
+#9 transferring context: 5.12kB 0.0s done
+#9 DONE 0.0s
+
+#12 [linux/amd64 runtime 1/5] FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+#12 resolve docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f 0.2s done
+#12 DONE 0.3s
+
+#13 [linux/arm64 runtime 1/5] FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+#13 CACHED
+
+#14 [linux/amd64 frontend-builder 2/7] WORKDIR /src
+#14 CACHED
+
+#15 [linux/amd64->arm64 go-builder 2/7] WORKDIR /src
+#15 CACHED
+
+#16 [linux/amd64 frontend-builder 3/7] RUN npm install --global pnpm@10
+#16 CACHED
+
+#17 [linux/amd64->arm64 go-builder 3/7] COPY go.mod go.sum ./
+#17 CACHED
+
+#18 [linux/amd64 go-builder 4/7] RUN go mod download
+#18 ...
+
+#19 [linux/arm64 runtime 2/5] RUN apk add --no-cache ca-certificates tzdata     && addgroup -S -g 10001 mcui     && adduser -S -D -H -u 10001 -G mcui mcui     && mkdir -p /app/bin /data     && chown -R mcui:mcui /data
+#19 0.198 exec /bin/sh: exec format error
+#19 ERROR: process "/bin/sh -c apk add --no-cache ca-certificates tzdata     && addgroup -S -g 10001 mcui     && adduser -S -D -H -u 10001 -G mcui mcui     && mkdir -p /app/bin /data     && chown -R mcui:mcui /data" did not complete successfully: exit code: 255
+
+#20 [linux/amd64 frontend-builder 4/7] COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./frontend/
+#20 DONE 0.2s
+
+#21 [linux/amd64->arm64 go-builder 4/7] RUN go mod download
+#21 CANCELED
+
+#22 [linux/amd64 frontend-builder 5/7] RUN cd frontend && pnpm install --frozen-lockfile
+#22 CANCELED
+
+#18 [linux/amd64 go-builder 4/7] RUN go mod download
+#18 CANCELED
+------
+ > [linux/arm64 runtime 2/5] RUN apk add --no-cache ca-certificates tzdata     && addgroup -S -g 10001 mcui     && adduser -S -D -H -u 10001 -G mcui mcui     && mkdir -p /app/bin /data     && chown -R mcui:mcui /data:
+0.198 exec /bin/sh: exec format error
+------
+Dockerfile:32
+--------------------
+  31 |     
+  32 | >>> RUN apk add --no-cache ca-certificates tzdata \
+  33 | >>>     && addgroup -S -g 10001 mcui \
+  34 | >>>     && adduser -S -D -H -u 10001 -G mcui mcui \
+  35 | >>>     && mkdir -p /app/bin /data \
+  36 | >>>     && chown -R mcui:mcui /data
+  37 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c apk add --no-cache ca-certificates tzdata     && addgroup -S -g 10001 mcui     && adduser -S -D -H -u 10001 -G mcui mcui     && mkdir -p /app/bin /data     && chown -R mcui:mcui /data" did not complete successfully: exit code: 255

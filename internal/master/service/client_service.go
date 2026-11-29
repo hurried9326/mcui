@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/google/uuid"
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/pkg/crypto"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 

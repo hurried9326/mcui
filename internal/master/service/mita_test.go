@@ -3,9 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/glebarez/sqlite"
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/pkg/proto"
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"io"
 	"net/http"

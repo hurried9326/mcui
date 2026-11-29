@@ -1,0 +1,16 @@
+=== RUN   TestRenderConfigAggregatesAndRejectsConflicts
+--- PASS: TestRenderConfigAggregatesAndRejectsConflicts (0.00s)
+=== RUN   TestRenderConfigAcceptsMatchingProfilesAndRejectsMixing
+--- PASS: TestRenderConfigAcceptsMatchingProfilesAndRejectsMixing (0.00s)
+=== RUN   TestMitaVersionAtLeast
+--- PASS: TestMitaVersionAtLeast (0.00s)
+=== RUN   TestMetricsAndSafeRollback
+--- PASS: TestMetricsAndSafeRollback (0.00s)
+=== RUN   TestTrafficDeltaHandlesReset
+--- PASS: TestTrafficDeltaHandlesReset (0.00s)
+=== RUN   TestMetricsSnapshotReplacesPreviousFile
+--- PASS: TestMetricsSnapshotReplacesPreviousFile (0.00s)
+=== RUN   TestApplyStateWithRealMita
+--- PASS: TestApplyStateWithRealMita (0.16s)
+PASS
+ok  	github.com/hurried9326/mcui/internal/agent/core/mita	1.190s

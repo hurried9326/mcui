@@ -1,0 +1,22 @@
+=== RUN   TestSS2022Configuration
+=== RUN   TestSS2022Configuration/2022-blake3-aes-128-gcm
+=== RUN   TestSS2022Configuration/2022-blake3-aes-256-gcm
+=== RUN   TestSS2022Configuration/2022-blake3-chacha20-poly1305
+--- PASS: TestSS2022Configuration (0.00s)
+    --- PASS: TestSS2022Configuration/2022-blake3-aes-128-gcm (0.00s)
+    --- PASS: TestSS2022Configuration/2022-blake3-aes-256-gcm (0.00s)
+    --- PASS: TestSS2022Configuration/2022-blake3-chacha20-poly1305 (0.00s)
+=== RUN   TestExtendedProtocolsWithRealXray
+=== RUN   TestExtendedProtocolsWithRealXray/vless
+=== RUN   TestExtendedProtocolsWithRealXray/2022-blake3-aes-128-gcm
+=== RUN   TestExtendedProtocolsWithRealXray/2022-blake3-aes-256-gcm
+=== RUN   TestExtendedProtocolsWithRealXray/2022-blake3-chacha20-poly1305
+--- PASS: TestExtendedProtocolsWithRealXray (0.16s)
+    --- PASS: TestExtendedProtocolsWithRealXray/vless (0.05s)
+    --- PASS: TestExtendedProtocolsWithRealXray/2022-blake3-aes-128-gcm (0.04s)
+    --- PASS: TestExtendedProtocolsWithRealXray/2022-blake3-aes-256-gcm (0.04s)
+    --- PASS: TestExtendedProtocolsWithRealXray/2022-blake3-chacha20-poly1305 (0.04s)
+=== RUN   TestApplyStateWithRealXray
+--- PASS: TestApplyStateWithRealXray (0.47s)
+PASS
+ok  	github.com/hurried9326/mcui/internal/agent/core/xray	1.658s
