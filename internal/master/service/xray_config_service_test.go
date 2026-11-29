@@ -107,7 +107,7 @@ func TestXrayConfigServiceCRUDReconcileAndValidation(t *testing.T) {
 				Outbounds: json.RawMessage(`[{"tag":"direct","protocol":"freedom"}]`),
 				Routing:   json.RawMessage(`{"domainStrategy":"AsIs","rules":[],"balancers":[{"tag":"pool","selector":["direct"],"strategy":{"type":"random"},"fallbackTag":"mcui-api"}]}`),
 			},
-			err: "reserved",
+			err: "mcui-api",
 		},
 	}
 
