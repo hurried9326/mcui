@@ -27,6 +27,7 @@ import {
   QrcodeOutlined,
   RetweetOutlined,
   SearchOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
@@ -63,6 +64,7 @@ export default function ClientsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClientItem | null>(null);
   const [subModal, setSubModal] = useState<SubscriptionBundle | null>(null);
+  const [nodeFormats, setNodeFormats] = useState<Record<string, 'link' | 'clash'>>({});
   const [form] = Form.useForm<ClientFormValues>();
 
   const subLinkItems = useMemo<ShareLinkItem[]>(() => {
@@ -215,6 +217,7 @@ export default function ClientsPage() {
   const openSubModal = async (cl: ClientItem) => {
     try {
       const bundle = await apiRequest<SubscriptionBundle>(`/api/clients/${cl.id}/links`);
+      setNodeFormats({});
       setSubModal(bundle);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '获取订阅链接失败');
@@ -518,7 +521,10 @@ export default function ClientsPage() {
       <Modal
         title={subModal ? `订阅与节点链接 — ${subModal.client.email}` : '订阅详情'}
         open={!!subModal}
-        onCancel={() => setSubModal(null)}
+        onCancel={() => {
+          setSubModal(null);
+          setNodeFormats({});
+        }}
         footer={null}
         width={640}
       >
@@ -565,66 +571,137 @@ export default function ClientsPage() {
                     const nodeLabel = item.nodeName || (item.nodeId ? `节点 #${item.nodeId}` : `节点 #${idx + 1}`);
                     const coreType = item.coreType || inboundMap.get(item.inboundId)?.coreType;
                     const coreMeta = coreType ? getCoreDescriptor(coreType) : null;
+                    const itemKey = String(item.inboundId || idx);
+                    const hasClash = Boolean(item.clashConfig);
+                    const format = hasClash && nodeFormats[itemKey] === 'clash' ? 'clash' : 'link';
+                    const displayValue = format === 'clash' ? item.clashConfig || '' : item.link;
                     return (
                       <div
-                        key={item.inboundId || idx}
+                        key={itemKey}
                         className="code-box"
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px' }}
+                        style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px' }}
                       >
-                        <Tooltip
-                          title={
-                            item.inboundRemark
-                              ? `${nodeLabel}${coreMeta ? ` · ${coreMeta.name}` : ''} · ${item.inboundRemark} (${formatProtocolLabel(item.protocol)} :${item.port})`
-                              : nodeLabel
-                          }
-                        >
-                          <Tag
-                            color="blue"
-                            style={{
-                              marginInlineEnd: 0,
-                              flexShrink: 0,
-                              maxWidth: 160,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {nodeLabel}
-                          </Tag>
-                        </Tooltip>
-                        {coreMeta && (
-                          <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                            {coreMeta.name}
-                          </Tag>
-                        )}
-                        <span
-                          className="mono"
-                          title={item.link}
+                        <div
                           style={{
-                            flex: 1,
-                            minWidth: 0,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
                           }}
                         >
-                          {item.link}
-                        </span>
-                        <Tooltip title="复制节点链接">
-                          <Button
-                            size="small"
-                            type="link"
-                            style={{ flexShrink: 0 }}
-                            icon={<CopyOutlined />}
-                            onClick={async () => {
-                              try {
-                                await copyToClipboard(item.link);
-                                message.success('节点链接已复制');
-                              } catch (e) {
-                                message.error(e instanceof Error ? e.message : '复制失败');
+                          <Space size={6} style={{ minWidth: 0, flexWrap: 'wrap' }}>
+                            <Tooltip
+                              title={
+                                item.inboundRemark
+                                  ? `${nodeLabel}${coreMeta ? ` · ${coreMeta.name}` : ''} · ${item.inboundRemark} (${formatProtocolLabel(item.protocol)} :${item.port})`
+                                  : nodeLabel
                               }
-                            }}
-                          />
-                        </Tooltip>
+                            >
+                              <Tag
+                                color="blue"
+                                style={{
+                                  marginInlineEnd: 0,
+                                  flexShrink: 0,
+                                  maxWidth: 180,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {nodeLabel}
+                              </Tag>
+                            </Tooltip>
+                            {coreMeta && (
+                              <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                                {coreMeta.name}
+                              </Tag>
+                            )}
+                            {item.inboundRemark && (
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                {item.inboundRemark}
+                              </Typography.Text>
+                            )}
+                          </Space>
+                          <Tooltip
+                            title={
+                              hasClash
+                                ? format === 'clash'
+                                  ? '切回标准分享链接'
+                                  : '切换为 Clash (Mihomo) 节点配置'
+                                : '当前协议或传输方式暂不支持 Clash 配置'
+                            }
+                          >
+                            <Button
+                              size="small"
+                              icon={<SwapOutlined />}
+                              disabled={!hasClash}
+                              onClick={() =>
+                                setNodeFormats((prev) => ({
+                                  ...prev,
+                                  [itemKey]: format === 'clash' ? 'link' : 'clash',
+                                }))
+                              }
+                            >
+                              {format === 'clash' ? '分享链接' : 'Clash 配置'}
+                            </Button>
+                          </Tooltip>
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: format === 'clash' ? 'flex-start' : 'center',
+                            gap: 8,
+                          }}
+                        >
+                          {format === 'clash' ? (
+                            <pre
+                              className="mono"
+                              style={{
+                                margin: 0,
+                                flex: 1,
+                                minWidth: 0,
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-all',
+                                fontSize: 12,
+                                lineHeight: 1.5,
+                                maxHeight: 220,
+                                overflowY: 'auto',
+                              }}
+                            >
+                              {displayValue}
+                            </pre>
+                          ) : (
+                            <span
+                              className="mono"
+                              title={item.link}
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {item.link}
+                            </span>
+                          )}
+                          <Tooltip title={format === 'clash' ? '复制 Clash 配置' : '复制节点链接'}>
+                            <Button
+                              size="small"
+                              type="link"
+                              style={{ flexShrink: 0 }}
+                              icon={<CopyOutlined />}
+                              onClick={async () => {
+                                try {
+                                  await copyToClipboard(displayValue);
+                                  message.success(format === 'clash' ? 'Clash 配置已复制' : '节点链接已复制');
+                                } catch (e) {
+                                  message.error(e instanceof Error ? e.message : '复制失败');
+                                }
+                              }}
+                            />
+                          </Tooltip>
+                        </div>
                       </div>
                     );
                   })}

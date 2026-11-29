@@ -98,11 +98,21 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 	if !strings.HasPrefix(bundle.LinkItems[0].Link, fmt.Sprintf("vless://%s@uk.example.com:443", cl.UUID)) {
 		t.Fatalf("unexpected first link: %q", bundle.LinkItems[0].Link)
 	}
+	for _, want := range []string{"- name: 'Reality-443-alice@example.com'", "type: vless", "server: uk.example.com", "port: 443", "flow: xtls-rprx-vision"} {
+		if !strings.Contains(bundle.LinkItems[0].ClashConfig, want) {
+			t.Fatalf("first ClashConfig missing %q:\n%s", want, bundle.LinkItems[0].ClashConfig)
+		}
+	}
 
 	if bundle.LinkItems[1].NodeName != "tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
 		t.Fatalf("unexpected second item: %+v", bundle.LinkItems[1])
 	}
 	if bundle.LinkItems[1].InboundRemark != "Trojan-8443" || bundle.LinkItems[1].Port != 8443 || bundle.LinkItems[1].Link != bundle.Links[1] {
 		t.Fatalf("unexpected second item fields: %+v", bundle.LinkItems[1])
+	}
+	for _, want := range []string{"- name: 'Trojan-8443-alice@example.com'", "type: trojan", "server: 203.0.113.8", "port: 8443", "password: 'secret'"} {
+		if !strings.Contains(bundle.LinkItems[1].ClashConfig, want) {
+			t.Fatalf("second ClashConfig missing %q:\n%s", want, bundle.LinkItems[1].ClashConfig)
+		}
 	}
 }
