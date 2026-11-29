@@ -44,6 +44,7 @@ type Server struct {
 	coreSvc        *service.CoreService
 	inboundSvc     *service.InboundService
 	clientSvc      *service.ClientService
+	xrayCfgSvc     *service.XrayConfigService
 	reconcileSvc   *service.ReconcileService
 	subSvc         *sub.Service
 	tunnels        *tunnel.Manager
@@ -73,6 +74,7 @@ func New(
 	coreSvc := service.NewCoreService(gdb, tunnels)
 	inboundSvc := service.NewInboundService(gdb, reconcileSvc)
 	clientSvc := service.NewClientService(gdb, reconcileSvc)
+	xrayCfgSvc := service.NewXrayConfigService(gdb, reconcileSvc)
 	subSvc := sub.NewService(gdb)
 
 	s := &Server{
@@ -81,6 +83,7 @@ func New(
 		coreSvc:        coreSvc,
 		inboundSvc:     inboundSvc,
 		clientSvc:      clientSvc,
+		xrayCfgSvc:     xrayCfgSvc,
 		reconcileSvc:   reconcileSvc,
 		subSvc:         subSvc,
 		tunnels:        tunnels,
@@ -192,6 +195,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	mux.HandleFunc("POST /api/nodes/{id}/enroll-token", s.requireAdmin(s.handleRotateEnrollToken))
 	mux.HandleFunc("POST /api/nodes/{id}/reconcile", s.requireAdmin(s.handleReconcileNode))
+	mux.HandleFunc("GET /api/nodes/{id}/xray-config", s.requireAdmin(s.handleGetNodeXrayConfig))
+	mux.HandleFunc("PUT /api/nodes/{id}/xray-config", s.requireAdmin(s.handleUpdateNodeXrayConfig))
+	mux.HandleFunc("DELETE /api/nodes/{id}/xray-config", s.requireAdmin(s.handleResetNodeXrayConfig))
 
 	mux.HandleFunc("GET /api/cores/{coreType}/versions", s.requireAdmin(s.handleListCoreVersions))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/install", s.requireAdmin(s.handleInstallNodeCore))
@@ -513,6 +519,50 @@ func (s *Server) handleReconcileNode(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
+}
+
+func (s *Server) handleGetNodeXrayConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	cfg, err := s.xrayCfgSvc.GetNodeConfig(id)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleUpdateNodeXrayConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var in service.NodeXrayConfigInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	cfg, err := s.xrayCfgSvc.UpdateNodeConfig(r.Context(), id, in)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleResetNodeXrayConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	cfg, err := s.xrayCfgSvc.ResetNodeConfig(r.Context(), id)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
 }
 
 func (s *Server) handleListCoreVersions(w http.ResponseWriter, r *http.Request, _ *model.User) {

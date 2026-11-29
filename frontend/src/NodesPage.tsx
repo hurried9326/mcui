@@ -557,6 +557,11 @@ export default function NodesPage() {
                       onOpenInbounds={(ct) =>
                         navigate(`/inbounds?node=${activeNode.id}&core=${encodeURIComponent(ct)}`)
                       }
+                      onOpenRouting={
+                        slot.coreType === 'xray'
+                          ? () => navigate(`/routing?node=${activeNode.id}`)
+                          : undefined
+                      }
                     />
                   ))}
                 </Space>

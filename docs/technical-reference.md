@@ -7,6 +7,7 @@
 - [入站协议与参数](#入站协议与参数)
   - [通用编排机制](#通用编排机制)
   - [Xray-core 协议参数](#xray-core-协议参数)
+  - [Xray-core 路由与出站配置](#xray-core-路由与出站配置)
   - [Mieru (mita) 协议参数](#mieru-mita-协议参数)
 - [订阅格式与 Clash 兼容](#订阅格式与-clash-兼容)
 - [Agent 部署与命令行参数](#agent-部署与命令行参数)
@@ -61,6 +62,24 @@
 - **多用户 vs 单用户模式**：
   - **SS 2022 AES**（`2022-blake3-aes-128-gcm` / `2022-blake3-aes-256-gcm`）：多用户模式会基于客户密码派生各自的 PSK，并在订阅中组合 `<serverKey>:<userKey>`。请为客户设置高强度密码。
   - **SS 2022 ChaCha20**（`2022-blake3-chacha20-poly1305`）：Xray 上游仅支持**共享密钥单用户模式**，所有绑定客户共享同一入站密钥，无法单独撤销某客户或统计其独立流量；当入站没有绑定任何启用客户时，该入站不会启动。如需独立客户控制请选择 SS 2022 AES。
+
+### Xray-core 路由与出站配置
+
+每个节点的 Xray-core 实例可独立配置 `outbounds` 与 `routing`（数据持久化于 Master `node_xray_configs` 表，通过 `GET/PUT/DELETE /api/nodes/{id}/xray-config` 管理，并在对账时随 `DesiredCoreSpec` 下发至 Agent）。
+
+- **默认配置兼容**：未自定义出站与路由的节点继续使用 MCUI 内置默认配置：
+  - `outbounds`：`direct`（`freedom`）与 `blocked`（`blackhole`）；
+  - `routing`：`domainStrategy: "AsIs"`，内置 `ip: ["geoip:private"] -> blocked` 规则。
+- **保留标签与内部 API 保护**：
+  - `mcui-api` 为系统保留标签，Master 与 Agent 均拒绝将其用作自定义出站 `tag`、负载均衡器 `tag`、规则 `outboundTag`/`balancerTag` 或 `inboundTag`。
+  - Agent 渲染最终 `config.json` 时始终将 `inboundTag: ["mcui-api"] -> outboundTag: "mcui-api"` 置于 `rules[0]`，确保流量统计与管理 API 通道不受自定义规则影响。
+- **出站协议与链式代理**：
+  - 可视化表单支持 `freedom`（含 `domainStrategy`、`redirect`、`fragment`）、`blackhole`、`vless`、`vmess`、`trojan`、`shadowsocks`（含 UoT）、`wireguard`（含 `reserved` 等 WARP 字段）、`socks`、`http`、`dns`、`loopback`，以及 `streamSettings.sockopt.dialerProxy` 前置代理与 `mux` 多路复用；`outbounds[0]` 为默认出站。
+  - 支持从标准分享链接（`vless://`、`vmess://`、`trojan://`、`ss://`、`socks://`、`http://`）解析导入出站，也支持直接从面板已有客户端绑定的 Xray 入站生成链式出站（自动携带 REALITY 公钥、VLESS Encryption 与 SS 2022 派生密钥）。
+  - 可随时切换至 **「JSON 配置」** 模式直接编排任意高级字段或 `balancers`。
+- **Master 校验与 Agent 预检**：
+  - Master 在保存前校验 `tag` 唯一性、`dialerProxy` 引用有效性、`domainStrategy` / `domainMatcher` 合法性以及路由规则目标（`outboundTag` / `balancerTag`）与匹配条件完整性。
+  - 下发到在线 Agent 后仍需经过 `xray run -test -config` 预检；若预检失败且未发生入站凭据撤回，Agent 会保留原运行进程并将错误通过 `syncStatus: "pending"` / `syncErrors` 回传面板。
 
 ---
 

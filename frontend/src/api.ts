@@ -98,6 +98,60 @@ export interface ConfigSyncResult {
   syncErrors?: string[];
 }
 
+export interface XrayOutbound {
+  tag: string;
+  protocol: string;
+  sendThrough?: string;
+  settings?: Record<string, any>;
+  streamSettings?: Record<string, any>;
+  mux?: Record<string, any>;
+  [key: string]: any;
+}
+
+export interface XrayRoutingRule {
+  type?: string;
+  ruleTag?: string;
+  inboundTag?: string[];
+  outboundTag?: string;
+  balancerTag?: string;
+  domain?: string[];
+  ip?: string[];
+  port?: string;
+  sourcePort?: string;
+  network?: string;
+  source?: string[];
+  user?: string[];
+  protocol?: string[];
+  attrs?: Record<string, string>;
+  [key: string]: any;
+}
+
+export interface XrayRoutingBalancer {
+  tag: string;
+  selector: string[];
+  strategy?: {
+    type?: string;
+  };
+  [key: string]: any;
+}
+
+export interface XrayRoutingConfig {
+  domainStrategy?: string;
+  domainMatcher?: string;
+  rules?: XrayRoutingRule[];
+  balancers?: XrayRoutingBalancer[];
+  [key: string]: any;
+}
+
+export interface NodeXrayConfigView extends ConfigSyncResult {
+  nodeId: number;
+  nodeName: string;
+  isDefault: boolean;
+  outbounds: XrayOutbound[];
+  routing: XrayRoutingConfig;
+  updatedAt?: number;
+}
+
 export interface OverviewStats {
   totalNodes: number;
   onlineNodes: number;

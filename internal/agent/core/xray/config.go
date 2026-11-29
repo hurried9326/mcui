@@ -51,6 +51,15 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 		inbounds = append(inbounds, entry)
 	}
 
+	outbounds, err := renderOutbounds(spec.Outbounds)
+	if err != nil {
+		return nil, "", fmt.Errorf("outbounds: %w", err)
+	}
+	routing, err := renderRouting(spec.Routing)
+	if err != nil {
+		return nil, "", fmt.Errorf("routing: %w", err)
+	}
+
 	cfg := FullConfig{
 		Log: map[string]any{
 			"loglevel": "warning",
@@ -74,8 +83,25 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 				"statsOutboundDownlink": true,
 			},
 		},
-		Inbounds: inbounds,
-		Outbounds: []map[string]any{
+		Inbounds:  inbounds,
+		Outbounds: outbounds,
+		Routing:   routing,
+	}
+
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(raw)
+	return raw, hex.EncodeToString(sum[:16]), nil
+}
+
+const reservedAPITag = "mcui-api"
+
+func renderOutbounds(raw json.RawMessage) ([]map[string]any, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return []map[string]any{
 			{
 				"tag":      "direct",
 				"protocol": "freedom",
@@ -86,30 +112,102 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 				"protocol": "blackhole",
 				"settings": map[string]any{},
 			},
-		},
-		Routing: map[string]any{
+		}, nil
+	}
+	var outbounds []map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &outbounds); err != nil {
+		return nil, fmt.Errorf("invalid JSON: %w", err)
+	}
+	if len(outbounds) == 0 {
+		return nil, fmt.Errorf("at least one outbound is required")
+	}
+	seen := make(map[string]struct{}, len(outbounds))
+	for i, ob := range outbounds {
+		if ob == nil {
+			return nil, fmt.Errorf("outbound[%d] must be an object", i)
+		}
+		tag, _ := ob["tag"].(string)
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			return nil, fmt.Errorf("outbound[%d] missing tag", i)
+		}
+		if tag == reservedAPITag {
+			return nil, fmt.Errorf("outbound tag %q is reserved", reservedAPITag)
+		}
+		if _, dup := seen[tag]; dup {
+			return nil, fmt.Errorf("duplicate outbound tag %q", tag)
+		}
+		seen[tag] = struct{}{}
+		protoName, _ := ob["protocol"].(string)
+		if strings.TrimSpace(protoName) == "" {
+			return nil, fmt.Errorf("outbound %q missing protocol", tag)
+		}
+	}
+	return outbounds, nil
+}
+
+func renderRouting(raw json.RawMessage) (map[string]any, error) {
+	apiRule := map[string]any{
+		"type":        "field",
+		"inboundTag":  []string{reservedAPITag},
+		"outboundTag": reservedAPITag,
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return map[string]any{
 			"domainStrategy": "AsIs",
 			"rules": []map[string]any{
-				{
-					"type":        "field",
-					"inboundTag":  []string{"mcui-api"},
-					"outboundTag": "mcui-api",
-				},
+				apiRule,
 				{
 					"type":        "field",
 					"ip":          []string{"geoip:private"},
 					"outboundTag": "blocked",
 				},
 			},
-		},
+		}, nil
 	}
 
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return nil, "", err
+	var routing map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &routing); err != nil || routing == nil {
+		return nil, fmt.Errorf("invalid routing JSON")
 	}
-	sum := sha256.Sum256(raw)
-	return raw, hex.EncodeToString(sum[:16]), nil
+	if ds, _ := routing["domainStrategy"].(string); strings.TrimSpace(ds) == "" {
+		routing["domainStrategy"] = "AsIs"
+	}
+
+	var userRules []any
+	if rawRules, exists := routing["rules"]; exists && rawRules != nil {
+		list, ok := rawRules.([]any)
+		if !ok {
+			return nil, fmt.Errorf("routing.rules must be an array")
+		}
+		for i, item := range list {
+			rule, ok := item.(map[string]any)
+			if !ok || rule == nil {
+				return nil, fmt.Errorf("routing.rules[%d] must be an object", i)
+			}
+			if outTag, _ := rule["outboundTag"].(string); strings.TrimSpace(outTag) == reservedAPITag {
+				return nil, fmt.Errorf("routing.rules[%d] cannot target %q", i, reservedAPITag)
+			}
+			if balTag, _ := rule["balancerTag"].(string); strings.TrimSpace(balTag) == reservedAPITag {
+				return nil, fmt.Errorf("routing.rules[%d] cannot target %q", i, reservedAPITag)
+			}
+			if inTags, ok := rule["inboundTag"].([]any); ok {
+				for _, t := range inTags {
+					if s, _ := t.(string); strings.TrimSpace(s) == reservedAPITag {
+						return nil, fmt.Errorf("routing.rules[%d].inboundTag cannot reference %q", i, reservedAPITag)
+					}
+				}
+			}
+		}
+		userRules = list
+	}
+
+	finalRules := make([]any, 0, len(userRules)+1)
+	finalRules = append(finalRules, apiRule)
+	finalRules = append(finalRules, userRules...)
+	routing["rules"] = finalRules
+	return routing, nil
 }
 
 func renderInbound(ib proto.InboundSpec) (map[string]any, error) {

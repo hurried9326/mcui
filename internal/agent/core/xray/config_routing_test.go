@@ -1,0 +1,186 @@
+package xray
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hurried9326/mcui/pkg/proto"
+)
+
+func TestRenderConfigDefaultAndCustomRouting(t *testing.T) {
+	baseSpec := proto.DesiredCoreSpec{
+		CoreType: proto.CoreXray,
+		Inbounds: []proto.InboundSpec{
+			{
+				Tag:      "ib-1",
+				Protocol: proto.ProtocolVLESS,
+				Port:     443,
+				Users:    []proto.InboundUserSpec{{Email: "alice@example.com", UUID: "01234567-89ab-cdef-0123-456789abcdef"}},
+			},
+		},
+	}
+
+	rawDefault, hashDefault, err := RenderConfig(baseSpec, 12345)
+	if err != nil {
+		t.Fatalf("RenderConfig default: %v", err)
+	}
+	var cfgDefault FullConfig
+	if err := json.Unmarshal(rawDefault, &cfgDefault); err != nil {
+		t.Fatalf("unmarshal default: %v", err)
+	}
+	if len(cfgDefault.Outbounds) != 2 || cfgDefault.Outbounds[0]["tag"] != "direct" || cfgDefault.Outbounds[1]["tag"] != "blocked" {
+		t.Fatalf("unexpected default outbounds: %+v", cfgDefault.Outbounds)
+	}
+	defaultRules, ok := cfgDefault.Routing["rules"].([]any)
+	if !ok || len(defaultRules) != 2 {
+		t.Fatalf("unexpected default routing rules: %+v", cfgDefault.Routing["rules"])
+	}
+	firstRule := defaultRules[0].(map[string]any)
+	if firstRule["outboundTag"] != "mcui-api" {
+		t.Fatalf("first rule must route mcui-api, got %+v", firstRule)
+	}
+
+	customSpec := baseSpec
+	customSpec.Outbounds = json.RawMessage(`[
+		{"tag":"relay-hk","protocol":"vless","settings":{"vnext":[{"address":"hk.example.com","port":443,"users":[{"id":"01234567-89ab-cdef-0123-456789abcdef","encryption":"none"}]}]}},
+		{"tag":"direct","protocol":"freedom","settings":{}},
+		{"tag":"blocked","protocol":"blackhole","settings":{}}
+	]`)
+	customSpec.Routing = json.RawMessage(`{
+		"domainStrategy":"IPIfNonMatch",
+		"rules":[
+			{"type":"field","domain":["geosite:openai"],"outboundTag":"relay-hk"},
+			{"type":"field","ip":["geoip:private"],"outboundTag":"blocked"}
+		]
+	}`)
+
+	rawCustom, hashCustom, err := RenderConfig(customSpec, 12345)
+	if err != nil {
+		t.Fatalf("RenderConfig custom: %v", err)
+	}
+	if hashCustom == hashDefault {
+		t.Fatal("expected custom routing/outbounds to change config hash")
+	}
+
+	var cfgCustom FullConfig
+	if err := json.Unmarshal(rawCustom, &cfgCustom); err != nil {
+		t.Fatalf("unmarshal custom: %v", err)
+	}
+	if len(cfgCustom.Outbounds) != 3 || cfgCustom.Outbounds[0]["tag"] != "relay-hk" {
+		t.Fatalf("unexpected custom outbounds: %+v", cfgCustom.Outbounds)
+	}
+	if cfgCustom.Routing["domainStrategy"] != "IPIfNonMatch" {
+		t.Fatalf("unexpected domainStrategy: %v", cfgCustom.Routing["domainStrategy"])
+	}
+	rules := cfgCustom.Routing["rules"].([]any)
+	if len(rules) != 3 {
+		t.Fatalf("expected 3 rules (mcui-api + 2 user rules), got %d", len(rules))
+	}
+	if rules[0].(map[string]any)["outboundTag"] != "mcui-api" {
+		t.Fatalf("mcui-api rule must be prepended first, got %+v", rules[0])
+	}
+	if rules[1].(map[string]any)["outboundTag"] != "relay-hk" {
+		t.Fatalf("unexpected second rule: %+v", rules[1])
+	}
+}
+
+func TestRenderConfigRejectsReservedAPITag(t *testing.T) {
+	baseSpec := proto.DesiredCoreSpec{
+		CoreType: proto.CoreXray,
+		Inbounds: []proto.InboundSpec{{Tag: "ib-1", Protocol: proto.ProtocolVMess, Port: 10000}},
+	}
+
+	cases := []struct {
+		name      string
+		outbounds string
+		routing   string
+		wantErr   string
+	}{
+		{
+			name:      "reserved outbound tag",
+			outbounds: `[{"tag":"mcui-api","protocol":"freedom"}]`,
+			wantErr:   "reserved",
+		},
+		{
+			name:      "duplicate outbound tag",
+			outbounds: `[{"tag":"direct","protocol":"freedom"},{"tag":"direct","protocol":"blackhole"}]`,
+			wantErr:   "duplicate",
+		},
+		{
+			name:      "rule targets mcui-api",
+			outbounds: `[{"tag":"direct","protocol":"freedom"}]`,
+			routing:   `{"rules":[{"type":"field","ip":["geoip:private"],"outboundTag":"mcui-api"}]}`,
+			wantErr:   "mcui-api",
+		},
+		{
+			name:      "rule inboundTag references mcui-api",
+			outbounds: `[{"tag":"direct","protocol":"freedom"}]`,
+			routing:   `{"rules":[{"type":"field","inboundTag":["mcui-api"],"outboundTag":"direct"}]}`,
+			wantErr:   "mcui-api",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := baseSpec
+			if tc.outbounds != "" {
+				spec.Outbounds = json.RawMessage(tc.outbounds)
+			}
+			if tc.routing != "" {
+				spec.Routing = json.RawMessage(tc.routing)
+			}
+			_, _, err := RenderConfig(spec, 12345)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestCustomRoutingWithRealXray(t *testing.T) {
+	bin := os.Getenv("MCUI_TEST_XRAY_BINARY")
+	if bin == "" {
+		t.Skip("set MCUI_TEST_XRAY_BINARY to validate routing/outbounds with real Xray")
+	}
+	spec := proto.DesiredCoreSpec{
+		CoreType: proto.CoreXray,
+		Inbounds: []proto.InboundSpec{
+			{
+				Tag:      "ib-test",
+				Protocol: proto.ProtocolVLESS,
+				Port:     12349,
+				Users:    []proto.InboundUserSpec{{Email: "test@example.com", UUID: "01234567-89ab-cdef-0123-456789abcdef"}},
+			},
+		},
+		Outbounds: json.RawMessage(`[
+			{"tag":"direct","protocol":"freedom","settings":{"domainStrategy":"UseIPv4"}},
+			{"tag":"relay-socks","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}},
+			{"tag":"blocked","protocol":"blackhole","settings":{"response":{"type":"http"}}}
+		]`),
+		Routing: json.RawMessage(`{
+			"domainStrategy":"IPIfNonMatch",
+			"domainMatcher":"hybrid",
+			"rules":[
+				{"type":"field","inboundTag":["ib-test"],"domain":["domain:example.com"],"outboundTag":"relay-socks"},
+				{"type":"field","ip":["geoip:private"],"outboundTag":"blocked"}
+			]
+		}`),
+	}
+	raw, _, err := RenderConfig(spec, 12345)
+	if err != nil {
+		t.Fatalf("RenderConfig: %v", err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "run", "-test", "-config", cfgPath)
+	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+filepath.Dir(bin))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("real xray rejected routing/outbounds config: %v\n%s", err, out)
+	}
+}

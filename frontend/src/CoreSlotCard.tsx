@@ -14,6 +14,7 @@ import {
 } from 'antd';
 import {
   ApartmentOutlined,
+  BranchesOutlined,
   CaretRightOutlined,
   CloudDownloadOutlined,
   CodeOutlined,
@@ -32,6 +33,7 @@ interface CoreSlotCardProps {
   slot: NodeCore;
   onOpenLogs: (coreType: CoreType) => void;
   onOpenInbounds: (coreType: CoreType) => void;
+  onOpenRouting?: () => void;
 }
 
 export default function CoreSlotCard({
@@ -40,6 +42,7 @@ export default function CoreSlotCard({
   slot,
   onOpenLogs,
   onOpenInbounds,
+  onOpenRouting,
 }: CoreSlotCardProps) {
   const qc = useQueryClient();
   const meta = getCoreDescriptor(slot.coreType);
@@ -140,6 +143,11 @@ export default function CoreSlotCard({
             <Button size="small" icon={<ApartmentOutlined />} onClick={() => onOpenInbounds(slot.coreType)}>
               入站
             </Button>
+            {slot.coreType === 'xray' && onOpenRouting && (
+              <Button size="small" icon={<BranchesOutlined />} onClick={onOpenRouting}>
+                路由
+              </Button>
+            )}
             <Button size="small" icon={<CodeOutlined />} onClick={() => onOpenLogs(slot.coreType)}>
               日志
             </Button>

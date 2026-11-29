@@ -16,6 +16,7 @@ import {
 import zhCN from 'antd/locale/zh_CN';
 import {
   ApartmentOutlined,
+  BranchesOutlined,
   ClusterOutlined,
   DashboardOutlined,
   LogoutOutlined,
@@ -34,6 +35,7 @@ import LoginView from './LoginView';
 import OverviewPage from './OverviewPage';
 import NodesPage from './NodesPage';
 import InboundsPage from './InboundsPage';
+import XrayRoutingPage from './XrayRoutingPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
 
@@ -68,6 +70,13 @@ const NAV_ROUTES: NavRouteMeta[] = [
     icon: <ApartmentOutlined />,
   },
   {
+    key: '/routing',
+    path: '/routing',
+    label: '路由与出站',
+    subtitle: '按节点编排 Xray 出站链路与分流路由规则',
+    icon: <BranchesOutlined />,
+  },
+  {
     key: '/clients',
     path: '/clients',
     label: '客户端',
@@ -93,6 +102,7 @@ function resolveNavKey(pathname: string): string {
   if (pathname === '/' || pathname.startsWith('/overview')) return '/overview';
   if (pathname.startsWith('/nodes')) return '/nodes';
   if (pathname.startsWith('/inbounds')) return '/inbounds';
+  if (pathname.startsWith('/routing')) return '/routing';
   if (pathname.startsWith('/clients')) return '/clients';
   if (pathname.startsWith('/settings')) return '/settings';
   return '';
@@ -461,6 +471,7 @@ export default function App() {
                 <Route path="/nodes" element={<NodesPage />} />
                 <Route path="/nodes/:nodeId" element={<NodesPage />} />
                 <Route path="/inbounds" element={<InboundsPage />} />
+                <Route path="/routing" element={<XrayRoutingPage />} />
                 <Route path="/clients" element={<ClientsPage />} />
                 <Route
                   path="/settings"

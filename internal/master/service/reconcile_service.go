@@ -39,6 +39,18 @@ func (s *ReconcileService) BuildDesiredSpec(nodeID uint, coreType proto.CoreType
 		return spec, nil
 	}
 
+	if coreType == proto.CoreXray {
+		var xrayCfg model.NodeXrayConfig
+		err := s.db.Where("node_id = ?", nodeID).First(&xrayCfg).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return proto.DesiredCoreSpec{}, err
+		}
+		if err == nil {
+			spec.Outbounds = rawOrNil(xrayCfg.Outbounds)
+			spec.Routing = rawOrNil(xrayCfg.Routing)
+		}
+	}
+
 	ibIDs := make([]uint, len(inbounds))
 	for i, ib := range inbounds {
 		ibIDs[i] = ib.ID

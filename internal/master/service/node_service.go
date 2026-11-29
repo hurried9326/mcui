@@ -135,6 +135,9 @@ func (s *NodeService) DeleteNode(nodeID uint) error {
 		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeCore{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeXrayConfig{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&model.Node{}, nodeID).Error
 	})
 }
