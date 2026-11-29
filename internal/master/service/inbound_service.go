@@ -247,30 +247,35 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 	}
 
 	oldNodeID := ib.NodeID
-	ib.NodeID = in.NodeID
-	ib.CoreType = in.CoreType
-	if strings.TrimSpace(in.Remark) != "" {
-		ib.Remark = strings.TrimSpace(in.Remark)
+	updates := map[string]any{
+		"node_id":   in.NodeID,
+		"core_type": in.CoreType,
+		"port":      in.Port,
+		"protocol":  in.Protocol,
+	}
+	if remark := strings.TrimSpace(in.Remark); remark != "" {
+		updates["remark"] = remark
 	}
 	if in.Enable != nil {
-		ib.Enable = *in.Enable
+		updates["enable"] = *in.Enable
 	}
-	if strings.TrimSpace(in.Listen) != "" {
-		ib.Listen = strings.TrimSpace(in.Listen)
+	if listen := strings.TrimSpace(in.Listen); listen != "" {
+		updates["listen"] = listen
 	}
-	ib.Port = in.Port
-	ib.Protocol = in.Protocol
 	if len(in.Settings) > 0 {
-		ib.Settings = string(in.Settings)
+		updates["settings"] = string(in.Settings)
 	}
 	if len(in.StreamSettings) > 0 {
-		ib.StreamSettings = string(in.StreamSettings)
+		updates["stream_settings"] = string(in.StreamSettings)
 	}
 	if len(in.Sniffing) > 0 {
-		ib.Sniffing = string(in.Sniffing)
+		updates["sniffing"] = string(in.Sniffing)
 	}
 
-	if err := s.db.Save(&ib).Error; err != nil {
+	if err := s.db.Model(&model.Inbound{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.First(&ib, id).Error; err != nil {
 		return nil, err
 	}
 

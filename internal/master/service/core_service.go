@@ -24,11 +24,10 @@ const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases?per_
 const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=25"
 
 type CoreService struct {
-	db          *gorm.DB
-	tunnels     *tunnel.Manager
-	httpClient  *http.Client
-	releasesURL string
-
+	db                *gorm.DB
+	tunnels           *tunnel.Manager
+	httpClient        *http.Client
+	releasesURL       string
 	mu                sync.Mutex
 	cachedVersions    []string
 	cachedAt          time.Time
@@ -36,6 +35,7 @@ type CoreService struct {
 	mitaVersions      []string
 	mitaCachedAt      time.Time
 	archiveURLForTest string
+	sha256ForTest     string
 }
 
 func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
@@ -55,6 +55,8 @@ func (s *CoreService) SetReleasesURLForTest(url string) {
 func (s *CoreService) SetMitaReleasesURLForTest(url string) { s.mitaURL = url }
 
 func (s *CoreService) SetArchiveURLForTest(url string) { s.archiveURLForTest = url }
+
+func (s *CoreService) SetSHA256ForTest(sum string) { s.sha256ForTest = sum }
 
 type githubRelease struct {
 	TagName    string `json:"tag_name"`
@@ -197,6 +199,43 @@ func normalizeSHA256(value string) (string, error) {
 	return strings.ToLower(value), nil
 }
 
+func validateCoreVersion(version string) error {
+	if len(version) < 2 || len(version) > 64 || version[0] != 'v' {
+		return errors.New("invalid core version format")
+	}
+	if strings.Contains(version, "..") {
+		return errors.New("invalid core version format")
+	}
+	corePart, prePart, hasPre := strings.Cut(version[1:], "-")
+	segments := strings.Split(corePart, ".")
+	if len(segments) < 2 || len(segments) > 3 {
+		return errors.New("invalid core version format")
+	}
+	for _, seg := range segments {
+		if seg == "" {
+			return errors.New("invalid core version format")
+		}
+		for i := 0; i < len(seg); i++ {
+			if seg[i] < '0' || seg[i] > '9' {
+				return errors.New("invalid core version format")
+			}
+		}
+	}
+	if hasPre {
+		if prePart == "" || prePart[0] == '.' || prePart[len(prePart)-1] == '.' {
+			return errors.New("invalid core version format")
+		}
+		for i := 0; i < len(prePart); i++ {
+			c := prePart[i]
+			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+			if !ok {
+				return errors.New("invalid core version format")
+			}
+		}
+	}
+	return nil
+}
+
 func MitaAssetName(goos, goarch, version string) (string, error) {
 	if goos != "linux" || (goarch != "amd64" && goarch != "arm64") {
 		return "", fmt.Errorf("unsupported mita platform %s/%s", goos, goarch)
@@ -246,43 +285,58 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 		return proto.CoreStatus{}, fmt.Errorf("unsupported core type %q", in.CoreType)
 	}
 
+	version := strings.TrimSpace(in.Version)
+	if version != "" && version != "latest" {
+		if !strings.HasPrefix(version, "v") {
+			version = "v" + version
+		}
+		if err := validateCoreVersion(version); err != nil {
+			return proto.CoreStatus{}, err
+		}
+	}
+
 	var node model.Node
 	if err := s.db.First(&node, nodeID).Error; err != nil {
 		return proto.CoreStatus{}, err
 	}
-	if !s.tunnels.IsOnline(nodeID) {
+	if s.tunnels == nil || !s.tunnels.IsOnline(nodeID) {
 		return proto.CoreStatus{}, tunnel.ErrNodeOffline
 	}
 
-	version := strings.TrimSpace(in.Version)
 	if version == "" || version == "latest" {
 		vers, err := s.ListAvailableVersions(ctx, in.CoreType, false)
 		if err != nil {
 			return proto.CoreStatus{}, err
 		}
 		version = vers[0]
-	}
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
+		if !strings.HasPrefix(version, "v") {
+			version = "v" + version
+		}
+		if err := validateCoreVersion(version); err != nil {
+			return proto.CoreStatus{}, err
+		}
 	}
 
 	archiveURL := strings.TrimSpace(in.ArchiveURL)
-	if archiveURL == "" {
-		archiveURL = s.archiveURLForTest
-	}
 	sha256Hex := strings.TrimSpace(in.SHA256)
+	if archiveURL == "" && s.archiveURLForTest != "" {
+		archiveURL = s.archiveURLForTest
+		if sha256Hex == "" {
+			sha256Hex = strings.TrimSpace(s.sha256ForTest)
+		}
+	}
 	if archiveURL == "" {
+		// Official GitHub release downloads always fetch and enforce upstream checksums.
+		sha256Hex = ""
 		if in.CoreType == proto.CoreMita {
 			asset, err := MitaAssetName(node.OS, node.Arch, version)
 			if err != nil {
 				return proto.CoreStatus{}, err
 			}
 			archiveURL = fmt.Sprintf("https://github.com/enfein/mieru/releases/download/%s/%s", version, asset)
-			if sha256Hex == "" {
-				sha256Hex, err = s.fetchMitaSHA256(ctx, archiveURL+".sha256.txt")
-				if err != nil {
-					return proto.CoreStatus{}, fmt.Errorf("fetch mita checksum: %w", err)
-				}
+			sha256Hex, err = s.fetchMitaSHA256(ctx, archiveURL+".sha256.txt")
+			if err != nil {
+				return proto.CoreStatus{}, fmt.Errorf("fetch mita checksum: %w", err)
 			}
 		} else {
 			asset, err := XrayAssetName(node.OS, node.Arch)
@@ -290,11 +344,9 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 				return proto.CoreStatus{}, err
 			}
 			archiveURL = fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/%s", version, asset)
-			if sha256Hex == "" {
-				sha256Hex, err = s.fetchXrayDGST(ctx, archiveURL+".dgst")
-				if err != nil {
-					return proto.CoreStatus{}, fmt.Errorf("fetch xray checksum: %w", err)
-				}
+			sha256Hex, err = s.fetchXrayDGST(ctx, archiveURL+".dgst")
+			if err != nil {
+				return proto.CoreStatus{}, fmt.Errorf("fetch xray checksum: %w", err)
 			}
 		}
 	}

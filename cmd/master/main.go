@@ -21,13 +21,18 @@ import (
 var MasterVersion = "dev"
 
 func main() {
+	defaultTrustedProxies := "127.0.0.1/32,::1/128"
+	if v, ok := os.LookupEnv("MCUI_TRUSTED_PROXIES"); ok {
+		defaultTrustedProxies = v
+	}
 	var (
-		dbPath  = flag.String("db", "./data/mcui.db", "Path to SQLite database")
-		addr    = flag.String("addr", "127.0.0.1:2053", "HTTP(S) listen address")
-		binDir  = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
-		tlsCert = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
-		tlsKey  = flag.String("tls-key", "", "Optional TLS private key PEM path")
-		version = flag.Bool("version", false, "Print version and exit")
+		dbPath         = flag.String("db", "./data/mcui.db", "Path to SQLite database")
+		addr           = flag.String("addr", "127.0.0.1:2053", "HTTP(S) listen address")
+		binDir         = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
+		tlsCert        = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
+		tlsKey         = flag.String("tls-key", "", "Optional TLS private key PEM path")
+		trustedProxies = flag.String("trusted-proxies", defaultTrustedProxies, "Comma-separated trusted reverse proxy IPs or CIDRs for X-Forwarded-For / X-Real-IP / X-Forwarded-Proto")
+		version        = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
 	if *version {
@@ -48,7 +53,10 @@ func main() {
 
 	tunnels := tunnel.NewManager()
 	wsHub := hub.New()
-	srv, err := server.New(gdb, tunnels, wsHub, server.Config{BinDir: *binDir})
+	srv, err := server.New(gdb, tunnels, wsHub, server.Config{
+		BinDir:         *binDir,
+		TrustedProxies: []string{*trustedProxies},
+	})
 	if err != nil {
 		slog.Error("failed to initialize master server", "err", err)
 		os.Exit(1)

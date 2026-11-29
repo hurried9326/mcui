@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -33,22 +34,24 @@ import (
 const sessionCookieName = "mcui_session"
 
 type Config struct {
-	BinDir string
+	BinDir         string
+	TrustedProxies []string
 }
 
 type Server struct {
-	authSvc      *service.AuthService
-	nodeSvc      *service.NodeService
-	coreSvc      *service.CoreService
-	inboundSvc   *service.InboundService
-	clientSvc    *service.ClientService
-	reconcileSvc *service.ReconcileService
-	subSvc       *sub.Service
-	tunnels      *tunnel.Manager
-	wsHub        *hub.Hub
-	cfg          Config
-	loginMu      sync.Mutex
-	loginLimits  map[string]loginWindow
+	authSvc        *service.AuthService
+	nodeSvc        *service.NodeService
+	coreSvc        *service.CoreService
+	inboundSvc     *service.InboundService
+	clientSvc      *service.ClientService
+	reconcileSvc   *service.ReconcileService
+	subSvc         *sub.Service
+	tunnels        *tunnel.Manager
+	wsHub          *hub.Hub
+	cfg            Config
+	trustedProxies []netip.Prefix
+	loginMu        sync.Mutex
+	loginLimits    map[string]loginWindow
 }
 
 func New(
@@ -57,6 +60,10 @@ func New(
 	wsHub *hub.Hub,
 	cfg Config,
 ) (*Server, error) {
+	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
 	authSvc, err := service.NewAuthService(gdb)
 	if err != nil {
 		return nil, err
@@ -69,16 +76,17 @@ func New(
 	subSvc := sub.NewService(gdb)
 
 	s := &Server{
-		authSvc:      authSvc,
-		nodeSvc:      nodeSvc,
-		coreSvc:      coreSvc,
-		inboundSvc:   inboundSvc,
-		clientSvc:    clientSvc,
-		reconcileSvc: reconcileSvc,
-		subSvc:       subSvc,
-		tunnels:      tunnels,
-		wsHub:        wsHub,
-		cfg:          cfg,
+		authSvc:        authSvc,
+		nodeSvc:        nodeSvc,
+		coreSvc:        coreSvc,
+		inboundSvc:     inboundSvc,
+		clientSvc:      clientSvc,
+		reconcileSvc:   reconcileSvc,
+		subSvc:         subSvc,
+		tunnels:        tunnels,
+		wsHub:          wsHub,
+		cfg:            cfg,
+		trustedProxies: trustedProxies,
 	}
 
 	if tunnels != nil {
@@ -212,6 +220,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/", s.spaHandler())
 
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 			if r.ContentLength != 0 {
@@ -228,14 +239,19 @@ func (s *Server) Handler() http.Handler {
 
 type adminHandler func(w http.ResponseWriter, r *http.Request, user *model.User)
 
+func extractSessionToken(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		return c.Value
+	}
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	return ""
+}
+
 func (s *Server) requireAdmin(next adminHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var tok string
-		if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-			tok = c.Value
-		} else if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-			tok = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
+		tok := extractSessionToken(r)
 		if tok == "" {
 			writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: "authentication required"})
 			return
@@ -258,23 +274,27 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	if !s.allowLogin(r.RemoteAddr, body.Username, time.Now()) {
+	clientIP := s.clientIP(r)
+	now := time.Now()
+	if !s.allowLoginAttempt(clientIP, body.Username, now) {
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, proto.APIEnvelope[any]{Msg: "too many login attempts; retry in one minute"})
 		return
 	}
 	tok, user, err := s.authSvc.Login(body.Username, body.Password)
 	if err != nil {
+		s.recordLoginFailure(clientIP, body.Username, time.Now())
 		writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.clearLoginFailures(clientIP, body.Username)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   s.isHTTPS(r),
 		MaxAge:   7 * 24 * 3600,
 	})
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]any]{
@@ -286,12 +306,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if tok := extractSessionToken(r); tok != "" {
+		if user, err := s.authSvc.VerifySession(tok); err == nil {
+			_ = s.authSvc.RevokeSessions(user.ID)
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isHTTPS(r),
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
@@ -509,8 +536,8 @@ func (s *Server) handleInstallNodeCore(w http.ResponseWriter, r *http.Request, _
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	if in.ArchiveURL != "" {
-		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "archiveUrl is not supported; select an official core version"})
+	if in.ArchiveURL != "" || in.SHA256 != "" {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "archiveUrl and sha256 overrides are not supported; select an official core version"})
 		return
 	}
 	st, err := s.coreSvc.InstallOnNode(r.Context(), id, in)
@@ -791,6 +818,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 	if cl.ExpiryTime > 0 {
 		expireSec = cl.ExpiryTime / 1000
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Subscription-Userinfo", fmt.Sprintf(
 		"upload=%d; download=%d; total=%d; expire=%d",
 		cl.Up, cl.Down, cl.TotalBytes, expireSec,
@@ -811,7 +839,7 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if s.isHTTPS(r) {
 		scheme = "https"
 	}
 	masterOrigin := fmt.Sprintf("%s://%s", scheme, r.Host)
@@ -934,7 +962,9 @@ mv /usr/local/bin/mcui-agent.tmp /usr/local/bin/mcui-agent
 trap - EXIT HUP INT TERM
 
 if [ "$ACTION" = "install" ]; then
-  cat >/etc/mcui-agent/agent.json <<EOF
+  (
+    umask 077
+    cat >/etc/mcui-agent/agent.json <<EOF
 {
   "masterUrl": "${MASTER_URL}",
   "enrollToken": "${ENROLL_TOKEN}",
@@ -942,6 +972,7 @@ if [ "$ACTION" = "install" ]; then
   "insecureTls": $( [ -n "$INSECURE_FLAG" ] && echo "true" || echo "false" )
 }
 EOF
+  )
   chmod 600 /etc/mcui-agent/agent.json
 fi
 
@@ -1083,36 +1114,182 @@ type loginWindow struct {
 	until time.Time
 }
 
-func (s *Server) allowLogin(remoteAddr, username string, now time.Time) bool {
-	ip, _, err := net.SplitHostPort(remoteAddr)
+func parseTrustedProxies(entries []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(entries))
+	for _, raw := range entries {
+		for _, part := range strings.Split(raw, ",") {
+			item := strings.TrimSpace(part)
+			if item == "" {
+				continue
+			}
+			if strings.Contains(item, "/") {
+				pfx, err := netip.ParsePrefix(item)
+				if err != nil {
+					return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", item, err)
+				}
+				prefixes = append(prefixes, netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()))
+				continue
+			}
+			addr, err := netip.ParseAddr(item)
+			if err != nil {
+				return nil, fmt.Errorf("invalid trusted proxy IP %q: %w", item, err)
+			}
+			unmapped := addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(unmapped, unmapped.BitLen()))
+		}
+	}
+	return prefixes, nil
+}
+
+func parseRemoteIP(remoteAddr string) netip.Addr {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
 	if err != nil {
-		ip = remoteAddr
+		host = strings.TrimSpace(remoteAddr)
 	}
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	if s.loginLimits == nil {
-		s.loginLimits = make(map[string]loginWindow)
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}
 	}
+	return addr.Unmap()
+}
+
+func (s *Server) isTrustedProxy(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	unmapped := addr.Unmap()
+	for _, pfx := range s.trustedProxies {
+		if pfx.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	remote := parseRemoteIP(r.RemoteAddr)
+	return s.isTrustedProxy(remote) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	remote := parseRemoteIP(r.RemoteAddr)
+	if !remote.IsValid() {
+		return r.RemoteAddr
+	}
+	if !s.isTrustedProxy(remote) {
+		return remote.String()
+	}
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		var parts []string
+		for _, headerVal := range xff {
+			parts = append(parts, strings.Split(headerVal, ",")...)
+		}
+		var lastValid netip.Addr
+		for i := len(parts) - 1; i >= 0; i-- {
+			trimmed := strings.TrimSpace(parts[i])
+			if trimmed == "" {
+				continue
+			}
+			addr, err := netip.ParseAddr(trimmed)
+			if err != nil {
+				break
+			}
+			addr = addr.Unmap()
+			lastValid = addr
+			if !s.isTrustedProxy(addr) {
+				return addr.String()
+			}
+		}
+		if lastValid.IsValid() {
+			return lastValid.String()
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if addr, err := netip.ParseAddr(xri); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return remote.String()
+}
+
+func loginRateKeys(ip, username string) []string {
+	return []string{
+		"ip:" + ip,
+		"ipuser:" + ip + ":" + strings.TrimSpace(username),
+	}
+}
+
+func (s *Server) pruneExpiredLoginWindowsLocked(now time.Time) {
 	for key, window := range s.loginLimits {
 		if !now.Before(window.until) {
 			delete(s.loginLimits, key)
 		}
 	}
-	keys := []string{"ip:" + ip, "user:" + strings.TrimSpace(username)}
-	for _, key := range keys {
-		if s.loginLimits[key].count >= 10 || len(s.loginLimits) >= 4096 {
+}
+
+func (s *Server) evictOldestLoginWindowLocked() {
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for key, window := range s.loginLimits {
+		if first || window.until.Before(oldestTime) {
+			oldestKey = key
+			oldestTime = window.until
+			first = false
+		}
+	}
+	if oldestKey != "" {
+		delete(s.loginLimits, oldestKey)
+	}
+}
+
+func (s *Server) allowLoginAttempt(ip, username string, now time.Time) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginLimits == nil {
+		return true
+	}
+	s.pruneExpiredLoginWindowsLocked(now)
+	for _, key := range loginRateKeys(ip, username) {
+		if s.loginLimits[key].count >= 10 {
 			return false
 		}
 	}
-	for _, key := range keys {
+	return true
+}
+
+func (s *Server) recordLoginFailure(ip, username string, now time.Time) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginLimits == nil {
+		s.loginLimits = make(map[string]loginWindow)
+	}
+	s.pruneExpiredLoginWindowsLocked(now)
+	for _, key := range loginRateKeys(ip, username) {
 		window, ok := s.loginLimits[key]
 		if !ok {
+			for len(s.loginLimits) >= 4096 {
+				s.evictOldestLoginWindowLocked()
+			}
 			window.until = now.Add(time.Minute)
 		}
 		window.count++
 		s.loginLimits[key] = window
 	}
-	return true
+}
+
+func (s *Server) clearLoginFailures(ip, username string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginLimits == nil {
+		return
+	}
+	for _, key := range loginRateKeys(ip, username) {
+		delete(s.loginLimits, key)
+	}
 }
 
 func (s *Server) spaHandler() http.Handler {

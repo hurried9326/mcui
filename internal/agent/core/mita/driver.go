@@ -388,17 +388,7 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 		d.state = proto.CoreStopped
 		return proto.ApplyStateResponse{Applied: true, ConfigHash: "empty"}, nil
 	}
-	for _, inbound := range spec.Inbounds {
-		settings, _, _, _, parseErr := mieru.Parse(inbound.Settings, inbound.StreamSettings, inbound.Port)
-		if parseErr != nil {
-			return proto.ApplyStateResponse{}, parseErr
-		}
-		if len(settings.TrafficPattern) > 0 && string(settings.TrafficPattern) != "null" && !mitaVersionAtLeast(d.version, "3.28.0") {
-			return proto.ApplyStateResponse{}, fmt.Errorf("Mieru traffic patterns require mita 3.28.0 or newer; installed version is %s", d.version)
-		}
-	}
-	raw, hash, err := RenderConfig(spec)
-	if err != nil {
+	revokeUnsafeRollback := func() {
 		// A rejected configuration must not keep serving credentials that were
 		// removed from the desired state.
 		desiredUsers := map[string]string{}
@@ -421,6 +411,21 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 			d.hash = ""
 			d.state = proto.CoreError
 		}
+	}
+	for _, inbound := range spec.Inbounds {
+		settings, _, _, _, parseErr := mieru.Parse(inbound.Settings, inbound.StreamSettings, inbound.Port)
+		if parseErr != nil {
+			revokeUnsafeRollback()
+			return proto.ApplyStateResponse{}, parseErr
+		}
+		if len(settings.TrafficPattern) > 0 && string(settings.TrafficPattern) != "null" && !mitaVersionAtLeast(d.version, "3.28.0") {
+			revokeUnsafeRollback()
+			return proto.ApplyStateResponse{}, fmt.Errorf("Mieru traffic patterns require mita 3.28.0 or newer; installed version is %s", d.version)
+		}
+	}
+	raw, hash, err := RenderConfig(spec)
+	if err != nil {
+		revokeUnsafeRollback()
 		return proto.ApplyStateResponse{}, err
 	}
 	if d.state == proto.CoreRunning && d.hash == hash {

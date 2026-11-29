@@ -8,6 +8,7 @@ services:
     environment:
       MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-}
       MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-}
+      MCUI_TRUSTED_PROXIES: ${MCUI_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.16.0.0/12}
     volumes:
       - mcui-data:/data
 

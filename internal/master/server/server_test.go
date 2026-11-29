@@ -236,11 +236,11 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 	defer releaseSrv.Close()
 	srv.CoreService().SetReleasesURLForTest(releaseSrv.URL + "/releases")
 	srv.CoreService().SetArchiveURLForTest(releaseSrv.URL + "/Xray-linux-64.zip")
+	srv.CoreService().SetSHA256ForTest(zipSHA)
 
 	code, installEnv := doAdminJSON[proto.CoreStatus](t, http.MethodPost, ts.URL+"/api/nodes/1/cores/install", adminToken, service.InstallNodeCoreInput{
 		CoreType: proto.CoreXray,
 		Version:  "v26.10.31",
-		SHA256:   zipSHA,
 	})
 	if code != http.StatusAccepted || !installEnv.Success {
 		t.Fatalf("install core failed: HTTP %d %+v", code, installEnv)

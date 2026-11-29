@@ -92,28 +92,27 @@ func (s *NodeService) RotateEnrollToken(nodeID uint, ttl time.Duration) (string,
 }
 
 func (s *NodeService) UpdateNode(nodeID uint, in UpdateNodeInput) (*model.Node, error) {
-	var node model.Node
-	if err := s.db.Preload("Cores").First(&node, nodeID).Error; err != nil {
+	var existing model.Node
+	if err := s.db.Select("id").First(&existing, nodeID).Error; err != nil {
 		return nil, err
 	}
-	if name := strings.TrimSpace(in.Name); name != "" {
-		node.Name = name
+	updates := map[string]any{
+		"public_host": strings.TrimSpace(in.PublicHost),
+		"remark":      strings.TrimSpace(in.Remark),
 	}
-	node.PublicHost = strings.TrimSpace(in.PublicHost)
-	node.Remark = strings.TrimSpace(in.Remark)
+	if name := strings.TrimSpace(in.Name); name != "" {
+		updates["name"] = name
+	}
 	if in.Enabled != nil {
-		node.Enabled = *in.Enabled
-		if !node.Enabled && s.tunnels != nil {
+		updates["enabled"] = *in.Enabled
+		if !*in.Enabled && s.tunnels != nil {
 			s.tunnels.Disconnect(nodeID)
 		}
 	}
-	if err := s.db.Save(&node).Error; err != nil {
+	if err := s.db.Model(&model.Node{}).Where("id = ?", nodeID).Updates(updates).Error; err != nil {
 		return nil, err
 	}
-	if s.tunnels != nil {
-		node.Online = s.tunnels.IsOnline(node.ID)
-	}
-	return &node, nil
+	return s.GetNode(nodeID)
 }
 
 func (s *NodeService) DeleteNode(nodeID uint) error {

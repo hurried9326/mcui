@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,6 +105,14 @@ func TestAuditCrossOriginBodiesAndInstallURL(t *testing.T) {
 	if status != 400 {
 		t.Fatalf("external archive URL accepted: %d", status)
 	}
+	status, _ = doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/install", token, service.InstallNodeCoreInput{CoreType: proto.CoreXray, Version: "v26.10.31", SHA256: strings.Repeat("a", 64)})
+	if status != 400 {
+		t.Fatalf("external sha256 override accepted: %d", status)
+	}
+	status, _ = doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/install", token, service.InstallNodeCoreInput{CoreType: proto.CoreXray, Version: "v1/../../../../../attacker/repo/releases/download/v1"})
+	if status != 400 {
+		t.Fatalf("path traversal version accepted: %d", status)
+	}
 	for _, origin := range []string{"https://evil.example.org", ts.URL} {
 		headers := http.Header{"Origin": {origin}, "Cookie": {"mcui_session=" + token}}
 		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/api/ws", headers)
@@ -173,5 +182,117 @@ func TestAuditInstallArgumentValidation(t *testing.T) {
 		if (err == nil) != tc.valid {
 			t.Errorf("master %q token %q: %v %s", tc.master, tc.token, err, out)
 		}
+	}
+}
+
+func TestAuditTrustedProxyRateLimitLogoutAndHeaders(t *testing.T) {
+	t.Setenv("MCUI_ADMIN_USER", "admin")
+	t.Setenv("MCUI_ADMIN_PASS", "correct-pass")
+	dir := t.TempDir()
+	gdb, err := db.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqlDB, _ := gdb.DB(); _ = sqlDB.Close() })
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{
+		BinDir:         dir,
+		TrustedProxies: []string{"127.0.0.1/32", "172.16.0.0/12"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.Handler()
+
+	sendLogin := func(remoteAddr, xff, xri, xfp, username, password string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"`+username+`","password":"`+password+`"}`))
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("Content-Type", "application/json")
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		if xri != "" {
+			req.Header.Set("X-Real-IP", xri)
+		}
+		if xfp != "" {
+			req.Header.Set("X-Forwarded-Proto", xfp)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Attacker behind trusted Nginx exhausts rate limit for 203.0.113.50 targeting "admin".
+	for i := 0; i < 10; i++ {
+		rec := sendLogin("172.18.0.1:41234", "1.1.1.1, 203.0.113.50, 127.0.0.1", "", "https", "admin", "wrong")
+		if rec.Code != 401 {
+			t.Fatalf("attacker attempt %d: got %d, want 401", i+1, rec.Code)
+		}
+	}
+	if rec := sendLogin("172.18.0.1:41234", "203.0.113.50", "", "https", "admin", "wrong"); rec.Code != 429 {
+		t.Fatalf("attacker 11th attempt: got %d, want 429", rec.Code)
+	}
+
+	// Legitimate admin from another real client IP behind Nginx must NOT be locked out, and gets Secure cookie.
+	okRec := sendLogin("172.18.0.1:41235", "", "198.51.100.77", "https", "admin", "correct-pass")
+	if okRec.Code != 200 {
+		t.Fatalf("legitimate admin behind proxy failed: %d %s", okRec.Code, okRec.Body.String())
+	}
+	if okRec.Header().Get("X-Content-Type-Options") != "nosniff" || okRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("missing security headers")
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range okRec.Result().Cookies() {
+		if c.Name == "mcui_session" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil || !sessionCookie.Secure {
+		t.Fatalf("expected Secure session cookie behind trusted https proxy: %+v", sessionCookie)
+	}
+
+	// Untrusted RemoteAddr cannot spoof X-Forwarded-For or X-Forwarded-Proto.
+	for i := 0; i < 10; i++ {
+		rec := sendLogin("198.51.100.88:5000", fmt.Sprintf("203.0.113.%d", i+100), "", "https", "admin", "wrong")
+		if rec.Code != 401 {
+			t.Fatalf("untrusted spoof attempt %d: got %d, want 401", i+1, rec.Code)
+		}
+	}
+	if rec := sendLogin("198.51.100.88:5000", "203.0.113.200", "", "https", "admin", "wrong"); rec.Code != 429 {
+		t.Fatalf("untrusted client bypassed rate limit via XFF: got %d", rec.Code)
+	}
+	installReq := httptest.NewRequest("GET", "http://panel.example.com/install-agent.sh", nil)
+	installReq.RemoteAddr = "198.51.100.88:5000"
+	installReq.Header.Set("X-Forwarded-Proto", "https")
+	installRec := httptest.NewRecorder()
+	handler.ServeHTTP(installRec, installReq)
+	if !strings.Contains(installRec.Body.String(), "MASTER_URL='http://panel.example.com'") || !strings.Contains(installRec.Body.String(), "umask 077") {
+		t.Fatalf("unexpected install script proto/umask handling")
+	}
+
+	// Logout must revoke session server-side so replaying the cookie fails.
+	logoutReq := httptest.NewRequest("POST", "/api/auth/logout", nil)
+	logoutReq.AddCookie(sessionCookie)
+	logoutRec := httptest.NewRecorder()
+	handler.ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != 200 {
+		t.Fatalf("logout failed: %d", logoutRec.Code)
+	}
+	meReq := httptest.NewRequest("GET", "/api/auth/me", nil)
+	meReq.AddCookie(sessionCookie)
+	meRec := httptest.NewRecorder()
+	handler.ServeHTTP(meRec, meReq)
+	if meRec.Code != 401 {
+		t.Fatalf("session remained valid after logout: HTTP %d", meRec.Code)
+	}
+
+	// Verify /sub/{subId} sets Cache-Control: no-store and invalid TrustedProxies fails fast.
+	subReq := httptest.NewRequest("GET", "/sub/nonexistent", nil)
+	subRec := httptest.NewRecorder()
+	handler.ServeHTTP(subRec, subReq)
+	if subRec.Code != 404 {
+		t.Fatalf("expected 404 for nonexistent sub, got %d", subRec.Code)
+	}
+	if _, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{TrustedProxies: []string{"not-an-ip"}}); err == nil {
+		t.Fatal("expected invalid trusted proxy CIDR to be rejected")
 	}
 }

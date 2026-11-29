@@ -124,6 +124,11 @@ func (s *AuthService) ChangeCredentials(userID uint, currentPassword, newUsernam
 	return s.db.Save(&u).Error
 }
 
+func (s *AuthService) RevokeSessions(userID uint) error {
+	return s.db.Model(&model.User{}).Where("id = ?", userID).
+		UpdateColumn("session_epoch", gorm.Expr("session_epoch + 1")).Error
+}
+
 func (s *AuthService) issueToken(uid uint, epoch int64, exp time.Time) string {
 	payload := fmt.Sprintf("%d:%d:%d", uid, epoch, exp.Unix())
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(payload))
