@@ -97,7 +97,7 @@ func TestExtendedProtocolLinks(t *testing.T) {
 	ss2022 := model.Inbound{Protocol: proto.ProtocolShadowsocks, Port: 8388, Settings: `{"method":"2022-blake3-aes-128-gcm","password":"server+/="}`}
 	ssClash := buildClashConfig(ss2022, cl, "example.com", "", "ss2022")
 	wantSSPass := "password: 'server+/=:" + crypto.Shadowsocks2022UserKey("2022-blake3-aes-128-gcm", cl.Password) + "'"
-	for _, want := range []string{"type: ss", "cipher: 2022-blake3-aes-128-gcm", wantSSPass} {
+	for _, want := range []string{"type: ss", "cipher: 2022-blake3-aes-128-gcm", wantSSPass, "udp: true", "udp-over-tcp: true"} {
 		if !strings.Contains(ssClash, want) {
 			t.Fatalf("SS2022 Clash config missing %q:\n%s", want, ssClash)
 		}

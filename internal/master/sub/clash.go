@@ -53,6 +53,7 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		addKV(1, "transport", transport)
 		addKV(1, "username", yamlQuoted(cl.Email))
 		addKV(1, "password", yamlQuoted(cl.Password))
+		addKV(1, "udp", "true")
 		if v := strField(settings, "multiplexing", ""); v != "" {
 			addKV(1, "multiplexing", yamlString(v))
 		}
@@ -139,6 +140,7 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		addKV(1, "cipher", yamlString(method))
 		addKV(1, "password", yamlQuoted(pwd))
 		addKV(1, "udp", "true")
+		addKV(1, "udp-over-tcp", "true")
 		return strings.Join(lines, "\n")
 	}
 

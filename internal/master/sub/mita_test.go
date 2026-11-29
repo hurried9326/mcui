@@ -30,6 +30,7 @@ func TestMieruShareLink(t *testing.T) {
 		"transport: UDP",
 		"username: 'alice@home'",
 		"password: 'p:@/?#'",
+		"udp: true",
 		"multiplexing: MULTIPLEXING_HIGH",
 		"handshake-mode: HANDSHAKE_NO_WAIT",
 		"traffic-pattern: 'CCoQARoECAEQCiIY'",
