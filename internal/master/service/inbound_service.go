@@ -24,16 +24,17 @@ func NewInboundService(gdb *gorm.DB, reconcile *ReconcileService) *InboundServic
 }
 
 type InboundInput struct {
-	NodeID         uint               `json:"nodeId"`
-	CoreType       proto.CoreType     `json:"coreType"`
-	Remark         string             `json:"remark"`
-	Enable         *bool              `json:"enable,omitempty"`
-	Listen         string             `json:"listen"`
-	Port           int                `json:"port"`
-	Protocol       proto.ProtocolType `json:"protocol"`
-	Settings       json.RawMessage    `json:"settings,omitempty"`
-	StreamSettings json.RawMessage    `json:"streamSettings,omitempty"`
-	Sniffing       json.RawMessage    `json:"sniffing,omitempty"`
+	NodeID          uint               `json:"nodeId"`
+	CoreType        proto.CoreType     `json:"coreType"`
+	Remark          string             `json:"remark"`
+	Enable          *bool              `json:"enable,omitempty"`
+	Listen          string             `json:"listen"`
+	ConnectIPFamily string             `json:"connectIpFamily"`
+	Port            int                `json:"port"`
+	Protocol        proto.ProtocolType `json:"protocol"`
+	Settings        json.RawMessage    `json:"settings,omitempty"`
+	StreamSettings  json.RawMessage    `json:"streamSettings,omitempty"`
+	Sniffing        json.RawMessage    `json:"sniffing,omitempty"`
 }
 
 func validateInboundInput(in InboundInput) error {
@@ -42,6 +43,9 @@ func validateInboundInput(in InboundInput) error {
 	}
 	if in.Port < 1 || in.Port > 65535 {
 		return errors.New("port must be between 1 and 65535")
+	}
+	if in.ConnectIPFamily != "" && in.ConnectIPFamily != "ipv4" && in.ConnectIPFamily != "ipv6" {
+		return errors.New("connectIpFamily must be ipv4 or ipv6")
 	}
 	switch in.Protocol {
 	case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks, proto.ProtocolMieru:
@@ -150,6 +154,9 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 	if in.CoreType == "" {
 		in.CoreType = proto.CoreXray
 	}
+	if in.ConnectIPFamily == "" {
+		in.ConnectIPFamily = "ipv4"
+	}
 	if err := validateInboundInput(in); err != nil {
 		return nil, err
 	}
@@ -190,17 +197,18 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 	}
 
 	ib := model.Inbound{
-		NodeID:         in.NodeID,
-		CoreType:       in.CoreType,
-		Tag:            tag,
-		Remark:         remark,
-		Enable:         enable,
-		Listen:         listen,
-		Port:           in.Port,
-		Protocol:       in.Protocol,
-		Settings:       defaultJSONText(in.Settings, "{}"),
-		StreamSettings: defaultJSONText(in.StreamSettings, `{"network":"tcp","security":"none"}`),
-		Sniffing:       defaultJSONText(in.Sniffing, `{"enabled":true,"destOverride":["http","tls","quic"]}`),
+		NodeID:          in.NodeID,
+		CoreType:        in.CoreType,
+		Tag:             tag,
+		Remark:          remark,
+		Enable:          enable,
+		Listen:          listen,
+		ConnectIPFamily: in.ConnectIPFamily,
+		Port:            in.Port,
+		Protocol:        in.Protocol,
+		Settings:        defaultJSONText(in.Settings, "{}"),
+		StreamSettings:  defaultJSONText(in.StreamSettings, `{"network":"tcp","security":"none"}`),
+		Sniffing:        defaultJSONText(in.Sniffing, `{"enabled":true,"destOverride":["http","tls","quic"]}`),
 	}
 	if err := s.db.Create(&ib).Error; err != nil {
 		return nil, err
@@ -264,6 +272,9 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 	if in.Enable != nil {
 		updates["enable"] = *in.Enable
 	}
+	if in.ConnectIPFamily != "" {
+		updates["connect_ip_family"] = in.ConnectIPFamily
+	}
 	if listen := strings.TrimSpace(in.Listen); listen != "" {
 		updates["listen"] = listen
 	}
@@ -287,6 +298,20 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{oldNodeID, ib.NodeID})
 	ib.SyncStatus = syncResult.SyncStatus
 	ib.SyncErrors = syncResult.SyncErrors
+	return &ib, nil
+}
+
+func (s *InboundService) SetConnectIPFamily(id uint, family string) (*model.Inbound, error) {
+	if family != "ipv4" && family != "ipv6" {
+		return nil, errors.New("connectIpFamily must be ipv4 or ipv6")
+	}
+	if err := s.db.Model(&model.Inbound{}).Where("id = ?", id).Update("connect_ip_family", family).Error; err != nil {
+		return nil, err
+	}
+	var ib model.Inbound
+	if err := s.db.First(&ib, id).Error; err != nil {
+		return nil, err
+	}
 	return &ib, nil
 }
 

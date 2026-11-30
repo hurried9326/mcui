@@ -1,6 +1,7 @@
 export type CoreType = 'xray' | 'sing-box' | 'mita' | (string & {});
 export type CoreState = 'uninstalled' | 'installing' | 'stopped' | 'running' | 'error';
 export type ProtocolType = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | (string & {});
+export type ConnectIPFamily = 'ipv4' | 'ipv6';
 
 export interface User {
   id: number;
@@ -63,6 +64,7 @@ export interface InboundItem {
   remark: string;
   enable: boolean;
   listen: string;
+  connectIpFamily: ConnectIPFamily;
   port: number;
   protocol: ProtocolType;
   settings: string;

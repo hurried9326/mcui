@@ -24,7 +24,7 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 	})
 
 	nodeA := model.Node{Name: "uktest", PublicHost: "uk.example.com", NodeTokenHash: "token-hash-a", Enabled: true}
-	nodeB := model.Node{Name: "tokyo-01", PublicIPv4: "203.0.113.8", NodeTokenHash: "token-hash-b", Enabled: true}
+	nodeB := model.Node{Name: "tokyo-01", PublicIPv4: "203.0.113.8", PublicIPv6: "2001:db8::8", NodeTokenHash: "token-hash-b", Enabled: true}
 	if err := gdb.Create(&nodeA).Error; err != nil {
 		t.Fatalf("create nodeA: %v", err)
 	}
@@ -45,16 +45,17 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 		StreamSettings: `{"network":"tcp","security":"reality"}`,
 	}
 	ibB := model.Inbound{
-		NodeID:         nodeB.ID,
-		CoreType:       proto.CoreXray,
-		Tag:            "ib-b",
-		Remark:         "Trojan-8443",
-		Enable:         true,
-		Listen:         "0.0.0.0",
-		Port:           8443,
-		Protocol:       proto.ProtocolTrojan,
-		Settings:       `{}`,
-		StreamSettings: `{"network":"tcp","security":"tls"}`,
+		NodeID:          nodeB.ID,
+		CoreType:        proto.CoreXray,
+		Tag:             "ib-b",
+		Remark:          "Trojan-8443",
+		Enable:          true,
+		Listen:          "0.0.0.0",
+		Port:            8443,
+		Protocol:        proto.ProtocolTrojan,
+		ConnectIPFamily: "ipv6",
+		Settings:        `{}`,
+		StreamSettings:  `{"network":"tcp","security":"tls"}`,
 	}
 	if err := gdb.Create(&ibA).Error; err != nil {
 		t.Fatalf("create ibA: %v", err)
@@ -104,13 +105,16 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 		}
 	}
 
-	if bundle.LinkItems[1].NodeName != "tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
+	if bundle.LinkItems[1].NodeName != "[IPv6] tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
 		t.Fatalf("unexpected second item: %+v", bundle.LinkItems[1])
 	}
 	if bundle.LinkItems[1].InboundRemark != "Trojan-8443" || bundle.LinkItems[1].Port != 8443 || bundle.LinkItems[1].Link != bundle.Links[1] {
 		t.Fatalf("unexpected second item fields: %+v", bundle.LinkItems[1])
 	}
-	for _, want := range []string{"- name: 'Trojan-8443-alice@example.com'", "type: trojan", "server: 203.0.113.8", "port: 8443", "password: 'secret'"} {
+	if !strings.Contains(bundle.LinkItems[1].Link, "@[2001:db8::8]:8443") {
+		t.Fatalf("expected IPv6 in second link: %q", bundle.LinkItems[1].Link)
+	}
+	for _, want := range []string{"- name: 'Trojan-8443-alice@example.com'", "type: trojan", "server: '2001:db8::8'", "port: 8443", "password: 'secret'"} {
 		if !strings.Contains(bundle.LinkItems[1].ClashConfig, want) {
 			t.Fatalf("second ClashConfig missing %q:\n%s", want, bundle.LinkItems[1].ClashConfig)
 		}

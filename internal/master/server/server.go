@@ -209,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/inbounds", s.requireAdmin(s.handleListInbounds))
 	mux.HandleFunc("POST /api/inbounds", s.requireAdmin(s.handleCreateInbound))
 	mux.HandleFunc("PUT /api/inbounds/{id}", s.requireAdmin(s.handleUpdateInbound))
+	mux.HandleFunc("PATCH /api/inbounds/{id}/connect-ip-family", s.requireAdmin(s.handleSetInboundConnectIPFamily))
 	mux.HandleFunc("DELETE /api/inbounds/{id}", s.requireAdmin(s.handleDeleteInbound))
 	mux.HandleFunc("POST /api/xray/reality-keys", s.requireAdmin(s.handleGenerateRealityKeys))
 	mux.HandleFunc("POST /api/xray/vless-encryption", s.requireAdmin(s.handleGenerateVLESSEncryption))
@@ -697,6 +698,26 @@ func (s *Server) handleUpdateInbound(w http.ResponseWriter, r *http.Request, _ *
 		return
 	}
 	ib, err := s.inboundSvc.UpdateInbound(r.Context(), id, in)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Inbound]{Success: true, Obj: ib})
+}
+
+func (s *Server) handleSetInboundConnectIPFamily(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var input struct {
+		ConnectIPFamily string `json:"connectIpFamily"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	ib, err := s.inboundSvc.SetConnectIPFamily(id, input.ConnectIPFamily)
 	if err != nil {
 		writeGormErr(w, err)
 		return

@@ -25,4 +25,12 @@ func TestValidateInboundInputRequiresXraySettingsObject(t *testing.T) {
 	if err := validateInboundInput(input); err != nil {
 		t.Fatalf("omitted settings rejected: %v", err)
 	}
+	input.ConnectIPFamily = "ipv6"
+	if err := validateInboundInput(input); err != nil {
+		t.Fatalf("IPv6 connection family rejected: %v", err)
+	}
+	input.ConnectIPFamily = "ipv5"
+	if err := validateInboundInput(input); err == nil {
+		t.Fatal("unsupported connection IP family should be rejected")
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -92,7 +93,11 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		if !ok {
 			continue
 		}
-		host := resolveNodeHost(node)
+		family := ib.ConnectIPFamily
+		if family == "" {
+			family = "ipv4"
+		}
+		host := resolveNodeHost(node, family)
 		if host == "" {
 			continue
 		}
@@ -103,11 +108,15 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		remark := fmt.Sprintf("%s-%s", ib.Remark, cl.Email)
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
 			clashCfg := buildClashConfig(ib, cl, host, flow, remark)
+			nodeName := node.Name
+			if family == "ipv6" {
+				nodeName = "[IPv6] " + nodeName
+			}
 			bundle.Links = append(bundle.Links, uri)
 			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
 				CoreType:      ib.CoreType,
 				NodeID:        node.ID,
-				NodeName:      node.Name,
+				NodeName:      nodeName,
 				InboundID:     ib.ID,
 				InboundRemark: ib.Remark,
 				Protocol:      ib.Protocol,
@@ -123,15 +132,27 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 	return bundle, nil
 }
 
-func resolveNodeHost(n model.Node) string {
-	if h := strings.TrimSpace(n.PublicHost); h != "" {
-		return h
+func resolveNodeHost(n model.Node, family string) string {
+	if host := strings.TrimSpace(n.PublicHost); host != "" {
+		ip := net.ParseIP(strings.Trim(host, "[]"))
+		if ip == nil {
+			return host
+		}
+		if family == "ipv4" && ip.To4() != nil {
+			return ip.String()
+		}
+		if family == "ipv6" && ip.To4() == nil {
+			return "[" + ip.String() + "]"
+		}
 	}
-	if h := strings.TrimSpace(n.PublicIPv4); h != "" {
-		return h
+	if family == "ipv6" {
+		if ip := net.ParseIP(strings.Trim(strings.TrimSpace(n.PublicIPv6), "[]")); ip != nil && ip.To4() == nil {
+			return "[" + ip.String() + "]"
+		}
+		return ""
 	}
-	if h := strings.TrimSpace(n.PublicIPv6); h != "" {
-		return "[" + strings.Trim(h, "[]") + "]"
+	if ip := net.ParseIP(strings.TrimSpace(n.PublicIPv4)); ip != nil && ip.To4() != nil {
+		return ip.String()
 	}
 	return ""
 }

@@ -62,20 +62,21 @@ type NodeCore struct {
 }
 
 type Inbound struct {
-	ID             uint               `json:"id" gorm:"primaryKey;autoIncrement"`
-	NodeID         uint               `json:"nodeId" gorm:"index;not null;uniqueIndex:idx_node_port,priority:1"`
-	CoreType       proto.CoreType     `json:"coreType" gorm:"size:32;not null;default:'xray'"`
-	Tag            string             `json:"tag" gorm:"uniqueIndex;size:128;not null"`
-	Remark         string             `json:"remark" gorm:"size:128;not null"`
-	Enable         bool               `json:"enable" gorm:"not null"`
-	Listen         string             `json:"listen" gorm:"size:64;default:'0.0.0.0'"`
-	Port           int                `json:"port" gorm:"not null;uniqueIndex:idx_node_port,priority:2"`
-	Protocol       proto.ProtocolType `json:"protocol" gorm:"size:32;not null"`
-	Settings       string             `json:"settings" gorm:"type:text"`
-	StreamSettings string             `json:"streamSettings" gorm:"type:text"`
-	Sniffing       string             `json:"sniffing" gorm:"type:text"`
-	Up             int64              `json:"up" gorm:"default:0"`
-	Down           int64              `json:"down" gorm:"default:0"`
+	ID              uint               `json:"id" gorm:"primaryKey;autoIncrement"`
+	NodeID          uint               `json:"nodeId" gorm:"index;not null;uniqueIndex:idx_node_port,priority:1"`
+	CoreType        proto.CoreType     `json:"coreType" gorm:"size:32;not null;default:'xray'"`
+	Tag             string             `json:"tag" gorm:"uniqueIndex;size:128;not null"`
+	Remark          string             `json:"remark" gorm:"size:128;not null"`
+	Enable          bool               `json:"enable" gorm:"not null"`
+	Listen          string             `json:"listen" gorm:"size:64;default:'0.0.0.0'"`
+	ConnectIPFamily string             `json:"connectIpFamily" gorm:"size:8;not null;default:'ipv4'"`
+	Port            int                `json:"port" gorm:"not null;uniqueIndex:idx_node_port,priority:2"`
+	Protocol        proto.ProtocolType `json:"protocol" gorm:"size:32;not null"`
+	Settings        string             `json:"settings" gorm:"type:text"`
+	StreamSettings  string             `json:"streamSettings" gorm:"type:text"`
+	Sniffing        string             `json:"sniffing" gorm:"type:text"`
+	Up              int64              `json:"up" gorm:"default:0"`
+	Down            int64              `json:"down" gorm:"default:0"`
 
 	NodeName    string   `json:"nodeName,omitempty" gorm:"-"`
 	ClientCount int      `json:"clientCount" gorm:"-"`

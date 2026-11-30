@@ -34,6 +34,7 @@ import {
   apiRequest,
   formatBytes,
   type ConfigSyncResult,
+  type ConnectIPFamily,
   type CoreType,
   type InboundItem,
   type NodeCore,
@@ -66,6 +67,7 @@ interface InboundFormValues {
   remark: string;
   protocol: ProtocolType;
   listen: string;
+  connectIpFamily: ConnectIPFamily;
   port: number;
   enable: boolean;
   network: TransportType;
@@ -776,6 +778,7 @@ export default function InboundsPage() {
         remark: v.remark,
         enable: v.enable,
         listen: v.listen || '0.0.0.0',
+        connectIpFamily: v.connectIpFamily || 'ipv4',
         port: v.port,
         protocol: v.protocol,
         settings,
@@ -817,6 +820,19 @@ export default function InboundsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
+  const connectIPFamilyMutation = useMutation({
+    mutationFn: ({ id, family }: { id: number; family: ConnectIPFamily }) =>
+      apiRequest<InboundItem>(`/api/inbounds/${id}/connect-ip-family`, {
+        method: 'PATCH',
+        body: JSON.stringify({ connectIpFamily: family }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['clients'] });
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
   const openCreate = async () => {
     setEditing(null);
     setConfigMode('form');
@@ -847,6 +863,7 @@ export default function InboundsPage() {
       coreType: defaultCore,
       protocol: defaultProto,
       listen: '0.0.0.0',
+      connectIpFamily: 'ipv4',
       port: Math.floor(10000 + Math.random() * 45000),
       enable: true,
       network: defaultNet,
@@ -899,6 +916,7 @@ export default function InboundsPage() {
       remark: ib.remark,
       protocol: ib.protocol,
       listen: ib.listen,
+      connectIpFamily: ib.connectIpFamily || 'ipv4',
       port: ib.port,
       enable: ib.enable,
       ...extracted,
@@ -1025,13 +1043,33 @@ export default function InboundsPage() {
           size="small"
           loading={isLoading}
           dataSource={filtered}
-          scroll={{ x: 840 }}
+          scroll={{ x: 960 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
               title: '状态',
               width: 72,
               render: (_, r) => <Tag color={r.enable ? 'success' : 'default'}>{r.enable ? '启用' : '停用'}</Tag>,
+            },
+            {
+              title: '连接 IP',
+              width: 116,
+              render: (_, r) => (
+                <Tooltip title="选择分享链接与订阅使用的公网 IP 地址类型">
+                  <Segmented
+                    size="small"
+                    value={r.connectIpFamily || 'ipv4'}
+                    options={[
+                      { label: 'IPv4', value: 'ipv4' },
+                      { label: 'IPv6', value: 'ipv6' },
+                    ]}
+                    disabled={connectIPFamilyMutation.isPending && connectIPFamilyMutation.variables?.id === r.id}
+                    onChange={(value) =>
+                      connectIPFamilyMutation.mutate({ id: r.id, family: value as ConnectIPFamily })
+                    }
+                  />
+                </Tooltip>
+              ),
             },
             {
               title: '所属节点',
@@ -1093,9 +1131,10 @@ export default function InboundsPage() {
             {
               title: '累计流量',
               render: (_, r) => (
-                <span className="mono" style={{ fontSize: 12.5 }}>
-                  ↑ {formatBytes(r.up)} / ↓ {formatBytes(r.down)}
-                </span>
+                <Space orientation="vertical" size={0} className="mono" style={{ fontSize: 12.5 }}>
+                  <span>↑ {formatBytes(r.up)}</span>
+                  <span>↓ {formatBytes(r.down)}</span>
+                </Space>
               ),
             },
             {
@@ -1201,10 +1240,22 @@ export default function InboundsPage() {
               <Input placeholder="例如: HK-Reality-主力" />
             </Form.Item>
 
-            <div className="mcui-form-grid-3-switch">
+            <div className="mcui-form-grid-2">
               <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
                 <Select onChange={handleProtocolChange} options={protocolOptions} />
               </Form.Item>
+              <Form.Item name="connectIpFamily" label="默认连接 IP">
+                <Segmented
+                  block
+                  options={[
+                    { label: 'IPv4', value: 'ipv4' },
+                    { label: 'IPv6', value: 'ipv6' },
+                  ]}
+                />
+              </Form.Item>
+            </div>
+
+            <div className="mcui-form-grid-2-switch">
               <Form.Item name="listen" label="监听 IP" extra={protocol === 'mieru' ? 'Mieru 监听所有网络接口' : undefined}>
                 <Input placeholder="0.0.0.0" disabled={protocol === 'mieru'} />
               </Form.Item>
