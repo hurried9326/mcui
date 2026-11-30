@@ -12,7 +12,9 @@
 
 本节记录后续代码变更，不改写上方针对原提交的历史结论。修复内容包括：Xray 配置渲染或其他应用阶段失败时按期望入站统一核对凭据撤回，并阻止不安全 LKG 恢复；入站 API 拒绝非对象的 Xray `settings`；Mita 清空配置先持久化撤回标记、检查文件删除结果，并在启动恢复时跳过被标记的 LKG；Mita 安全回滚同时检查监听端口绑定；Master 仅在 Agent 明确返回 `applied: true` 时报告节点已同步；旧版 Agent 的非默认 Xray 路由、出站及高级配置会保持待同步，直到升级到 `v1.1.0-alpha` 或更新版本。
 
-旧 Agent 的“成功信封”但缺少应用结果与 Xray 渲染失败是不同故障：前者现在会标记为待同步，后者由 Agent 返回应用错误并撤回不安全的旧凭据。针对以上边界的回归检查结果将在本次提交后补录。
+旧 Agent 的“成功信封”但缺少应用结果与 Xray 渲染失败是不同故障：前者现在会标记为待同步，后者由 Agent 返回应用错误并撤回不安全的旧凭据。
+
+验证结果：`uk:/root/mcui` 在 Linux/amd64、Go `1.26.11` 上对 `internal/agent/core/xray`、`internal/agent/core/mita` 和 `internal/master/service` 执行 `go test` 全部通过（代码提交 `d5ecbf4`）；这些测试包同时完成编译，因此未另跑构建。Windows 本地针对新增边界的测试及三包 `go vet` 通过；本地整包测试受沙箱禁止回环监听和 SQLite 临时文件清理限制，远程 Linux 回归已通过。
 
 ## 范围与方法
 
