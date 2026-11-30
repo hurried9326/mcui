@@ -647,7 +647,7 @@ export default function ClientsPage() {
                               </Typography.Text>
                             </Tooltip>
                             <Tag
-                              color="blue"
+                              className="client-share-node-tag"
                               style={{
                                 marginInlineEnd: 0,
                                 flexShrink: 0,

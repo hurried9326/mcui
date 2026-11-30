@@ -2,6 +2,7 @@ package sub_test
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,7 +106,7 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 		}
 	}
 
-	if bundle.LinkItems[1].NodeName != "[IPv6] tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
+	if bundle.LinkItems[1].NodeName != "tokyo-01" || bundle.LinkItems[1].NodeID != nodeB.ID || bundle.LinkItems[1].InboundID != ibB.ID {
 		t.Fatalf("unexpected second item: %+v", bundle.LinkItems[1])
 	}
 	if bundle.LinkItems[1].InboundRemark != "Trojan-8443" || bundle.LinkItems[1].Port != 8443 || bundle.LinkItems[1].Link != bundle.Links[1] {
@@ -114,7 +115,14 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 	if !strings.Contains(bundle.LinkItems[1].Link, "@[2001:db8::8]:8443") {
 		t.Fatalf("expected IPv6 in second link: %q", bundle.LinkItems[1].Link)
 	}
-	for _, want := range []string{"- name: 'Trojan-8443-alice@example.com'", "type: trojan", "server: '2001:db8::8'", "port: 8443", "password: 'secret'"} {
+	parsedLink, err := url.Parse(bundle.LinkItems[1].Link)
+	if err != nil {
+		t.Fatalf("parse second share link: %v", err)
+	}
+	if parsedLink.Fragment != "[IPv6] tokyo-01-Trojan-8443-alice@example.com" {
+		t.Fatalf("unexpected IPv6 share link name: %q", parsedLink.Fragment)
+	}
+	for _, want := range []string{"- name: '[IPv6] tokyo-01-Trojan-8443-alice@example.com'", "type: trojan", "server: '2001:db8::8'", "port: 8443", "password: 'secret'"} {
 		if !strings.Contains(bundle.LinkItems[1].ClashConfig, want) {
 			t.Fatalf("second ClashConfig missing %q:\n%s", want, bundle.LinkItems[1].ClashConfig)
 		}

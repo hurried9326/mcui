@@ -106,17 +106,16 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 			flow = ov
 		}
 		remark := fmt.Sprintf("%s-%s", ib.Remark, cl.Email)
+		if family == "ipv6" {
+			remark = fmt.Sprintf("[IPv6] %s-%s-%s", node.Name, ib.Remark, cl.Email)
+		}
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
 			clashCfg := buildClashConfig(ib, cl, host, flow, remark)
-			nodeName := node.Name
-			if family == "ipv6" {
-				nodeName = "[IPv6] " + nodeName
-			}
 			bundle.Links = append(bundle.Links, uri)
 			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
 				CoreType:      ib.CoreType,
 				NodeID:        node.ID,
-				NodeName:      nodeName,
+				NodeName:      node.Name,
 				InboundID:     ib.ID,
 				InboundRemark: ib.Remark,
 				Protocol:      ib.Protocol,
