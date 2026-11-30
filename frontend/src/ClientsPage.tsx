@@ -620,27 +620,18 @@ export default function ClientsPage() {
                         className="code-box"
                         style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px' }}
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <Space size={6} style={{ minWidth: 0, flexWrap: 'wrap' }}>
+                        <div className="client-share-link-header">
+                          <div className="client-share-link-details">
                             <Tooltip title={tooltipTitle}>
                               <Typography.Text
                                 strong
+                                className="client-share-link-inbound"
                                 style={{
                                   fontSize: 13,
                                   maxWidth: 220,
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
                                   whiteSpace: 'nowrap',
-                                  display: 'inline-block',
-                                  verticalAlign: 'middle',
                                 }}
                               >
                                 {inboundLabel}
@@ -663,30 +654,32 @@ export default function ClientsPage() {
                                 {coreMeta.name}
                               </Tag>
                             )}
-                          </Space>
-                          <Tooltip
-                            title={
-                              hasClash
-                                ? format === 'clash'
-                                  ? '切回标准分享链接'
-                                  : '切换为 Clash (Mihomo) 节点配置'
-                                : '当前协议或传输方式暂不支持 Clash 配置'
-                            }
-                          >
-                            <Button
-                              size="small"
-                              icon={<SwapOutlined />}
-                              disabled={!hasClash}
-                              onClick={() =>
-                                setNodeFormats((prev) => ({
-                                  ...prev,
-                                  [itemKey]: format === 'clash' ? 'link' : 'clash',
-                                }))
+                          </div>
+                          <span className="client-share-link-action">
+                            <Tooltip
+                              title={
+                                hasClash
+                                  ? format === 'clash'
+                                    ? '切回标准分享链接'
+                                    : '切换为 Clash (Mihomo) 节点配置'
+                                  : '当前协议或传输方式暂不支持 Clash 配置'
                               }
                             >
-                              {format === 'clash' ? '分享链接' : 'Clash 配置'}
-                            </Button>
-                          </Tooltip>
+                              <Button
+                                size="small"
+                                icon={<SwapOutlined />}
+                                disabled={!hasClash}
+                                onClick={() =>
+                                  setNodeFormats((prev) => ({
+                                    ...prev,
+                                    [itemKey]: format === 'clash' ? 'link' : 'clash',
+                                  }))
+                                }
+                              >
+                                {format === 'clash' ? '分享链接' : 'Clash 配置'}
+                              </Button>
+                            </Tooltip>
+                          </span>
                         </div>
                         <div
                           style={{
