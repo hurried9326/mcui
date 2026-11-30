@@ -227,8 +227,11 @@ func TestReleaseSecurityRenderFailureDoesNotKeepRevokedCredential(t *testing.T) 
 	}
 	restarted := NewDriver(filepath.Dir(filepath.Dir(d.baseDir)))
 	t.Cleanup(func() { _ = restarted.Stop(context.Background()) })
-	if err := restarted.RestoreLKG(context.Background()); err == nil {
-		t.Fatal("revoked LKG was not blocked after render failure")
+	if err := restarted.RestoreLKG(context.Background()); err != nil {
+		t.Fatalf("blocked LKG should be skipped without failing startup: %v", err)
+	}
+	if restarted.Status().State == proto.CoreRunning {
+		t.Fatal("revoked LKG was restored after render failure")
 	}
 }
 

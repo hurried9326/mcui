@@ -551,7 +551,7 @@ func (d *Driver) RestoreLKG(_ context.Context) error {
 			return nil
 		}
 		if string(block) == "revoked" {
-			return errors.New("xray last-known-good config is blocked after a rejected update")
+			return nil
 		}
 		raw, readErr := os.ReadFile(d.lkgConfigPath())
 		if errors.Is(readErr, os.ErrNotExist) {
