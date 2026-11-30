@@ -2,6 +2,7 @@ package mita
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -46,10 +47,11 @@ func NewDriver(dataDir string) *Driver {
 	}
 	return d
 }
-func (d *Driver) bin() string    { return filepath.Join(d.dir, "mita") }
-func (d *Driver) cfg() string    { return filepath.Join(d.dir, "config.json") }
-func (d *Driver) lkg() string    { return filepath.Join(d.dir, "config.lkg.json") }
-func (d *Driver) socket() string { return filepath.Join(d.dir, "mita.sock") }
+func (d *Driver) bin() string      { return filepath.Join(d.dir, "mita") }
+func (d *Driver) cfg() string      { return filepath.Join(d.dir, "config.json") }
+func (d *Driver) lkg() string      { return filepath.Join(d.dir, "config.lkg.json") }
+func (d *Driver) lkgBlock() string { return filepath.Join(d.dir, "config.lkg.blocked") }
+func (d *Driver) socket() string   { return filepath.Join(d.dir, "mita.sock") }
 func (d *Driver) env() []string {
 	return append(os.Environ(), "MITA_CONFIG_JSON_FILE="+d.cfg(), "MITA_UDS_PATH="+d.socket(), "MITA_INSECURE_UDS=1")
 }
@@ -381,25 +383,58 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 	}
 	if len(spec.Inbounds) == 0 || userCount == 0 {
 		d.stopLocked()
-		_ = os.Remove(d.cfg())
-		_ = os.Remove(d.lkg())
+		d.hash = ""
+		d.state = proto.CoreStopped
+		if err := os.MkdirAll(d.dir, 0700); err != nil {
+			d.state = proto.CoreError
+			d.errorMsg = fmt.Sprintf("prepare Mita config revocation marker: %v", err)
+			return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+		}
+		if err := os.WriteFile(d.lkgBlock(), []byte("empty"), 0600); err != nil {
+			d.state = proto.CoreError
+			d.errorMsg = fmt.Sprintf("block stale Mita configuration: %v", err)
+			return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+		}
+		var removeErr error
+		for _, path := range []string{d.cfg(), d.lkg()} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				removeErr = errors.Join(removeErr, fmt.Errorf("remove revoked Mita configuration %s: %w", filepath.Base(path), err))
+			}
+		}
+		if removeErr != nil {
+			d.state = proto.CoreError
+			d.errorMsg = removeErr.Error()
+			return proto.ApplyStateResponse{}, removeErr
+		}
 		d.hash = "empty"
 		d.errorMsg = ""
-		d.state = proto.CoreStopped
 		return proto.ApplyStateResponse{Applied: true, ConfigHash: "empty"}, nil
 	}
 	revokeUnsafeRollback := func() {
 		// A rejected configuration must not keep serving credentials that were
 		// removed from the desired state.
 		desiredUsers := map[string]string{}
+		desiredPortBindings := make([]map[string]any, 0, len(spec.Inbounds))
 		for _, inbound := range spec.Inbounds {
+			settings, network, _, _, parseErr := mieru.Parse(inbound.Settings, inbound.StreamSettings, inbound.Port)
+			if parseErr == nil {
+				binding := map[string]any{"protocol": network}
+				if settings.PortRange != "" {
+					binding["portRange"] = settings.PortRange
+				} else {
+					binding["port"] = inbound.Port
+				}
+				desiredPortBindings = append(desiredPortBindings, binding)
+			}
 			for _, user := range inbound.Users {
 				desiredUsers[user.Email] = user.Password
 			}
 		}
 		desired := struct {
-			Users []map[string]string `json:"users"`
+			PortBindings []map[string]any    `json:"portBindings"`
+			Users        []map[string]string `json:"users"`
 		}{}
+		desired.PortBindings = desiredPortBindings
 		for name, password := range desiredUsers {
 			desired.Users = append(desired.Users, map[string]string{"name": name, "password": password})
 		}
@@ -452,18 +487,28 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 	if err = os.WriteFile(d.lkg(), raw, 0600); err != nil {
 		return proto.ApplyStateResponse{}, err
 	}
+	if err = os.Remove(d.lkgBlock()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		d.errorMsg = fmt.Sprintf("clear Mita last-known-good block: %v", err)
+		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+	}
 	d.hash = hash
 	return proto.ApplyStateResponse{Applied: true, ConfigHash: hash}, nil
 }
 func safeRollback(old, desired []byte) bool {
 	var a, b struct {
-		Users []struct {
+		PortBindings []map[string]any `json:"portBindings"`
+		Users        []struct {
 			Name     string `json:"name"`
 			Password string `json:"password"`
 		} `json:"users"`
 	}
 	if json.Unmarshal(old, &a) != nil || json.Unmarshal(desired, &b) != nil {
 		return false
+	}
+	for _, binding := range a.PortBindings {
+		if !containsPortBinding(b.PortBindings, binding) {
+			return false
+		}
 	}
 	allowed := map[string]string{}
 	for _, u := range b.Users {
@@ -477,11 +522,33 @@ func safeRollback(old, desired []byte) bool {
 	return true
 }
 
+func containsPortBinding(bindings []map[string]any, target map[string]any) bool {
+	targetJSON, err := json.Marshal(target)
+	if err != nil {
+		return false
+	}
+	for _, binding := range bindings {
+		bindingJSON, err := json.Marshal(binding)
+		if err == nil && bytes.Equal(bindingJSON, targetJSON) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Driver) RestoreLKG(context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.state == proto.CoreUninstalled {
 		return nil
+	}
+	if _, err := os.Stat(d.lkgBlock()); err == nil {
+		d.hash = "empty"
+		d.state = proto.CoreStopped
+		d.errorMsg = ""
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	raw, err := os.ReadFile(d.lkg())
 	if os.IsNotExist(err) {

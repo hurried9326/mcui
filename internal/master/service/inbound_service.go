@@ -65,6 +65,11 @@ func validateInboundInput(in InboundInput) error {
 		if err != nil {
 			return err
 		}
+	} else if len(in.Settings) > 0 {
+		var settings map[string]json.RawMessage
+		if err := json.Unmarshal(in.Settings, &settings); err != nil || settings == nil {
+			return errors.New("settings must be a JSON object")
+		}
 	}
 	return nil
 }

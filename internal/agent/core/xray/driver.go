@@ -406,14 +406,14 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	if d.apiPort == 0 {
 		port, err := pickFreeLocalPort()
 		if err != nil {
-			return proto.ApplyStateResponse{}, err
+			return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, nil, err)
 		}
 		d.apiPort = port
 	}
 
 	rawCfg, hash, err := RenderConfig(spec, d.apiPort)
 	if err != nil {
-		return proto.ApplyStateResponse{}, err
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, nil, err)
 	}
 
 	if d.state == proto.CoreRunning && d.configHash == hash {
@@ -421,42 +421,31 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	}
 
 	if err := os.MkdirAll(d.baseDir, 0o755); err != nil {
-		return proto.ApplyStateResponse{}, err
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
 	testCfgPath := filepath.Join(d.baseDir, "config.candidate.json")
 	if err := os.WriteFile(testCfgPath, rawCfg, 0o600); err != nil {
-		return proto.ApplyStateResponse{}, err
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
 	defer os.Remove(testCfgPath)
 
 	if err := d.preflightTest(ctx, testCfgPath); err != nil {
-		old, readErr := os.ReadFile(d.configPath())
-		if readErr != nil || !safeCredentialRollback(old, rawCfg) {
-			d.stopLocked()
-			d.state = proto.CoreError
-			d.configHash = ""
-			d.errorMsg = fmt.Sprintf("xray config test failed: %v; stopped to revoke stale credentials", err)
-			if blockErr := os.WriteFile(d.lkgBlockPath(), []byte("revoked"), 0o600); blockErr != nil {
-				return proto.ApplyStateResponse{}, fmt.Errorf("%s; block stale config: %w", d.errorMsg, blockErr)
-			}
-			return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
-		}
-		return proto.ApplyStateResponse{}, fmt.Errorf("xray config test failed: %w", err)
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("xray config test failed: %w", err))
 	}
 
 	previousLKG, lkgErr := os.ReadFile(d.lkgConfigPath())
 	if lkgErr != nil && !errors.Is(lkgErr, os.ErrNotExist) {
-		return proto.ApplyStateResponse{}, fmt.Errorf("read previous xray last-known-good config: %w", lkgErr)
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("read previous xray last-known-good config: %w", lkgErr))
 	}
 	d.stopLocked()
 	d.state = proto.CoreStopped
 	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(rawCfg)), 0o600); err != nil {
-		return proto.ApplyStateResponse{}, fmt.Errorf("block stale xray config: %w", err)
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("block stale xray config: %w", err))
 	}
 
 	if err := os.WriteFile(d.configPath(), rawCfg, 0o600); err != nil {
 		d.errorMsg = err.Error()
-		return proto.ApplyStateResponse{}, err
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
 
 	if err := d.startLocked(); err != nil {
@@ -467,24 +456,87 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		} else if lkgErr == nil {
 			if removeErr := os.Remove(d.lkgConfigPath()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				d.errorMsg = fmt.Sprintf("%v; remove stale xray last-known-good config: %v", err, removeErr)
-				return proto.ApplyStateResponse{}, fmt.Errorf("%s", d.errorMsg)
+				return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, errors.New(d.errorMsg))
 			}
 		}
 		d.errorMsg = err.Error()
-		return proto.ApplyStateResponse{}, err
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
 
 	if err := os.WriteFile(d.lkgConfigPath(), rawCfg, 0o600); err != nil {
 		d.errorMsg = fmt.Sprintf("persist xray last-known-good config: %v", err)
-		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, errors.New(d.errorMsg))
 	}
 	if err := os.Remove(d.lkgBlockPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		d.errorMsg = fmt.Sprintf("clear xray last-known-good block: %v", err)
-		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, errors.New(d.errorMsg))
 	}
 	d.configHash = hash
 	d.errorMsg = ""
 	return proto.ApplyStateResponse{Applied: true, ConfigHash: hash}, nil
+}
+
+// If applying any non-empty desired state fails, do not leave a process or LKG
+// that serves credentials removed from the desired state.
+func (d *Driver) protectCredentialRollback(spec proto.DesiredCoreSpec, candidate []byte, cause error) error {
+	allowed := func(old []byte) bool {
+		if len(candidate) != 0 {
+			return safeCredentialRollback(old, candidate)
+		}
+		return safeCredentialRollbackForSpec(old, spec)
+	}
+	unsafe := false
+	foundConfig := false
+	for _, path := range []string{d.configPath(), d.lkgConfigPath()} {
+		old, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		foundConfig = true
+		if err != nil || !allowed(old) {
+			unsafe = true
+			break
+		}
+	}
+	if !foundConfig && d.state == proto.CoreRunning {
+		unsafe = true
+	}
+	if !unsafe {
+		return cause
+	}
+
+	d.stopLocked()
+	d.state = proto.CoreError
+	d.configHash = ""
+	d.errorMsg = fmt.Sprintf("%v; stopped to revoke stale credentials", cause)
+	if err := os.MkdirAll(d.baseDir, 0o700); err != nil {
+		d.errorMsg = fmt.Sprintf("%s; prepare stale-config block: %v", d.errorMsg, err)
+		return errors.New(d.errorMsg)
+	}
+	if err := os.WriteFile(d.lkgBlockPath(), []byte("revoked"), 0o600); err != nil {
+		d.errorMsg = fmt.Sprintf("%s; block stale config: %v", d.errorMsg, err)
+		return errors.New(d.errorMsg)
+	}
+	return errors.New(d.errorMsg)
+}
+
+func safeCredentialRollbackForSpec(old []byte, spec proto.DesiredCoreSpec) bool {
+	candidate := FullConfig{Inbounds: make([]map[string]any, 0, len(spec.Inbounds))}
+	for _, inbound := range spec.Inbounds {
+		if skipEmptySS2022Inbound(inbound) {
+			continue
+		}
+		rendered, err := renderInbound(inbound)
+		if err != nil {
+			return false
+		}
+		candidate.Inbounds = append(candidate.Inbounds, rendered)
+	}
+	raw, err := json.Marshal(candidate)
+	if err != nil {
+		return false
+	}
+	return safeCredentialRollback(old, raw)
 }
 
 func (d *Driver) RestoreLKG(_ context.Context) error {
@@ -497,6 +549,9 @@ func (d *Driver) RestoreLKG(_ context.Context) error {
 	if err == nil {
 		if string(block) == "empty" {
 			return nil
+		}
+		if string(block) == "revoked" {
+			return errors.New("xray last-known-good config is blocked after a rejected update")
 		}
 		raw, readErr := os.ReadFile(d.lkgConfigPath())
 		if errors.Is(readErr, os.ErrNotExist) {

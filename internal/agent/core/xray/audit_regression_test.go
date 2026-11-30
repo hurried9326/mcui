@@ -205,6 +205,52 @@ func TestReleaseSecurityPreflightFailureDoesNotKeepRevokedCredential(t *testing.
 	}
 }
 
+func TestReleaseSecurityRenderFailureDoesNotKeepRevokedCredential(t *testing.T) {
+	d := releaseCheckDriver(t)
+	oldCredential := "11111111-1111-1111-1111-111111111111"
+	spec := releaseCheckSpec(t, oldCredential)
+	if _, err := d.ApplyState(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if !releaseCheckCredential(spec, oldCredential) {
+		t.Fatal("initial subprocess did not accept its configured credential")
+	}
+	desired := spec
+	desired.Inbounds = append([]proto.InboundSpec(nil), spec.Inbounds...)
+	desired.Inbounds[0].Users = []proto.InboundUserSpec{{Email: "replacement", UUID: "22222222-2222-2222-2222-222222222222"}}
+	desired.Inbounds[0].Settings = json.RawMessage(`[]`)
+	if _, err := d.ApplyState(context.Background(), desired); err == nil {
+		t.Fatal("malformed settings were accepted")
+	}
+	if releaseCheckCredential(spec, oldCredential) {
+		t.Fatal("revoked credential remains accepted after render failure")
+	}
+	restarted := NewDriver(filepath.Dir(filepath.Dir(d.baseDir)))
+	t.Cleanup(func() { _ = restarted.Stop(context.Background()) })
+	if err := restarted.RestoreLKG(context.Background()); err == nil {
+		t.Fatal("revoked LKG was not blocked after render failure")
+	}
+}
+
+func TestSafeCredentialRollbackForSpecRejectsMalformedSettings(t *testing.T) {
+	oldSpec := proto.DesiredCoreSpec{CoreType: proto.CoreXray, Inbounds: []proto.InboundSpec{{
+		Tag: "releasecheck", Protocol: proto.ProtocolVLESS, Listen: "127.0.0.1", Port: 12345,
+		Settings: json.RawMessage(`{"decryption":"none"}`),
+		Users:    []proto.InboundUserSpec{{Email: "releasecheck", UUID: "11111111-1111-1111-1111-111111111111"}},
+	}}}
+	oldConfig, _, err := RenderConfig(oldSpec, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired := oldSpec
+	desired.Inbounds = append([]proto.InboundSpec(nil), oldSpec.Inbounds...)
+	desired.Inbounds[0].Users = []proto.InboundUserSpec{{Email: "replacement", UUID: "22222222-2222-2222-2222-222222222222"}}
+	desired.Inbounds[0].Settings = json.RawMessage(`[]`)
+	if safeCredentialRollbackForSpec(oldConfig, desired) {
+		t.Fatal("malformed settings should not authorize keeping the old credentials")
+	}
+}
+
 func TestRestoreLKGKeepsAPIPortAndConfigHash(t *testing.T) {
 	d := releaseCheckDriver(t)
 	spec := releaseCheckSpec(t, "11111111-1111-1111-1111-111111111111")

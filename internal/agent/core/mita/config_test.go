@@ -1,6 +1,7 @@
 package mita
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"os"
@@ -83,8 +84,47 @@ func TestMetricsAndSafeRollback(t *testing.T) {
 	if safeRollback(old, []byte(`{"users":[]}`)) || safeRollback(old, []byte(`{"users":[{"name":"alice","password":"b"}]}`)) {
 		t.Fatal("rollback would restore revoked credentials")
 	}
+	oldWithBinding := []byte(`{"portBindings":[{"protocol":"TCP","port":443}],"users":[{"name":"alice","password":"a"}]}`)
+	if safeRollback(oldWithBinding, []byte(`{"portBindings":[],"users":[{"name":"alice","password":"a"}]}`)) {
+		t.Fatal("rollback would restore a revoked listening port")
+	}
+	if !safeRollback(oldWithBinding, []byte(`{"portBindings":[{"protocol":"TCP","port":443},{"protocol":"UDP","port":8443}],"users":[{"name":"alice","password":"a"}]}`)) {
+		t.Fatal("rollback with still-allowed ports should be safe")
+	}
 	if _, err := parseMetrics([]byte(strings.Repeat("x", 10))); err == nil {
 		t.Fatal("invalid metrics accepted")
+	}
+}
+
+func TestEmptyApplyBlocksLKGWhenConfigRemovalFails(t *testing.T) {
+	dir := t.TempDir()
+	d := &Driver{dir: dir, state: proto.CoreStopped}
+	for _, path := range []string{d.cfg(), d.lkg()} {
+		if err := os.MkdirAll(filepath.Join(path, "held"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "held", "file"), []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, err := d.ApplyState(context.Background(), proto.DesiredCoreSpec{CoreType: proto.CoreMita}); err == nil || result.Applied {
+		t.Fatalf("failed deletion reported success: %+v, %v", result, err)
+	}
+	if _, err := os.Stat(d.lkgBlock()); err != nil {
+		t.Fatalf("revocation marker missing after failed deletion: %v", err)
+	}
+	if err := os.RemoveAll(d.lkg()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.lkg(), []byte(`{"users":[{"name":"alice","password":"old"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Driver{dir: dir, state: proto.CoreStopped}
+	if err := restarted.RestoreLKG(context.Background()); err != nil {
+		t.Fatalf("blocked LKG should be skipped without failing startup: %v", err)
+	}
+	if restarted.hash != "empty" {
+		t.Fatalf("blocked LKG restored, hash=%q", restarted.hash)
 	}
 }
 

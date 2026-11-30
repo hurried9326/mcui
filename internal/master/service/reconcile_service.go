@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/model"
@@ -138,6 +142,10 @@ func (s *ReconcileService) ReconcileNode(ctx context.Context, nodeID uint) error
 	if s.tunnels == nil || !s.tunnels.IsOnline(nodeID) {
 		return s.db.Model(&model.Node{}).Where("id = ?", nodeID).Update("config_dirty", true).Error
 	}
+	var node model.Node
+	if err := s.db.Select("agent_version").First(&node, nodeID).Error; err != nil {
+		return err
+	}
 
 	var cores []model.NodeCore
 	if err := s.db.Where("node_id = ? AND installed = ?", nodeID, true).Find(&cores).Error; err != nil {
@@ -154,9 +162,16 @@ func (s *ReconcileService) ReconcileNode(ctx context.Context, nodeID uint) error
 			firstErr = errors.Join(firstErr, err)
 			continue
 		}
+		if nc.CoreType == proto.CoreXray && xrayConfigRequiresNewAgent(spec) && !agentVersionAtLeast(node.AgentVersion, "v1.1.0-alpha") {
+			firstErr = errors.Join(firstErr, fmt.Errorf("Xray 出站与路由配置需要 Agent v1.1.0-alpha 或更新版本，当前节点报告版本 %q", node.AgentVersion))
+			continue
+		}
 		pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		_, applyErr := s.tunnels.ApplyState(pctx, nodeID, spec)
+		applyResult, applyErr := s.tunnels.ApplyState(pctx, nodeID, spec)
 		cancel()
+		if applyErr == nil {
+			applyErr = confirmApplied(applyResult)
+		}
 		if applyErr != nil {
 			firstErr = errors.Join(firstErr, applyErr)
 		}
@@ -167,6 +182,77 @@ func (s *ReconcileService) ReconcileNode(ctx context.Context, nodeID uint) error
 		return firstErr
 	}
 	return s.db.Model(&model.Node{}).Where("id = ?", nodeID).Update("config_dirty", false).Error
+}
+
+func xrayConfigRequiresNewAgent(spec proto.DesiredCoreSpec) bool {
+	defaultOutbounds, defaultRouting := defaultXrayConfigRaw()
+	if hasJSONValue(spec.Outbounds) && !sameJSONValue(spec.Outbounds, defaultOutbounds) {
+		return true
+	}
+	if hasJSONValue(spec.Routing) && !sameJSONValue(spec.Routing, defaultRouting) {
+		return true
+	}
+	for _, raw := range []json.RawMessage{spec.DNS, spec.FakeDNS, spec.Observatory, spec.BurstObservatory, spec.Reverse} {
+		if hasJSONValue(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasJSONValue(raw json.RawMessage) bool {
+	return len(raw) > 0 && strings.TrimSpace(string(raw)) != "null"
+}
+
+func sameJSONValue(a, b json.RawMessage) bool {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+func agentVersionAtLeast(current, minimum string) bool {
+	parse := func(version string) ([3]int, bool) {
+		var partsOut [3]int
+		version = strings.TrimSpace(strings.TrimPrefix(version, "v"))
+		if end := strings.IndexAny(version, "-+"); end >= 0 {
+			version = version[:end]
+		}
+		parts := strings.Split(version, ".")
+		if len(parts) != len(partsOut) {
+			return partsOut, false
+		}
+		for i, part := range parts {
+			value, err := strconv.Atoi(part)
+			if err != nil || value < 0 {
+				return partsOut, false
+			}
+			partsOut[i] = value
+		}
+		return partsOut, true
+	}
+	got, ok := parse(current)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return got[i] > want[i]
+		}
+	}
+	return true
+}
+
+func confirmApplied(result proto.ApplyStateResponse) error {
+	if !result.Applied {
+		return errors.New("agent did not confirm applying the desired core state")
+	}
+	return nil
 }
 
 func (s *ReconcileService) ReconcileAllDirty(ctx context.Context) {

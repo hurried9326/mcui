@@ -40,14 +40,8 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 	})
 
 	for _, ib := range spec.Inbounds {
-		// Xray falls back to single-user SS2022 when no clients are present.
-		if ib.Protocol == proto.ProtocolShadowsocks && len(ib.Users) == 0 {
-			var settings map[string]any
-			if json.Unmarshal(ib.Settings, &settings) == nil {
-				if method, ok := settings["method"].(string); ok && strings.HasPrefix(method, "2022-blake3-") {
-					continue
-				}
-			}
+		if skipEmptySS2022Inbound(ib) {
+			continue
 		}
 		entry, err := renderInbound(ib)
 		if err != nil {
@@ -104,6 +98,19 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 	}
 	sum := sha256.Sum256(raw)
 	return raw, hex.EncodeToString(sum[:16]), nil
+}
+
+func skipEmptySS2022Inbound(ib proto.InboundSpec) bool {
+	// Xray falls back to single-user SS2022 when no clients are present.
+	if ib.Protocol != proto.ProtocolShadowsocks || len(ib.Users) != 0 {
+		return false
+	}
+	var settings map[string]any
+	if json.Unmarshal(ib.Settings, &settings) != nil {
+		return false
+	}
+	method, _ := settings["method"].(string)
+	return strings.HasPrefix(method, "2022-blake3-")
 }
 
 func decodeOptionalSection(raw json.RawMessage) any {
