@@ -325,6 +325,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                 <Table
                   rowKey="__idx"
                   size="small"
+                  scroll={{ x: 700 }}
                   columns={columns}
                   dataSource={rows}
                   pagination={false}
@@ -363,10 +364,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                     </div>
 
                     <div className="mcui-form-grid-3">
-                      <div>
-                        <Text>测速目标 URL (destination)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">测速目标 URL (destination)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={burst.pingConfig?.destination || ''}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -379,10 +379,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>探测周期 (interval)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">探测周期 (interval)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={burst.pingConfig?.interval || '1m'}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -395,10 +394,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>超时时间 (timeout)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">超时时间 (timeout)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={burst.pingConfig?.timeout || '5s'}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -411,11 +409,11 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>采样次数 (sampling)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">采样次数 (sampling)</Text>
                         <InputNumber
                           min={1}
-                          style={{ width: '100%', marginTop: 4 }}
+                          style={{ width: '100%' }}
                           value={burst.pingConfig?.sampling ?? 2}
                           onChange={(v) =>
                             mutateTemplate((d) => {
@@ -428,10 +426,10 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>HTTP 方法 (httpMethod)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">HTTP 方法 (httpMethod)</Text>
                         <Select
-                          style={{ width: '100%', marginTop: 4 }}
+                          style={{ width: '100%' }}
                           value={burst.pingConfig?.httpMethod || 'HEAD'}
                           options={['HEAD', 'GET'].map((v) => ({ value: v, label: v }))}
                           onChange={(v) =>
@@ -445,10 +443,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>连通性检查 URL (connectivity，可选)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">连通性检查 URL (connectivity，可选)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={burst.pingConfig?.connectivity || ''}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -480,11 +477,10 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         </Space>
                       </div>
                     </div>
-                    <div className="mcui-form-grid-3">
-                      <div>
-                        <Text>测速 URL (probeURL)</Text>
+                    <div className="mcui-form-grid-2-switch">
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">测速 URL (probeURL)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={obs.probeURL || ''}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -493,10 +489,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>探测间隔 (probeInterval)</Text>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">探测间隔 (probeInterval)</Text>
                         <Input
-                          style={{ marginTop: 4 }}
                           value={obs.probeInterval || '1m'}
                           onChange={(e) =>
                             mutateTemplate((d) => {
@@ -505,9 +500,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                           }
                         />
                       </div>
-                      <div>
-                        <Text>并发测速 (enableConcurrency)</Text>
-                        <div style={{ marginTop: 8 }}>
+                      <div className="mcui-field">
+                        <Text className="mcui-field-label">并发测速</Text>
+                        <div style={{ paddingTop: 4 }}>
                           <Switch
                             checked={obs.enableConcurrency !== false}
                             onChange={(checked) =>
@@ -621,9 +616,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                       </Button>
                     </Space>
                     {fields.map((field) => (
-                      <Space key={field.key} align="baseline" style={{ display: 'flex', marginBottom: 6 }}>
-                        <Form.Item name={[field.name, 'match']} style={{ marginBottom: 0 }}>
-                          <Input placeholder="Tag 前缀或正则" style={{ width: 200 }} />
+                      <div key={field.key} className="mcui-inline-row" style={{ marginBottom: 8 }}>
+                        <Form.Item name={[field.name, 'match']} style={{ flex: 1, minWidth: 160, marginBottom: 0 }}>
+                          <Input placeholder="Tag 前缀或正则" />
                         </Form.Item>
                         <Form.Item name={[field.name, 'value']} style={{ marginBottom: 0 }}>
                           <InputNumber step={0.1} placeholder="权重" style={{ width: 100 }} />
@@ -634,7 +629,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         <Button danger size="small" onClick={() => remove(field.name)}>
                           删除
                         </Button>
-                      </Space>
+                      </div>
                     ))}
                   </div>
                 )}

@@ -1201,7 +1201,7 @@ export default function InboundsPage() {
               <Input placeholder="例如: HK-Reality-主力" />
             </Form.Item>
 
-            <div className="mcui-form-grid-4">
+            <div className="mcui-form-grid-3-switch">
               <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
                 <Select onChange={handleProtocolChange} options={protocolOptions} />
               </Form.Item>
@@ -1371,44 +1371,48 @@ export default function InboundsPage() {
                   </Form.Item>
                   {coreMeta.features.ss2022 && ssMethod?.startsWith('2022-blake3-') && (
                     <Form.Item
-                      name="ssPassword"
                       label="入站密钥（Base64）"
                       extra={`留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`}
-                      rules={[
-                        {
-                          validator: (_, value?: string) => {
-                            if (!value) return Promise.resolve();
-                            try {
-                              const decoded = atob(value);
-                              if (
-                                decoded.length === (ssMethod === '2022-blake3-aes-128-gcm' ? 16 : 32) &&
-                                btoa(decoded) === value
-                              ) {
-                                return Promise.resolve();
-                              }
-                            } catch {
-                              /* invalid Base64 */
-                            }
-                            return Promise.reject(
-                              new Error(
-                                `请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`,
-                              ),
-                            );
-                          },
-                        },
-                      ]}
                     >
-                      <Input
-                        className="mono"
-                        placeholder="留空自动生成，或点击右侧按钮生成"
-                        addonAfter={
-                          coreMeta.features.ss2022KeyGen ? (
-                            <Button type="text" size="small" onClick={fillSS2022Password}>
-                              生成
-                            </Button>
-                          ) : undefined
-                        }
-                      />
+                      <Space.Compact style={{ width: '100%' }}>
+                        <Form.Item
+                          name="ssPassword"
+                          noStyle
+                          rules={[
+                            {
+                              validator: (_, value?: string) => {
+                                if (!value) return Promise.resolve();
+                                try {
+                                  const decoded = atob(value);
+                                  if (
+                                    decoded.length === (ssMethod === '2022-blake3-aes-128-gcm' ? 16 : 32) &&
+                                    btoa(decoded) === value
+                                  ) {
+                                    return Promise.resolve();
+                                  }
+                                } catch {
+                                  /* invalid Base64 */
+                                }
+                                return Promise.reject(
+                                  new Error(
+                                    `请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`,
+                                  ),
+                                );
+                              },
+                            },
+                          ]}
+                        >
+                          <Input
+                            className="mono"
+                            placeholder="留空自动生成，或点击右侧按钮生成"
+                          />
+                        </Form.Item>
+                        {coreMeta.features.ss2022KeyGen && (
+                          <Button onClick={fillSS2022Password}>
+                            生成
+                          </Button>
+                        )}
+                      </Space.Compact>
                     </Form.Item>
                   )}
                   {coreMeta.features.ss2022SingleUserChaCha && ssMethod === '2022-blake3-chacha20-poly1305' && (
@@ -1560,7 +1564,7 @@ export default function InboundsPage() {
                   >
                     <Select mode="tags" tokenSeparators={[',', ' ']} />
                   </Form.Item>
-                  <div className="mcui-form-grid-2">
+                  <div className="mcui-form-grid-3-switch">
                     <Form.Item name="realityFingerprint" label="uTLS 指纹（客户端）">
                       <Select
                         options={['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'].map(
@@ -1568,13 +1572,13 @@ export default function InboundsPage() {
                         )}
                       />
                     </Form.Item>
-                    <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限制）">
+                    <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限）">
                       <InputNumber min={0} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
                     <Form.Item name="realitySpiderX" label="SpiderX（客户端）" rules={[{ pattern: /^\//, message: '路径须以 / 开头' }]}>
                       <Input placeholder="/" />
                     </Form.Item>
-                    <Form.Item name="realityShow" label="Show（调试日志）" valuePropName="checked">
+                    <Form.Item name="realityShow" label="调试日志" valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </div>

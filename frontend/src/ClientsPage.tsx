@@ -468,7 +468,7 @@ export default function ClientsPage() {
         width={640}
       >
         <Form form={form} layout="vertical" autoComplete="off" onFinish={(v) => saveMutation.mutate(v)}>
-          <div className="mcui-form-grid-3">
+          <div className="mcui-form-grid-2-switch">
             <Form.Item name="email" label="客户端标识 (Email / Mieru 用户名)" rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
@@ -560,7 +560,7 @@ export default function ClientsPage() {
         {subModal && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
             <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid rgba(15,23,42,0.08)' }}>
+              <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid var(--mcui-border)' }}>
                 <QRCodeSVG value={subscriptionURL(subModal.client.subId)} size={136} />
               </div>
               <div style={{ flex: 1, minWidth: 240 }}>
@@ -598,12 +598,22 @@ export default function ClientsPage() {
                 <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
                   {subLinkItems.map((item, idx) => {
                     const nodeLabel = item.nodeName || (item.nodeId ? `节点 #${item.nodeId}` : `节点 #${idx + 1}`);
+                    const inboundLabel =
+                      item.inboundRemark || `${formatProtocolLabel(item.protocol)}${item.port ? ` :${item.port}` : ''}`;
                     const coreType = item.coreType || inboundMap.get(item.inboundId)?.coreType;
                     const coreMeta = coreType ? getCoreDescriptor(coreType) : null;
                     const itemKey = String(item.inboundId || idx);
                     const hasClash = Boolean(item.clashConfig);
                     const format = hasClash && nodeFormats[itemKey] === 'clash' ? 'clash' : 'link';
                     const displayValue = format === 'clash' ? item.clashConfig || '' : item.link;
+                    const tooltipTitle = [
+                      inboundLabel,
+                      nodeLabel,
+                      coreMeta?.name,
+                      item.port ? `${formatProtocolLabel(item.protocol)} :${item.port}` : formatProtocolLabel(item.protocol),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
                     return (
                       <div
                         key={itemKey}
@@ -620,35 +630,38 @@ export default function ClientsPage() {
                           }}
                         >
                           <Space size={6} style={{ minWidth: 0, flexWrap: 'wrap' }}>
-                            <Tooltip
-                              title={
-                                item.inboundRemark
-                                  ? `${nodeLabel}${coreMeta ? ` · ${coreMeta.name}` : ''} · ${item.inboundRemark} (${formatProtocolLabel(item.protocol)} :${item.port})`
-                                  : nodeLabel
-                              }
-                            >
-                              <Tag
-                                color="blue"
+                            <Tooltip title={tooltipTitle}>
+                              <Typography.Text
+                                strong
                                 style={{
-                                  marginInlineEnd: 0,
-                                  flexShrink: 0,
-                                  maxWidth: 180,
+                                  fontSize: 13,
+                                  maxWidth: 220,
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  display: 'inline-block',
+                                  verticalAlign: 'middle',
                                 }}
                               >
-                                {nodeLabel}
-                              </Tag>
+                                {inboundLabel}
+                              </Typography.Text>
                             </Tooltip>
+                            <Tag
+                              color="blue"
+                              style={{
+                                marginInlineEnd: 0,
+                                flexShrink: 0,
+                                maxWidth: 160,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {nodeLabel}
+                            </Tag>
                             {coreMeta && (
                               <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0, flexShrink: 0 }}>
                                 {coreMeta.name}
                               </Tag>
-                            )}
-                            {item.inboundRemark && (
-                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                {item.inboundRemark}
-                              </Typography.Text>
                             )}
                           </Space>
                           <Tooltip

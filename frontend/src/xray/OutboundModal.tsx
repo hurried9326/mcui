@@ -269,14 +269,7 @@ export default function OutboundModal({
       destroyOnHidden
     >
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-        <div
-          style={{
-            padding: '10px 12px',
-            borderRadius: 8,
-            background: 'rgba(22, 119, 255, 0.05)',
-            border: '1px solid rgba(22, 119, 255, 0.18)',
-          }}
-        >
+        <div className="mcui-accent-banner">
           <Space orientation="vertical" size={6} style={{ width: '100%' }}>
             <Space size={8} wrap>
               <LinkOutlined />
@@ -585,12 +578,8 @@ export default function OutboundModal({
                             {fields.map((field) => (
                               <div
                                 key={field.key}
-                                style={{
-                                  padding: 10,
-                                  marginBottom: 8,
-                                  border: '1px solid rgba(128,128,128,0.2)',
-                                  borderRadius: 6,
-                                }}
+                                className="mcui-sub-card"
+                                style={{ marginBottom: 8 }}
                               >
                                 <div className="mcui-form-grid-2">
                                   <Form.Item
@@ -614,23 +603,22 @@ export default function OutboundModal({
                                     <InputNumber min={0} style={{ width: '100%' }} />
                                   </Form.Item>
                                 </div>
-                                <Space align="start" style={{ width: '100%', justifyContent: 'space-between' }}>
+                                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                                   <Form.Item
                                     label="AllowedIPs"
                                     name={[field.name, 'allowedIPs']}
-                                    style={{ flex: 1, minWidth: 320, marginBottom: 0 }}
+                                    style={{ flex: 1, minWidth: 220, marginBottom: 0 }}
                                   >
                                     <Select mode="tags" tokenSeparators={[',']} placeholder="0.0.0.0/0, ::/0" />
                                   </Form.Item>
                                   <Button
                                     danger
                                     size="small"
-                                    style={{ marginTop: 30 }}
                                     onClick={() => remove(field.name)}
                                   >
                                     删除 Peer
                                   </Button>
-                                </Space>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -841,7 +829,7 @@ export default function OutboundModal({
                         )}
 
                         {network === 'kcp' && (
-                          <div className="mcui-form-grid-3">
+                          <div className="mcui-form-grid-2-switch">
                             <Form.Item label="MTU" name="kcpMtu">
                               <InputNumber min={576} max={1460} style={{ width: '100%' }} />
                             </Form.Item>
@@ -872,7 +860,7 @@ export default function OutboundModal({
                         )}
 
                         {network === 'grpc' && (
-                          <div className="mcui-form-grid-3">
+                          <div className="mcui-form-grid-2-switch">
                             <Form.Item label="Service Name" name="grpcServiceName">
                               <Input placeholder="grpc" />
                             </Form.Item>
@@ -1045,7 +1033,7 @@ export default function OutboundModal({
                                   </Form.Item>
                                 </Space>
                                 {sockoptHappyEyeballsEnabled && (
-                                  <div className="mcui-form-grid-3">
+                                  <div className="mcui-form-grid-3-switch">
                                     <Form.Item label="tryDelayMs" name="sockoptHeTryDelayMs">
                                       <InputNumber min={0} style={{ width: '100%' }} />
                                     </Form.Item>
@@ -1117,10 +1105,11 @@ export default function OutboundModal({
                     </Button>
                   </Space>
                   <Input.TextArea
+                    className="mono"
                     rows={18}
                     value={jsonText}
                     onChange={(e) => setJsonText(e.target.value)}
-                    style={{ fontFamily: 'monospace', fontSize: 12 }}
+                    style={{ fontSize: 12 }}
                   />
                 </Space>
               ),

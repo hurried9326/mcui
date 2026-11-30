@@ -524,10 +524,10 @@ export default function XrayRoutingPage() {
     const built: XrayOutbound[] = [];
     for (const item of chosen) {
       try {
-        const preferredTag = `${item.nodeName}-${item.inboundRemark || item.protocol}`;
+        const preferredTag = `${item.inboundRemark || item.protocol}-${item.nodeName}`;
         built.push(parseShareLinkToOutbound(item.link, preferredTag));
       } catch (err) {
-        failures.push(`${item.nodeName}/${item.protocol}: ${err instanceof Error ? err.message : '失败'}`);
+        failures.push(`${item.inboundRemark || item.protocol}/${item.nodeName}: ${err instanceof Error ? err.message : '失败'}`);
       }
     }
     if (built.length > 0) {
@@ -879,6 +879,7 @@ export default function XrayRoutingPage() {
                           <Table
                             rowKey="__idx"
                             size="small"
+                            scroll={{ x: 760 }}
                             columns={outboundColumns}
                             dataSource={outboundRows}
                             pagination={false}
@@ -962,13 +963,14 @@ export default function XrayRoutingPage() {
                   />
 
                   <Input.TextArea
+                    className="mono"
                     rows={22}
                     value={advancedJsonText}
                     onChange={(e) => {
                       setAdvancedJsonText(e.target.value);
                       setDirty(true);
                     }}
-                    style={{ fontFamily: 'monospace', fontSize: 12 }}
+                    style={{ fontSize: 12 }}
                   />
                 </Space>
               </Card>
@@ -1017,11 +1019,12 @@ export default function XrayRoutingPage() {
             />
           </div>
           <Input.TextArea
+            className="mono"
             rows={10}
             value={batchLinkText}
             onChange={(e) => setBatchLinkText(e.target.value)}
             placeholder="粘贴多行分享链接或 Base64 订阅文本..."
-            style={{ fontFamily: 'monospace', fontSize: 12 }}
+            style={{ fontSize: 12 }}
           />
         </Space>
       </Modal>
@@ -1046,11 +1049,12 @@ export default function XrayRoutingPage() {
             <Radio.Button value="replace">替换全部出站列表</Radio.Button>
           </Radio.Group>
           <Input.TextArea
+            className="mono"
             rows={12}
             value={jsonImportText}
             onChange={(e) => setJsonImportText(e.target.value)}
             placeholder='粘贴单个出站 JSON 对象 { "tag": "...", "protocol": "..." } 或对象数组'
-            style={{ fontFamily: 'monospace', fontSize: 12 }}
+            style={{ fontSize: 12 }}
           />
         </Space>
       </Modal>
@@ -1099,18 +1103,17 @@ export default function XrayRoutingPage() {
                     {linkItems.map((item, idx) => (
                       <div
                         key={`${item.nodeId}-${item.inboundId}-${idx}`}
-                        style={{
-                          padding: '8px 10px',
-                          border: '1px solid rgba(128,128,128,0.2)',
-                          borderRadius: 6,
-                        }}
+                        className="mcui-sub-card"
                       >
                         <Checkbox value={String(idx)}>
                           <Space size={8} wrap>
-                            <Text strong>{item.nodeName}</Text>
-                            <Tag color="blue">{item.protocol}</Tag>
-                            <Text type="secondary">
-                              {item.inboundRemark || `入站:${item.port}`} (:{item.port})
+                            <Text strong>{item.inboundRemark || `入站:${item.port}`}</Text>
+                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                              {item.nodeName}
+                            </Tag>
+                            <Tag style={{ marginInlineEnd: 0 }}>{item.protocol}</Tag>
+                            <Text type="secondary" className="mono" style={{ fontSize: 12 }}>
+                              :{item.port}
                             </Text>
                           </Space>
                         </Checkbox>

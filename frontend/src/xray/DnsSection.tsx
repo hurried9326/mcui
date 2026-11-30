@@ -422,6 +422,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                         <Table
                           rowKey="__idx"
                           size="small"
+                          scroll={{ x: 660 }}
                           columns={serverColumns}
                           dataSource={serverRows}
                           pagination={false}
@@ -436,27 +437,25 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                     children: (
                       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                         <div className="mcui-form-grid-3">
-                          <div>
-                            <Text>DNS 路由入站 Tag (dns.tag)</Text>
+                          <div className="mcui-field">
+                            <Text className="mcui-field-label">DNS 路由入站 Tag (dns.tag)</Text>
                             <Input
-                              style={{ marginTop: 4 }}
                               value={dns.tag || 'dns_inbound'}
                               onChange={(e) => patchDns({ tag: e.target.value })}
                             />
                           </div>
-                          <div>
-                            <Text>查询策略 (queryStrategy)</Text>
+                          <div className="mcui-field">
+                            <Text className="mcui-field-label">查询策略 (queryStrategy)</Text>
                             <Select
-                              style={{ width: '100%', marginTop: 4 }}
+                              style={{ width: '100%' }}
                               value={dns.queryStrategy || 'UseIP'}
                               options={DNS_QUERY_STRATEGIES.map((v) => ({ value: v, label: v }))}
                               onChange={(v) => patchDns({ queryStrategy: v })}
                             />
                           </div>
-                          <div>
-                            <Text>EDNS Client IP (clientIp，可选)</Text>
+                          <div className="mcui-field">
+                            <Text className="mcui-field-label">EDNS Client IP (clientIp，可选)</Text>
                             <Input
-                              style={{ marginTop: 4 }}
                               placeholder="如 114.114.114.114"
                               value={dns.clientIp || ''}
                               onChange={(e) => patchDns({ clientIp: e.target.value })}
@@ -745,10 +744,8 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
           {DNS_PRESETS.map((preset) => (
             <div
               key={preset.name}
+              className="mcui-sub-card"
               style={{
-                padding: '10px 12px',
-                border: '1px solid rgba(128,128,128,0.2)',
-                borderRadius: 8,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',

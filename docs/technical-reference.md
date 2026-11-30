@@ -115,8 +115,9 @@
   - 默认返回 Base64 编码的多节点 URI 列表；附加 `?format=raw` 参数可返回未编码的明文逐行 URI 列表。
   - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
   - SubID 是路径段；面板会对其进行 URL 编码，因此自定义值中的 `?`、`#` 等字符仍会作为 ID 一部分发送。
-- **单节点 Clash（Mihomo）配置切换**：
-  - 客户端详情弹窗中每个节点均可切换标准分享链接与 Clash（Mihomo）`proxies` 单节点 YAML 配置，支持以下组合：
+- **单节点 Clash（Mihomo）配置切换与展示**：
+  - 客户端详情弹窗中单节点直连分享链接列表以**入站名称前置**展示（后跟所属节点名称与内核标签；未填写备注时回退显示协议与端口），同时路由出站的「从面板现有节点导入链式出站」弹窗也保持入站名称前置。
+  - 每个节点均可切换标准分享链接与 Clash（Mihomo）`proxies` 单节点 YAML 配置，支持以下组合：
     - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
     - `VMess`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与无加密；默认 `udp: true`）
     - `Trojan`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）

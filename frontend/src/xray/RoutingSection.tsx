@@ -488,45 +488,41 @@ export default function RoutingSection({
               />
 
               <div className="mcui-form-grid-2">
-                <div>
-                  <Text strong>路由域名解析策略 (domainStrategy)</Text>
-                  <div style={{ marginTop: 6 }}>
-                    <Select
-                      style={{ width: '100%' }}
-                      value={domainStrategy}
-                      options={ROUTING_DOMAIN_STRATEGIES.map((v) => ({
-                        value: v,
-                        label:
-                          v === 'IPIfNonMatch'
-                            ? 'IPIfNonMatch (域名未匹配时再解析 IP 匹配)'
-                            : v === 'IPOnDemand'
-                              ? 'IPOnDemand (遇到 IP 规则即触发解析)'
-                              : 'AsIs (仅按域名/目标原生匹配)',
-                      }))}
-                      onChange={(val) => {
-                        mutateTemplate((draft) => {
-                          if (!draft.routing) draft.routing = { rules: [] };
-                          draft.routing.domainStrategy = val;
-                        });
-                      }}
-                    />
-                  </div>
+                <div className="mcui-field">
+                  <Text className="mcui-field-label">路由域名解析策略 (domainStrategy)</Text>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={domainStrategy}
+                    options={ROUTING_DOMAIN_STRATEGIES.map((v) => ({
+                      value: v,
+                      label:
+                        v === 'IPIfNonMatch'
+                          ? 'IPIfNonMatch (域名未匹配时再解析 IP 匹配)'
+                          : v === 'IPOnDemand'
+                            ? 'IPOnDemand (遇到 IP 规则即触发解析)'
+                            : 'AsIs (仅按域名/目标原生匹配)',
+                    }))}
+                    onChange={(val) => {
+                      mutateTemplate((draft) => {
+                        if (!draft.routing) draft.routing = { rules: [] };
+                        draft.routing.domainStrategy = val;
+                      });
+                    }}
+                  />
                 </div>
 
-                <div>
-                  <Text strong>默认出站 (outbounds[0])</Text>
-                  <div style={{ marginTop: 6 }}>
-                    <Select
-                      style={{ width: '100%' }}
-                      value={defaultOutboundTag}
-                      options={outboundTagOptions}
-                      onChange={(tag) => {
-                        mutateTemplate((draft) => {
-                          setDefaultOutboundTag(draft, tag);
-                        });
-                      }}
-                    />
-                  </div>
+                <div className="mcui-field">
+                  <Text className="mcui-field-label">默认出站 (outbounds[0])</Text>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={defaultOutboundTag}
+                    options={outboundTagOptions}
+                    onChange={(tag) => {
+                      mutateTemplate((draft) => {
+                        setDefaultOutboundTag(draft, tag);
+                      });
+                    }}
+                  />
                 </div>
               </div>
 
@@ -687,6 +683,7 @@ export default function RoutingSection({
               <Table
                 rowKey="__idx"
                 size="small"
+                scroll={{ x: 760 }}
                 columns={ruleColumns}
                 dataSource={ruleRows}
                 pagination={false}
@@ -832,17 +829,21 @@ export default function RoutingSection({
                           </Button>
                         </Space>
                         {fields.map((field) => (
-                          <Space key={field.key} style={{ display: 'flex', marginBottom: 6 }} align="baseline">
-                            <Form.Item name={[field.name, 'key']} style={{ marginBottom: 0 }}>
-                              <Input placeholder="Header 键，如 :method 或 User-Agent" style={{ width: 220 }} />
+                          <div
+                            key={field.key}
+                            className="mcui-inline-row"
+                            style={{ marginBottom: 8 }}
+                          >
+                            <Form.Item name={[field.name, 'key']} style={{ flex: 1, minWidth: 180, marginBottom: 0 }}>
+                              <Input placeholder="Header 键，如 :method 或 User-Agent" />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'value']} style={{ marginBottom: 0 }}>
-                              <Input placeholder="匹配值，如 GET" style={{ width: 240 }} />
+                            <Form.Item name={[field.name, 'value']} style={{ flex: 1, minWidth: 180, marginBottom: 0 }}>
+                              <Input placeholder="匹配值，如 GET" />
                             </Form.Item>
                             <Button danger size="small" onClick={() => remove(field.name)}>
                               移除
                             </Button>
-                          </Space>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -872,10 +873,11 @@ export default function RoutingSection({
                     </Button>
                   </Space>
                   <Input.TextArea
+                    className="mono"
                     rows={15}
                     value={ruleJsonText}
                     onChange={(e) => setRuleJsonText(e.target.value)}
-                    style={{ fontFamily: 'monospace', fontSize: 12 }}
+                    style={{ fontSize: 12 }}
                   />
                 </Space>
               ),
@@ -904,11 +906,12 @@ export default function RoutingSection({
             <Radio.Button value="replace">覆盖替换全部规则</Radio.Button>
           </Radio.Group>
           <Input.TextArea
+            className="mono"
             rows={12}
             value={importJsonText}
             onChange={(e) => setImportJsonText(e.target.value)}
             placeholder='粘贴 JSON 数组 [ { "type": "field", ... } ] 或 { "rules": [...] }'
-            style={{ fontFamily: 'monospace', fontSize: 12 }}
+            style={{ fontSize: 12 }}
           />
         </Space>
       </Modal>
