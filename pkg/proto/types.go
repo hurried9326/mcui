@@ -5,8 +5,9 @@ import "encoding/json"
 type CoreType string
 
 const (
-	CoreXray CoreType = "xray"
-	CoreMita CoreType = "mita"
+	CoreXray    CoreType = "xray"
+	CoreMita    CoreType = "mita"
+	CoreSingbox CoreType = "sing-box"
 )
 
 type CoreState string
@@ -27,6 +28,10 @@ const (
 	ProtocolVMess       ProtocolType = "vmess"
 	ProtocolTrojan      ProtocolType = "trojan"
 	ProtocolShadowsocks ProtocolType = "shadowsocks"
+	ProtocolHysteria2   ProtocolType = "hysteria2"
+	ProtocolTUIC        ProtocolType = "tuic"
+	ProtocolAnyTLS      ProtocolType = "anytls"
+	ProtocolNaive       ProtocolType = "naive"
 )
 
 type SystemMetrics struct {

@@ -37,6 +37,29 @@ type InboundInput struct {
 	Sniffing        json.RawMessage    `json:"sniffing,omitempty"`
 }
 
+func isProtocolSupportedByCore(coreType proto.CoreType, protocol proto.ProtocolType) bool {
+	switch coreType {
+	case proto.CoreMita:
+		return protocol == proto.ProtocolMieru
+	case proto.CoreXray:
+		switch protocol {
+		case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks:
+			return true
+		}
+		return false
+	case proto.CoreSingbox:
+		switch protocol {
+		case proto.ProtocolHysteria2, proto.ProtocolTUIC, proto.ProtocolAnyTLS,
+			proto.ProtocolVLESS, proto.ProtocolShadowsocks, proto.ProtocolTrojan,
+			proto.ProtocolVMess, proto.ProtocolNaive:
+			return true
+		}
+		return false
+	default:
+		return false
+	}
+}
+
 func validateInboundInput(in InboundInput) error {
 	if in.NodeID == 0 {
 		return errors.New("nodeId is required")
@@ -48,7 +71,8 @@ func validateInboundInput(in InboundInput) error {
 		return errors.New("connectIpFamily must be ipv4 or ipv6")
 	}
 	switch in.Protocol {
-	case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks, proto.ProtocolMieru:
+	case proto.ProtocolVLESS, proto.ProtocolVMess, proto.ProtocolTrojan, proto.ProtocolShadowsocks, proto.ProtocolMieru,
+		proto.ProtocolHysteria2, proto.ProtocolTUIC, proto.ProtocolAnyTLS, proto.ProtocolNaive:
 	default:
 		return fmt.Errorf("unsupported protocol %q", in.Protocol)
 	}
@@ -61,7 +85,7 @@ func validateInboundInput(in InboundInput) error {
 	if ct == "" {
 		ct = proto.CoreXray
 	}
-	if (ct == proto.CoreMita) != (in.Protocol == proto.ProtocolMieru) || (ct != proto.CoreMita && ct != proto.CoreXray) {
+	if !isProtocolSupportedByCore(ct, in.Protocol) {
 		return fmt.Errorf("protocol %q is incompatible with core %q", in.Protocol, ct)
 	}
 	if ct == proto.CoreMita {
@@ -69,10 +93,57 @@ func validateInboundInput(in InboundInput) error {
 		if err != nil {
 			return err
 		}
-	} else if len(in.Settings) > 0 {
-		var settings map[string]json.RawMessage
-		if err := json.Unmarshal(in.Settings, &settings); err != nil || settings == nil {
-			return errors.New("settings must be a JSON object")
+	} else {
+		var settings map[string]any
+		if len(in.Settings) > 0 {
+			if err := json.Unmarshal(in.Settings, &settings); err != nil || settings == nil {
+				return errors.New("settings must be a JSON object")
+			}
+		}
+		var stream map[string]any
+		if len(in.StreamSettings) > 0 {
+			if err := json.Unmarshal(in.StreamSettings, &stream); err != nil || stream == nil {
+				return errors.New("streamSettings must be a JSON object")
+			}
+		}
+		if ct == proto.CoreSingbox {
+			if err := validateSingboxInbound(in.Protocol, settings, stream); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateSingboxInbound(protocol proto.ProtocolType, settings, stream map[string]any) error {
+	sec, _ := stream["security"].(string)
+	sec = strings.ToLower(strings.TrimSpace(sec))
+	switch protocol {
+	case proto.ProtocolHysteria2, proto.ProtocolTUIC, proto.ProtocolAnyTLS, proto.ProtocolNaive:
+		if sec != "" && sec != "tls" {
+			return fmt.Errorf("%s requires TLS security", protocol)
+		}
+	case proto.ProtocolVMess:
+		if sec == "reality" {
+			return errors.New("VMess does not support REALITY security")
+		}
+	}
+	if protocol == proto.ProtocolHysteria2 {
+		for _, k := range []string{"upMbps", "up_mbps", "downMbps", "down_mbps"} {
+			if v, ok := settings[k].(float64); ok && v < 0 {
+				return fmt.Errorf("%s must not be negative", k)
+			}
+		}
+	}
+	if protocol == proto.ProtocolTUIC {
+		for _, k := range []string{"congestionControl", "congestion_control"} {
+			if v, ok := settings[k].(string); ok && strings.TrimSpace(v) != "" {
+				switch strings.TrimSpace(v) {
+				case "bbr", "cubic", "new_reno":
+				default:
+					return fmt.Errorf("unsupported TUIC congestion control %q", v)
+				}
+			}
 		}
 	}
 	return nil
@@ -196,6 +267,14 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 		remark = fmt.Sprintf("%s-%s-%d", node.Name, in.Protocol, in.Port)
 	}
 
+	defaultStream := `{"network":"tcp","security":"none"}`
+	switch in.Protocol {
+	case proto.ProtocolHysteria2, proto.ProtocolTUIC:
+		defaultStream = `{"network":"udp","security":"tls"}`
+	case proto.ProtocolAnyTLS, proto.ProtocolNaive:
+		defaultStream = `{"network":"tcp","security":"tls"}`
+	}
+
 	ib := model.Inbound{
 		NodeID:          in.NodeID,
 		CoreType:        in.CoreType,
@@ -207,7 +286,7 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 		Port:            in.Port,
 		Protocol:        in.Protocol,
 		Settings:        defaultJSONText(in.Settings, "{}"),
-		StreamSettings:  defaultJSONText(in.StreamSettings, `{"network":"tcp","security":"none"}`),
+		StreamSettings:  defaultJSONText(in.StreamSettings, defaultStream),
 		Sniffing:        defaultJSONText(in.Sniffing, `{"enabled":true,"destOverride":["http","tls","quic"]}`),
 	}
 	if err := s.db.Create(&ib).Error; err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,10 @@ const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases?per_
 
 const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=25"
 
+const singboxReleasesAPI = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=25"
+
+const singboxMinVersion = "v1.12.0"
+
 type CoreService struct {
 	db                *gorm.DB
 	tunnels           *tunnel.Manager
@@ -34,17 +39,25 @@ type CoreService struct {
 	mitaURL           string
 	mitaVersions      []string
 	mitaCachedAt      time.Time
+	singboxURL        string
+	singboxTagURLFmt  string
+	singboxVersions   []string
+	singboxCachedAt   time.Time
+	singboxAssets     map[string]map[string]githubReleaseAsset
 	archiveURLForTest string
 	sha256ForTest     string
 }
 
 func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
 	return &CoreService{
-		db:          gdb,
-		tunnels:     tunnels,
-		httpClient:  &http.Client{Timeout: 20 * time.Second},
-		releasesURL: xrayReleasesAPI,
-		mitaURL:     mitaReleasesAPI,
+		db:               gdb,
+		tunnels:          tunnels,
+		httpClient:       &http.Client{Timeout: 20 * time.Second},
+		releasesURL:      xrayReleasesAPI,
+		mitaURL:          mitaReleasesAPI,
+		singboxURL:       singboxReleasesAPI,
+		singboxTagURLFmt: "https://api.github.com/repos/SagerNet/sing-box/releases/tags/%s",
+		singboxAssets:    make(map[string]map[string]githubReleaseAsset),
 	}
 }
 
@@ -54,25 +67,39 @@ func (s *CoreService) SetReleasesURLForTest(url string) {
 
 func (s *CoreService) SetMitaReleasesURLForTest(url string) { s.mitaURL = url }
 
+func (s *CoreService) SetSingboxReleasesURLForTest(url string) { s.singboxURL = url }
+
+func (s *CoreService) SetSingboxTagURLFmtForTest(fmtStr string) { s.singboxTagURLFmt = fmtStr }
+
 func (s *CoreService) SetArchiveURLForTest(url string) { s.archiveURLForTest = url }
 
 func (s *CoreService) SetSHA256ForTest(sum string) { s.sha256ForTest = sum }
 
+type githubReleaseAsset struct {
+	Name               string `json:"name"`
+	Digest             string `json:"digest"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
 type githubRelease struct {
-	TagName    string `json:"tag_name"`
-	Prerelease bool   `json:"prerelease"`
-	Draft      bool   `json:"draft"`
+	TagName    string               `json:"tag_name"`
+	Prerelease bool                 `json:"prerelease"`
+	Draft      bool                 `json:"draft"`
+	Assets     []githubReleaseAsset `json:"assets"`
 }
 
 func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.CoreType, forceRefresh bool) ([]string, error) {
-	if coreType != proto.CoreXray && coreType != proto.CoreMita {
+	if coreType != proto.CoreXray && coreType != proto.CoreMita && coreType != proto.CoreSingbox {
 		return nil, fmt.Errorf("unsupported core type %q", coreType)
 	}
 
 	s.mu.Lock()
 	cachedVersions, cachedAt, releasesURL := s.cachedVersions, s.cachedAt, s.releasesURL
-	if coreType == proto.CoreMita {
+	switch coreType {
+	case proto.CoreMita:
 		cachedVersions, cachedAt, releasesURL = s.mitaVersions, s.mitaCachedAt, s.mitaURL
+	case proto.CoreSingbox:
+		cachedVersions, cachedAt, releasesURL = s.singboxVersions, s.singboxCachedAt, s.singboxURL
 	}
 	if !forceRefresh && len(cachedVersions) > 0 && time.Since(cachedAt) < 15*time.Minute {
 		out := make([]string, len(cachedVersions))
@@ -108,21 +135,44 @@ func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.
 	}
 
 	versions := make([]string, 0, len(releases))
+	singboxAssets := make(map[string]map[string]githubReleaseAsset)
 	for _, rel := range releases {
 		if rel.Draft || rel.Prerelease || rel.TagName == "" {
 			continue
 		}
+		if coreType == proto.CoreSingbox && !coreVersionAtLeast(rel.TagName, singboxMinVersion) {
+			continue
+		}
 		versions = append(versions, rel.TagName)
+		if coreType == proto.CoreSingbox && len(rel.Assets) > 0 {
+			byName := make(map[string]githubReleaseAsset, len(rel.Assets))
+			for _, a := range rel.Assets {
+				if a.Name != "" {
+					byName[a.Name] = a
+				}
+			}
+			singboxAssets[rel.TagName] = byName
+		}
 	}
 	if len(versions) == 0 {
 		return nil, errors.New("no stable core releases found")
 	}
 
 	s.mu.Lock()
-	if coreType == proto.CoreMita {
+	switch coreType {
+	case proto.CoreMita:
 		s.mitaVersions = versions
 		s.mitaCachedAt = time.Now()
-	} else {
+	case proto.CoreSingbox:
+		s.singboxVersions = versions
+		s.singboxCachedAt = time.Now()
+		if s.singboxAssets == nil {
+			s.singboxAssets = make(map[string]map[string]githubReleaseAsset)
+		}
+		for ver, byName := range singboxAssets {
+			s.singboxAssets[ver] = byName
+		}
+	default:
 		s.cachedVersions = versions
 		s.cachedAt = time.Now()
 	}
@@ -243,6 +293,101 @@ func MitaAssetName(goos, goarch, version string) (string, error) {
 	return fmt.Sprintf("mita_%s_linux_%s.tar.gz", strings.TrimPrefix(version, "v"), goarch), nil
 }
 
+func SingboxAssetName(goos, goarch, version string) (string, error) {
+	if (goos != "linux" && goos != "darwin") || (goarch != "amd64" && goarch != "arm64") {
+		return "", fmt.Errorf("unsupported sing-box platform %s/%s", goos, goarch)
+	}
+	return fmt.Sprintf("sing-box-%s-%s-%s.tar.gz", strings.TrimPrefix(version, "v"), goos, goarch), nil
+}
+
+func coreVersionAtLeast(current, minimum string) bool {
+	parse := func(v string) ([3]int, bool) {
+		var out [3]int
+		v = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V"))
+		corePart, _, _ := strings.Cut(v, "-")
+		corePart, _, _ = strings.Cut(corePart, "+")
+		segs := strings.Split(corePart, ".")
+		if len(segs) != 3 {
+			return out, false
+		}
+		for i, seg := range segs {
+			n, err := strconv.Atoi(seg)
+			if err != nil || n < 0 {
+				return out, false
+			}
+			out[i] = n
+		}
+		return out, true
+	}
+	got, ok := parse(current)
+	if !ok {
+		return false
+	}
+	want, ok := parse(minimum)
+	if !ok {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return got[i] > want[i]
+		}
+	}
+	return true
+}
+
+func (s *CoreService) resolveSingboxAsset(ctx context.Context, version, assetName string) (githubReleaseAsset, error) {
+	s.mu.Lock()
+	if byName, ok := s.singboxAssets[version]; ok {
+		if asset, ok := byName[assetName]; ok && asset.Digest != "" {
+			s.mu.Unlock()
+			return asset, nil
+		}
+	}
+	tagURLFmt := s.singboxTagURLFmt
+	s.mu.Unlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf(tagURLFmt, version), nil)
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "mcui-master")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return githubReleaseAsset{}, fmt.Errorf("github release %s HTTP %d", version, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	var rel githubRelease
+	if err := json.Unmarshal(raw, &rel); err != nil {
+		return githubReleaseAsset{}, err
+	}
+	byName := make(map[string]githubReleaseAsset, len(rel.Assets))
+	for _, a := range rel.Assets {
+		if a.Name != "" {
+			byName[a.Name] = a
+		}
+	}
+	s.mu.Lock()
+	if s.singboxAssets == nil {
+		s.singboxAssets = make(map[string]map[string]githubReleaseAsset)
+	}
+	s.singboxAssets[version] = byName
+	s.mu.Unlock()
+
+	asset, ok := byName[assetName]
+	if !ok {
+		return githubReleaseAsset{}, fmt.Errorf("sing-box release %s missing asset %s", version, assetName)
+	}
+	return asset, nil
+}
+
 func (s *CoreService) fetchMitaSHA256(ctx context.Context, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -281,7 +426,7 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	if in.CoreType == "" {
 		in.CoreType = proto.CoreXray
 	}
-	if in.CoreType != proto.CoreXray && in.CoreType != proto.CoreMita {
+	if in.CoreType != proto.CoreXray && in.CoreType != proto.CoreMita && in.CoreType != proto.CoreSingbox {
 		return proto.CoreStatus{}, fmt.Errorf("unsupported core type %q", in.CoreType)
 	}
 
@@ -292,6 +437,9 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 		}
 		if err := validateCoreVersion(version); err != nil {
 			return proto.CoreStatus{}, err
+		}
+		if in.CoreType == proto.CoreSingbox && !coreVersionAtLeast(version, singboxMinVersion) {
+			return proto.CoreStatus{}, fmt.Errorf("sing-box version %s must be >= %s", version, singboxMinVersion)
 		}
 	}
 
@@ -328,7 +476,8 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	if archiveURL == "" {
 		// Official GitHub release downloads always fetch and enforce upstream checksums.
 		sha256Hex = ""
-		if in.CoreType == proto.CoreMita {
+		switch in.CoreType {
+		case proto.CoreMita:
 			asset, err := MitaAssetName(node.OS, node.Arch, version)
 			if err != nil {
 				return proto.CoreStatus{}, err
@@ -338,7 +487,25 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			if err != nil {
 				return proto.CoreStatus{}, fmt.Errorf("fetch mita checksum: %w", err)
 			}
-		} else {
+		case proto.CoreSingbox:
+			assetName, err := SingboxAssetName(node.OS, node.Arch, version)
+			if err != nil {
+				return proto.CoreStatus{}, err
+			}
+			asset, err := s.resolveSingboxAsset(ctx, version, assetName)
+			if err != nil {
+				return proto.CoreStatus{}, fmt.Errorf("fetch sing-box release asset: %w", err)
+			}
+			archiveURL = strings.TrimSpace(asset.BrowserDownloadURL)
+			if archiveURL == "" {
+				archiveURL = fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/%s", version, assetName)
+			}
+			digest := strings.TrimSpace(asset.Digest)
+			if strings.HasPrefix(strings.ToLower(digest), "sha256:") {
+				digest = digest[len("sha256:"):]
+			}
+			sha256Hex = digest
+		default:
 			asset, err := XrayAssetName(node.OS, node.Arch)
 			if err != nil {
 				return proto.CoreStatus{}, err
