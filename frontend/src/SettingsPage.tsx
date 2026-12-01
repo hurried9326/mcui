@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Form, Input, Space, Typography, message } from 'antd';
-import { SafetyCertificateOutlined } from '@ant-design/icons';
-import { apiRequest, type User } from './api';
+import { Alert, Button, Card, Descriptions, Form, Input, Space, Switch, Tag, Typography, message } from 'antd';
+import { CloudDownloadOutlined, SafetyCertificateOutlined, SyncOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiRequest, type AgentUpdateSettings, type User } from './api';
 
 interface SettingsPageProps {
   user: User;
@@ -9,8 +10,47 @@ interface SettingsPageProps {
 }
 
 export default function SettingsPage({ user, onPasswordChanged }: SettingsPageProps) {
+  const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [form] = Form.useForm();
+
+  const { data: agentUpdateSettings, isLoading: loadingUpdateSettings } = useQuery({
+    queryKey: ['agent-update-settings'],
+    queryFn: () => apiRequest<AgentUpdateSettings>('/api/settings/agent-update'),
+  });
+
+  const toggleDevMutation = useMutation({
+    mutationFn: (checked: boolean) =>
+      apiRequest<AgentUpdateSettings>('/api/settings/agent-update', {
+        method: 'PUT',
+        body: JSON.stringify({ agentUpdateCheckDev: checked }),
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(['agent-update-settings'], data);
+      qc.invalidateQueries({ queryKey: ['nodes'] });
+      message.success(data.agentUpdateCheckDev ? '已开启 Agent 开发版 (alpha) 检测' : '已切换为仅检测 Agent 稳定版');
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
+  const handleCheckNow = async () => {
+    setChecking(true);
+    try {
+      const data = await apiRequest<AgentUpdateSettings>('/api/settings/agent-update?refresh=1');
+      qc.setQueryData(['agent-update-settings'], data);
+      qc.invalidateQueries({ queryKey: ['nodes'] });
+      if (data.checkError) {
+        message.warning(`检查完成，但获取发布信息异常: ${data.checkError}`);
+      } else {
+        message.success(data.latestAgentVersion ? `最新可用版本: ${data.latestAgentVersion}` : '已刷新版本信息');
+      }
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '检查更新失败');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const onFinish = async (values: { currentPassword: string; newUsername: string; newPassword: string }) => {
     setLoading(true);
@@ -48,6 +88,57 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
             <Typography.Text strong>{user.username}</Typography.Text>
           </Descriptions.Item>
         </Descriptions>
+      </Card>
+
+      <Card
+        className="mcui-card"
+        size="small"
+        loading={loadingUpdateSettings}
+        title={
+          <Space size={8}>
+            <CloudDownloadOutlined />
+            <span>Agent 更新检测设置</span>
+          </Space>
+        }
+        extra={
+          <Button size="small" icon={<SyncOutlined spin={checking} />} loading={checking} onClick={handleCheckNow}>
+            立即检查更新
+          </Button>
+        }
+      >
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+            <div>
+              <Typography.Text strong>Agent 更新是否检测开发版</Typography.Text>
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                  开启后将同时检测 GitHub Release 中的 <span className="mono">-alpha</span> 开发版；关闭时仅检测稳定版。
+                </Typography.Text>
+              </div>
+            </div>
+            <Switch
+              aria-label="Agent 更新是否检测开发版"
+              checked={!!agentUpdateSettings?.agentUpdateCheckDev}
+              loading={toggleDevMutation.isPending}
+              onChange={(checked) => toggleDevMutation.mutate(checked)}
+            />
+          </div>
+          <Descriptions size="small" column={2}>
+            <Descriptions.Item label="当前检测渠道">
+              {agentUpdateSettings?.agentUpdateCheckDev ? (
+                <Tag color="warning">稳定版 + 开发版 (alpha)</Tag>
+              ) : (
+                <Tag color="success">仅稳定版</Tag>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="最新可用版本">
+              <span className="mono">{agentUpdateSettings?.latestAgentVersion || '-'}</span>
+            </Descriptions.Item>
+          </Descriptions>
+          {agentUpdateSettings?.checkError && (
+            <Alert type="warning" showIcon title={`最近一次 GitHub Release 检查失败: ${agentUpdateSettings.checkError}`} />
+          )}
+        </Space>
       </Card>
 
       <Card

@@ -71,11 +71,19 @@ type TrafficCounter struct {
 // AgentReport is sent periodically by Agent over the reverse tunnel to Master.
 type AgentReport struct {
 	AgentVersion   string                    `json:"agentVersion"`
+	CanSelfUpdate  bool                      `json:"canSelfUpdate,omitempty"`
 	System         SystemMetrics             `json:"system"`
 	Cores          []CoreStatus              `json:"cores"`
 	UserTraffic    map[string]TrafficCounter `json:"userTraffic,omitempty"`
 	InboundTraffic map[string]TrafficCounter `json:"inboundTraffic,omitempty"`
 	Timestamp      int64                     `json:"timestamp"`
+}
+
+// AgentUpdateRequest instructs an online Agent to self-update via the reverse tunnel.
+type AgentUpdateRequest struct {
+	Version string `json:"version"`
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
 }
 
 // InstallCoreRequest instructs the Agent to download, verify, and install a proxy core.

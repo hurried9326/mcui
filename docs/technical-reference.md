@@ -104,6 +104,7 @@
 - **双栈监听与 TLS 自签支持**：
   - `listen` 设为 `::` 时在 Linux 上同时监听 IPv4 与 IPv6；配合入站的「默认连接 IP」即可独立生成 IPv4 或 IPv6 分享链接。
   - `Hysteria 2`、`TUIC`、`AnyTLS`、`NaiveProxy` 必须启用 TLS；可在表单指定节点本地证书/私钥路径，或在测试阶段开启 **「自动生成自签证书」**（Agent 在 `cores/sing-box/certs/` 生成 ECDSA 自签证书并在订阅中附加 `insecure=1` / `skip-cert-verify: true`）。
+  - sing-box 可视化表单会在保存启用的 TLS 入站前检查证书和私钥路径，或允许使用自签证书；生成自签证书时不使用之前填写的路径。自签订阅跳过证书验证，正式使用建议配置可信证书。JSON 模式仍可直接配置内核支持的其他证书方式。
 - **流量统计双模式适配**：
   - 安装或启动时，Agent 通过 `sing-box version` 检测编译标签 `Tags:`：
     - 若包含 `with_v2ray_api`，自动启用 `experimental.v2ray_api` 并通过 HTTP/2 gRPC `StatsService/QueryStats`（`reset=true`）拉取精确的每用户（`UserTraffic`）与每入站（`InboundTraffic`）流量增量；
@@ -224,6 +225,15 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 | `-trusted-proxies` | `127.0.0.1/32,::1/128`（可用 `MCUI_TRUSTED_PROXIES` 覆盖） | 信任读取 `X-Forwarded-For`、`X-Real-IP` 与 `X-Forwarded-Proto` 的反代 IP/CIDR（`compose.yaml` 默认额外包含 Docker 桥接网段 `172.16.0.0/12`） |
 
 `-tls-cert` 与 `-tls-key` 必须同时提供或同时省略。只提供一个参数时，Master 会在打开数据库和监听端口前退出，不会静默退回 HTTP。两者都省略时监听协议仍由 `-addr` 和前置反向代理决定。
+
+#### `mcui-agent` 关键参数与远程一键更新
+
+- `-version`：打印 Agent 构建版本并退出（同时用于一键自更新前的冒烟预检）。
+- **远程一键更新流程**：
+  1. Master 定期查询 GitHub Release（`hurried9326/mcui`），并在「系统设置」提供 **「Agent 更新是否检测开发版」** 开关（开启后包含 `-alpha` 预发布版，关闭时仅检测稳定版；缓存 15 分钟，支持立即刷新）。
+  2. 管理员在面板点击 **「更新 Agent」** 后，Master 下载目标架构的 `mcui-agent-linux-{amd64|arm64}` 二进制并校验 SHA-256（来自 GitHub Release asset `digest` 或 `SHA256SUMS`），随后通过已建立的 Yamux 反向隧道向 Agent 下发更新指令并流式分发二进制，不要求节点服务器直接访问 GitHub。
+  3. Agent 接收二进制写入同目录临时文件，二次校验文件大小与 SHA-256，赋予执行权限并运行 `<tmp> -version` 冒烟预检通过后，通过 `os.Rename` 原子替换自身并优雅退出，由 `systemd`（`Restart=always`）或 `OpenRC`（`supervise-daemon`）自动拉起新版本并恢复 LKG 代理内核。
+  4. 不支持远程自更新的旧版 Agent 会在面板中引导使用「操作命令」的 `install-agent.sh update` 手动升级一次。
 
 ### 配置变更与节点同步状态
 

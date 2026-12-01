@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Button, Card, Progress, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, Progress, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
@@ -211,6 +211,13 @@ export default function OverviewPage() {
                     </Typography.Text>
                   )}
                   {r.configDirty && <Tag color="warning">待同步</Tag>}
+                  {r.agentUpdateState === 'updating' ? (
+                    <Tag color="processing">Agent 更新中</Tag>
+                  ) : r.agentUpdateAvailable ? (
+                    <Tooltip title={`Agent 可更新: ${r.agentVersion || '-'} → ${r.latestAgentVersion}`}>
+                      <Tag color="processing">可更新</Tag>
+                    </Tooltip>
+                  ) : null}
                 </Space>
               ),
             },

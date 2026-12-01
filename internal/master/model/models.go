@@ -22,10 +22,15 @@ type Node struct {
 	NodeTokenHash   string `json:"-" gorm:"index:idx_nodes_node_token_hash_lookup;size:64"`
 	ConfigDirty     bool   `json:"configDirty" gorm:"default:false"`
 
-	Online       bool    `json:"online" gorm:"-"`
-	LastSeenAt   int64   `json:"lastSeenAt"`
-	AgentVersion string  `json:"agentVersion" gorm:"size:32"`
-	Hostname     string  `json:"hostname" gorm:"size:128"`
+	Online               bool    `json:"online" gorm:"-"`
+	LastSeenAt           int64   `json:"lastSeenAt"`
+	AgentVersion         string  `json:"agentVersion" gorm:"size:32"`
+	LatestAgentVersion   string  `json:"latestAgentVersion,omitempty" gorm:"-"`
+	AgentUpdateAvailable bool    `json:"agentUpdateAvailable" gorm:"-"`
+	AgentCanSelfUpdate   bool    `json:"agentCanSelfUpdate" gorm:"-"`
+	AgentUpdateState     string  `json:"agentUpdateState,omitempty" gorm:"-"`
+	AgentUpdateError     string  `json:"agentUpdateError,omitempty" gorm:"-"`
+	Hostname             string  `json:"hostname" gorm:"size:128"`
 	OS           string  `json:"os" gorm:"size:32"`
 	Arch         string  `json:"arch" gorm:"size:32"`
 	PublicIPv4   string  `json:"publicIpv4" gorm:"size:64"`

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -24,8 +25,13 @@ func main() {
 		nodeToken   = flag.String("token", "", "Persistent node token")
 		dataDir     = flag.String("data-dir", "", "Agent data directory")
 		insecureTLS = flag.Bool("insecure", false, "Skip TLS verification when connecting to Master")
+		version     = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
+	if *version {
+		fmt.Println(tunnel.AgentVersion)
+		return
+	}
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {

@@ -2,22 +2,50 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
-type Server struct {
-	cores     *core.Manager
-	onChanged func()
+const maxSelfUpdateBytes = 128 << 20
+
+type SelfUpdateConfig struct {
+	MasterClient *http.Client
+	OnRestart    func()
+	ExecPath     string
+	BinaryURL    string
 }
 
-func NewServer(cores *core.Manager, onChanged func()) *Server {
-	return &Server{cores: cores, onChanged: onChanged}
+type Server struct {
+	cores      *core.Manager
+	onChanged  func()
+	selfUpdate SelfUpdateConfig
+	updateMu   sync.Mutex
+	updating   bool
+}
+
+func NewServer(cores *core.Manager, onChanged func(), selfUpdate ...SelfUpdateConfig) *Server {
+	var cfg SelfUpdateConfig
+	if len(selfUpdate) > 0 {
+		cfg = selfUpdate[0]
+	}
+	return &Server{cores: cores, onChanged: onChanged, selfUpdate: cfg}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -29,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/cores/action", s.handleCoreAction)
 	mux.HandleFunc("POST /v1/state/apply", s.handleApplyState)
 	mux.HandleFunc("GET /v1/cores/logs", s.handleCoreLogs)
+	mux.HandleFunc("POST /v1/agent/update", s.handleSelfUpdate)
 	return mux
 }
 
@@ -168,4 +197,137 @@ func (s *Server) handleCoreLogs(w http.ResponseWriter, r *http.Request) {
 		Success: true,
 		Obj:     drv.RecentLogs(lines),
 	})
+}
+
+func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.selfUpdate.MasterClient == nil {
+		writeJSON(w, http.StatusNotImplemented, proto.APIEnvelope[any]{Msg: "self-update is not enabled"})
+		return
+	}
+	var req proto.AgentUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	req.Version = strings.TrimSpace(req.Version)
+	req.SHA256 = strings.ToLower(strings.TrimSpace(req.SHA256))
+	if req.Version == "" || req.Size <= 0 || req.Size > maxSelfUpdateBytes || len(req.SHA256) != 64 {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid agent update request"})
+		return
+	}
+
+	s.updateMu.Lock()
+	if s.updating {
+		s.updateMu.Unlock()
+		writeJSON(w, http.StatusConflict, proto.APIEnvelope[any]{Msg: "agent self-update already in progress"})
+		return
+	}
+	s.updating = true
+	s.updateMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.updateMu.Lock()
+			s.updating = false
+			s.updateMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := s.PerformSelfUpdate(ctx, req); err != nil {
+			slog.Error("agent self-update failed", "version", req.Version, "err", err)
+			return
+		}
+		slog.Info("agent self-update binary applied, restarting process", "version", req.Version)
+		if s.selfUpdate.OnRestart != nil {
+			s.selfUpdate.OnRestart()
+		}
+	}()
+
+	writeJSON(w, http.StatusAccepted, proto.APIEnvelope[any]{
+		Success: true,
+		Msg:     "agent self-update started",
+	})
+}
+
+func (s *Server) PerformSelfUpdate(ctx context.Context, req proto.AgentUpdateRequest) error {
+	execPath := s.selfUpdate.ExecPath
+	if execPath == "" {
+		var err error
+		execPath, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve executable path: %w", err)
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		execPath = resolved
+	}
+
+	binaryURL := s.selfUpdate.BinaryURL
+	if binaryURL == "" {
+		binaryURL = fmt.Sprintf(
+			"http://master/internal/v1/agent-binary?version=%s&arch=%s",
+			url.QueryEscape(req.Version),
+			url.QueryEscape(runtime.GOARCH),
+		)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, binaryURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.selfUpdate.MasterClient.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("download agent binary from master tunnel: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("master binary endpoint returned HTTP %d", resp.StatusCode)
+	}
+
+	dir := filepath.Dir(execPath)
+	tmpFile, err := os.CreateTemp(dir, ".mcui-agent-update-*")
+	if err != nil {
+		return fmt.Errorf("create temp binary: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(resp.Body, maxSelfUpdateBytes+1))
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		return fmt.Errorf("write temp binary: %w", copyErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close temp binary: %w", closeErr)
+	}
+	if written != req.Size {
+		return fmt.Errorf("binary size mismatch: got %d want %d", written, req.Size)
+	}
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(actualSHA, req.SHA256) {
+		return fmt.Errorf("binary sha256 mismatch: got %s want %s", actualSHA, req.SHA256)
+	}
+	if err := os.Chmod(tmpPath, 0o755); err != nil {
+		return fmt.Errorf("chmod temp binary: %w", err)
+	}
+
+	// Smoke-check the new binary before replacing the running executable.
+	smokeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(smokeCtx, tmpPath, "-version").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("new binary smoke check failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	if err := os.Rename(tmpPath, execPath); err != nil {
+		return fmt.Errorf("replace agent binary: %w", err)
+	}
+	cleanupTmp = false
+	return nil
 }

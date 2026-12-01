@@ -16,9 +16,10 @@ import (
 )
 
 type NodeService struct {
-	db      *gorm.DB
-	tunnels *tunnel.Manager
-	wsHub   *hub.Hub
+	db         *gorm.DB
+	tunnels    *tunnel.Manager
+	wsHub      *hub.Hub
+	enrichHook func(*model.Node)
 }
 
 func NewNodeService(gdb *gorm.DB, tunnels *tunnel.Manager, wsHub *hub.Hub) *NodeService {
@@ -27,6 +28,10 @@ func NewNodeService(gdb *gorm.DB, tunnels *tunnel.Manager, wsHub *hub.Hub) *Node
 		tunnels: tunnels,
 		wsHub:   wsHub,
 	}
+}
+
+func (s *NodeService) SetEnrichHook(fn func(*model.Node)) {
+	s.enrichHook = fn
 }
 
 type CreateNodeInput struct {
@@ -151,6 +156,9 @@ func (s *NodeService) ListNodes() ([]model.Node, error) {
 		if s.tunnels != nil {
 			nodes[i].Online = s.tunnels.IsOnline(nodes[i].ID)
 		}
+		if s.enrichHook != nil {
+			s.enrichHook(&nodes[i])
+		}
 	}
 	return nodes, nil
 }
@@ -162,6 +170,9 @@ func (s *NodeService) GetNode(nodeID uint) (*model.Node, error) {
 	}
 	if s.tunnels != nil {
 		node.Online = s.tunnels.IsOnline(node.ID)
+	}
+	if s.enrichHook != nil {
+		s.enrichHook(&node)
 	}
 	return &node, nil
 }

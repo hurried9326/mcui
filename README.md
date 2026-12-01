@@ -87,7 +87,8 @@
 登录面板后，按以下四步即可完成节点接入与订阅分发：
 
 1. **添加节点并安装 Agent**：前往 **「节点与内核」**（`/nodes`）点击「添加节点」，复制弹窗中的命令以 `root` 身份在节点服务器执行，即可完成裸装并建立零端口反向连接。
-   - 若需更新或卸载节点上的 Agent，可直接在节点卡片的「操作命令」中复制对应命令，或通过 `/install-agent.sh` 执行 `update` / `uninstall`。
+   - **面板一键更新 Agent**：Master 会定期查询 GitHub Release 检测新版本（可在 **「系统设置」** 中开关「Agent 更新是否检测开发版」以选择仅检测稳定版或包含 `-alpha` 开发版，并支持手动立即检查）。当节点存在可用更新且支持远程自更新时，节点卡片、总览矩阵与节点详情抽屉会显示「可更新」提示与 **「更新 Agent」** 按钮，点击即可通过加密隧道自动下载、校验 SHA-256 并平滑重启升级。
+   - 若需手动更新或卸载节点上的 Agent（或从不支持远程自更新的旧版首次升级），可直接在节点卡片的「操作命令」中复制对应命令，或通过 `/install-agent.sh` 执行 `update` / `uninstall`。
    - 当主控使用自签名 TLS 证书时，可在操作命令弹窗顶部开启「关闭证书校验（insecure）」。详情参见 [技术参考文档 · Agent 部署与命令行参数](docs/technical-reference.md#agent-部署与命令行参数)。
 2. **安装代理内核**：点击在线节点打开详情抽屉（`/nodes/:id`），在对应的 **「内核插槽 (Core Slots)」** 中选择官方稳定版本并安装（如 `Xray-core`、`sing-box >= 1.12.0` 或 `Mieru (mita)`）。刚安装完成且尚未配置有效入站前，内核会处于 **「待配置」**（未启动）状态，添加并启用入站（Mieru 还需绑定活跃客户端）后将自动启动。
 3. **编排入站**：前往 **「入站管理」**（`/inbounds`）选择目标节点与已安装内核后创建入站，支持 **可视化表单 / JSON 配置** 双模式：
@@ -110,7 +111,7 @@ make test
 ```
 
 - **单独构建与测试 Agent**：`go build ./cmd/agent` 和 `go test ./internal/agent/...`。
-- **镜像版本标识**：Master（`-version`）和 Agent 均由 GitHub Release 与 GHCR 镜像自动注入发布标签，未注入版本的本地构建上报为 `dev`；手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。更新 Master 镜像不会自动升级已部署节点的 Agent，请在节点执行面板提供的更新命令。
+- **镜像版本标识**：Master（`-version`）和 Agent（`-version`）均由 GitHub Release 与 GHCR 镜像自动注入发布标签，未注入版本的本地构建上报为 `dev`；手动构建 Docker 镜像时可通过 `--build-arg AGENT_VERSION=vX.Y.Z` 指定版本。更新 Master 镜像不会自动升级已部署节点的 Agent，可在面板点击 **「更新 Agent」** 一键升级或通过节点操作命令手动更新。
 - **源码部署产物**：`make build VERSION=vX.Y.Z` 生成 `bin/mcui-master` 与 `bin/mcui-agent-linux-{amd64,arm64}`；Master 分发仅使用匹配架构的文件。
 - **真实内核回归测试与底层机制**：使用本地 `xray` / `sing-box` / `mita` / `mieru` 二进制运行集成测试，以及配置预检、安全撤回和遥测采样说明，请参阅 **[技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试)**。
 

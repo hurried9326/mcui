@@ -36,6 +36,7 @@ type Client struct {
 	cores     *core.Manager
 	collector *sysinfo.Collector
 	triggerCh chan struct{}
+	restartCh chan struct{}
 }
 
 func NewClient(cfgPath string, cfg *config.Config, cores *core.Manager) *Client {
@@ -45,6 +46,14 @@ func NewClient(cfgPath string, cfg *config.Config, cores *core.Manager) *Client 
 		cores:     cores,
 		collector: sysinfo.NewCollector(),
 		triggerCh: make(chan struct{}, 1),
+		restartCh: make(chan struct{}, 1),
+	}
+}
+
+func (c *Client) RequestRestart() {
+	select {
+	case c.restartCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -116,14 +125,23 @@ func (c *Client) EnrollIfNeeded(ctx context.Context) error {
 func (c *Client) RunLoop(ctx context.Context) error {
 	backoff := time.Second
 	for {
-		if err := ctx.Err(); err != nil {
+		select {
+		case <-ctx.Done():
 			return nil
+		case <-c.restartCh:
+			return nil
+		default:
 		}
 		if err := c.EnrollIfNeeded(ctx); err != nil {
 			slog.Warn("enrollment pending", "err", err)
 		} else {
 			start := time.Now()
 			err := c.connectOnce(ctx)
+			select {
+			case <-c.restartCh:
+				return nil
+			default:
+			}
 			if time.Since(start) > 15*time.Second {
 				backoff = time.Second
 			}
@@ -134,6 +152,8 @@ func (c *Client) RunLoop(ctx context.Context) error {
 
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-c.restartCh:
 			return nil
 		case <-time.After(backoff):
 			if backoff < 30*time.Second {
@@ -183,7 +203,24 @@ func (c *Client) connectOnce(ctx context.Context) error {
 
 	slog.Info("reverse tunnel established (zero local listening ports)", "master", c.cfg.MasterURL)
 
-	apiSrv := api.NewServer(c.cores, c.TriggerImmediateReport)
+	masterClient := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				return session.Open()
+			},
+		},
+	}
+
+	binaryClient := &http.Client{
+		Timeout:   5 * time.Minute,
+		Transport: masterClient.Transport,
+	}
+
+	apiSrv := api.NewServer(c.cores, c.TriggerImmediateReport, api.SelfUpdateConfig{
+		MasterClient: binaryClient,
+		OnRestart:    c.RequestRestart,
+	})
 	httpSrv := &http.Server{
 		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -194,15 +231,6 @@ func (c *Client) connectOnce(ctx context.Context) error {
 		serveErrCh <- httpSrv.Serve(session)
 	}()
 
-	masterClient := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return session.Open()
-			},
-		},
-	}
-
 	reportCtx, cancelReport := context.WithCancel(ctx)
 	defer cancelReport()
 	go c.reportLoop(reportCtx, masterClient)
@@ -211,6 +239,9 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	case <-ctx.Done():
 		_ = session.Close()
 		return ctx.Err()
+	case <-c.restartCh:
+		_ = session.Close()
+		return nil
 	case err := <-serveErrCh:
 		return err
 	}
@@ -237,6 +268,7 @@ func (c *Client) sendReport(ctx context.Context, masterClient *http.Client) {
 	users, inbounds := c.cores.CollectAllTraffic(ctx)
 	report := proto.AgentReport{
 		AgentVersion:   AgentVersion,
+		CanSelfUpdate:  true,
 		System:         c.collector.Collect(ctx),
 		Cores:          c.cores.AllStatuses(),
 		UserTraffic:    users,

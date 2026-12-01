@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -46,6 +47,7 @@ type Server struct {
 	clientSvc      *service.ClientService
 	xrayCfgSvc     *service.XrayConfigService
 	reconcileSvc   *service.ReconcileService
+	agentUpdateSvc *service.AgentUpdateService
 	subSvc         *sub.Service
 	tunnels        *tunnel.Manager
 	wsHub          *hub.Hub
@@ -71,6 +73,12 @@ func New(
 	}
 	reconcileSvc := service.NewReconcileService(gdb, tunnels)
 	nodeSvc := service.NewNodeService(gdb, tunnels, wsHub)
+	cacheDir := filepath.Join(os.TempDir(), "mcui-agent-cache")
+	if strings.TrimSpace(cfg.BinDir) != "" {
+		cacheDir = filepath.Join(cfg.BinDir, ".cache")
+	}
+	agentUpdateSvc := service.NewAgentUpdateService(gdb, tunnels, wsHub, cacheDir)
+	nodeSvc.SetEnrichHook(agentUpdateSvc.EnrichNode)
 	coreSvc := service.NewCoreService(gdb, tunnels)
 	inboundSvc := service.NewInboundService(gdb, reconcileSvc)
 	clientSvc := service.NewClientService(gdb, reconcileSvc)
@@ -85,6 +93,7 @@ func New(
 		clientSvc:      clientSvc,
 		xrayCfgSvc:     xrayCfgSvc,
 		reconcileSvc:   reconcileSvc,
+		agentUpdateSvc: agentUpdateSvc,
 		subSvc:         subSvc,
 		tunnels:        tunnels,
 		wsHub:          wsHub,
@@ -93,8 +102,26 @@ func New(
 	}
 
 	if tunnels != nil {
+		tunnels.SetBinaryHandler(func(rw http.ResponseWriter, req *http.Request, _ uint) {
+			version := strings.TrimSpace(req.URL.Query().Get("version"))
+			arch := strings.TrimSpace(req.URL.Query().Get("arch"))
+			if version == "" || (arch != "amd64" && arch != "arm64") {
+				http.NotFound(rw, req)
+				return
+			}
+			f, size, err := agentUpdateSvc.OpenCachedBinary(version, arch)
+			if err != nil {
+				http.NotFound(rw, req)
+				return
+			}
+			defer f.Close()
+			rw.Header().Set("Content-Type", "application/octet-stream")
+			rw.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+			_, _ = io.Copy(rw, f)
+		})
 		tunnels.SetHooks(
 			func(nodeID uint, rep proto.AgentReport) {
+				agentUpdateSvc.RecordReport(nodeID, rep)
 				depletedNodes, err := nodeSvc.HandleAgentReport(nodeID, rep)
 				if err != nil {
 					return
@@ -141,10 +168,12 @@ func New(
 	return s, nil
 }
 
-func (s *Server) CoreService() *service.CoreService           { return s.coreSvc }
-func (s *Server) ReconcileService() *service.ReconcileService { return s.reconcileSvc }
+func (s *Server) CoreService() *service.CoreService               { return s.coreSvc }
+func (s *Server) ReconcileService() *service.ReconcileService     { return s.reconcileSvc }
+func (s *Server) AgentUpdateService() *service.AgentUpdateService { return s.agentUpdateSvc }
 
 func (s *Server) StartBackgroundLoop(ctx context.Context) {
+	s.agentUpdateSvc.TriggerBackgroundRefresh()
 	ticker := time.NewTicker(10 * time.Second)
 	go func() {
 		defer ticker.Stop()
@@ -157,6 +186,7 @@ func (s *Server) StartBackgroundLoop(ctx context.Context) {
 					slog.Error("disable expired clients", "err", err)
 				}
 				s.reconcileSvc.ReconcileAllDirty(ctx)
+				s.agentUpdateSvc.RefreshIfStale(ctx)
 			}
 		}
 	}()
@@ -179,6 +209,8 @@ func (s *Server) Handler() http.Handler {
 	// Protected Admin API endpoints
 	mux.HandleFunc("GET /api/auth/me", s.requireAdmin(s.handleMe))
 	mux.HandleFunc("POST /api/auth/password", s.requireAdmin(s.handleChangePassword))
+	mux.HandleFunc("GET /api/settings/agent-update", s.requireAdmin(s.handleGetAgentUpdateSettings))
+	mux.HandleFunc("PUT /api/settings/agent-update", s.requireAdmin(s.handleUpdateAgentUpdateSettings))
 	mux.HandleFunc("GET /api/ws", s.requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *model.User) {
 		if s.wsHub != nil {
 			s.wsHub.ServeWS(w, r)
@@ -195,6 +227,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	mux.HandleFunc("POST /api/nodes/{id}/enroll-token", s.requireAdmin(s.handleRotateEnrollToken))
 	mux.HandleFunc("POST /api/nodes/{id}/reconcile", s.requireAdmin(s.handleReconcileNode))
+	mux.HandleFunc("POST /api/nodes/{id}/agent/update", s.requireAdmin(s.handleUpdateNodeAgent))
 	mux.HandleFunc("GET /api/nodes/{id}/xray-config", s.requireAdmin(s.handleGetNodeXrayConfig))
 	mux.HandleFunc("PUT /api/nodes/{id}/xray-config", s.requireAdmin(s.handleUpdateNodeXrayConfig))
 	mux.HandleFunc("DELETE /api/nodes/{id}/xray-config", s.requireAdmin(s.handleResetNodeXrayConfig))
@@ -350,6 +383,51 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "credentials updated; please sign in again"})
+}
+
+func (s *Server) handleGetAgentUpdateSettings(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	refresh := r.URL.Query().Get("refresh") == "1"
+	settings, _ := s.agentUpdateSvc.GetSettings(r.Context(), refresh)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.AgentUpdateSettings]{
+		Success: true,
+		Obj:     settings,
+	})
+}
+
+func (s *Server) handleUpdateAgentUpdateSettings(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	var body struct {
+		CheckDev bool `json:"agentUpdateCheckDev"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	settings, _ := s.agentUpdateSvc.UpdateSettings(r.Context(), body.CheckDev)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.AgentUpdateSettings]{
+		Success: true,
+		Obj:     settings,
+	})
+}
+
+func (s *Server) handleUpdateNodeAgent(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	node, err := s.agentUpdateSvc.TriggerNodeUpdate(r.Context(), id)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, proto.APIEnvelope[*model.Node]{
+		Success: true,
+		Msg:     "agent update started",
+		Obj:     node,
+	})
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request, _ *model.User) {

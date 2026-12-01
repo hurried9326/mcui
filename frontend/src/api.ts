@@ -41,6 +41,11 @@ export interface NodeItem {
   online: boolean;
   lastSeenAt: number;
   agentVersion: string;
+  latestAgentVersion?: string;
+  agentUpdateAvailable?: boolean;
+  agentCanSelfUpdate?: boolean;
+  agentUpdateState?: 'updating' | 'failed' | '';
+  agentUpdateError?: string;
   hostname: string;
   os: string;
   arch: string;
@@ -58,6 +63,13 @@ export interface NodeItem {
   netDownTotal: number;
   uptime: number;
   cores: NodeCore[];
+}
+
+export interface AgentUpdateSettings {
+  agentUpdateCheckDev: boolean;
+  latestAgentVersion?: string;
+  checkedAt?: number;
+  checkError?: string;
 }
 
 export interface NodeWithEnroll {

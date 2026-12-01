@@ -23,6 +23,7 @@ import {
 } from 'antd';
 import {
   ApartmentOutlined,
+  CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -144,6 +145,15 @@ export default function NodesPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
+  const updateAgentMutation = useMutation({
+    mutationFn: (id: number) => apiRequest<NodeItem>(`/api/nodes/${id}/agent/update`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['nodes'] });
+      message.success('Agent 更新指令已下发，节点将在数秒内自动重启并重连');
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
   const rotateToken = async (node: NodeItem) => {
     try {
       const res = await apiRequest<{ enrollToken: string }>(`/api/nodes/${node.id}/enroll-token`, { method: 'POST' });
@@ -249,10 +259,46 @@ export default function NodesPage() {
                     <span className={`mcui-dot ${n.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
                     <span>{n.name}</span>
                     {n.configDirty && <Tag color="warning">待同步</Tag>}
+                    {n.agentUpdateState === 'updating' ? (
+                      <Tag color="processing">Agent 更新中</Tag>
+                    ) : n.agentUpdateAvailable ? (
+                      <Tooltip title={`Agent 可更新: ${n.agentVersion || '-'} → ${n.latestAgentVersion}`}>
+                        <Tag color="processing">可更新</Tag>
+                      </Tooltip>
+                    ) : null}
                   </Space>
                 }
                 extra={
                   <Space size={2} onClick={(e) => e.stopPropagation()}>
+                    {n.agentUpdateAvailable && n.online && (
+                      n.agentCanSelfUpdate ? (
+                        <Popconfirm
+                          title={`更新 Agent 至 ${n.latestAgentVersion}？`}
+                          description="更新期间 Agent 将短暂重启约 3 秒"
+                          onConfirm={() => updateAgentMutation.mutate(n.id)}
+                          disabled={n.agentUpdateState === 'updating' || updateAgentMutation.isPending}
+                        >
+                          <Tooltip title={`一键更新 Agent (${n.latestAgentVersion})`}>
+                            <Button
+                              size="small"
+                              type="text"
+                              icon={<CloudUploadOutlined />}
+                              loading={n.agentUpdateState === 'updating'}
+                              style={{ color: 'var(--ant-color-primary, #2563eb)' }}
+                            />
+                          </Tooltip>
+                        </Popconfirm>
+                      ) : (
+                        <Tooltip title="当前 Agent 版本不支持远程一键更新，点击查看手动更新命令">
+                          <Button
+                            size="small"
+                            type="text"
+                            icon={<CloudUploadOutlined />}
+                            onClick={() => rotateToken(n)}
+                          />
+                        </Tooltip>
+                      )
+                    )}
                     <Tooltip title="查看该节点入站">
                       <Button
                         size="small"
@@ -514,10 +560,47 @@ export default function NodesPage() {
                   ? `${formatBytes(activeNode.memUsed)} / ${formatBytes(activeNode.memTotal)}`
                   : '-'}
               </Descriptions.Item>
-              <Descriptions.Item label="Agent 版本">{activeNode.agentVersion || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Agent 版本">
+                <Space size={8} wrap>
+                  <span className="mono">{activeNode.agentVersion || '-'}</span>
+                  {activeNode.agentUpdateState === 'updating' ? (
+                    <Tag color="processing">更新中...</Tag>
+                  ) : activeNode.agentUpdateAvailable ? (
+                    <>
+                      <Tag color="processing">可更新至 {activeNode.latestAgentVersion}</Tag>
+                      {activeNode.online && (
+                        activeNode.agentCanSelfUpdate ? (
+                          <Popconfirm
+                            title={`确认将 Agent 更新至 ${activeNode.latestAgentVersion}？`}
+                            description="Agent 下载校验完成后将自动重启，期间代理服务可能短暂中断数秒"
+                            onConfirm={() => updateAgentMutation.mutate(activeNode.id)}
+                          >
+                            <Button
+                              size="small"
+                              type="primary"
+                              icon={<CloudUploadOutlined />}
+                              loading={updateAgentMutation.isPending}
+                            >
+                              更新 Agent
+                            </Button>
+                          </Popconfirm>
+                        ) : (
+                          <Button size="small" icon={<CloudUploadOutlined />} onClick={() => rotateToken(activeNode)}>
+                            手动更新
+                          </Button>
+                        )
+                      )}
+                    </>
+                  ) : null}
+                </Space>
+              </Descriptions.Item>
               <Descriptions.Item label="累计上行">{formatBytes(activeNode.netUpTotal)}</Descriptions.Item>
               <Descriptions.Item label="累计下行">{formatBytes(activeNode.netDownTotal)}</Descriptions.Item>
             </Descriptions>
+
+            {activeNode.agentUpdateState === 'failed' && activeNode.agentUpdateError && (
+              <Alert type="error" showIcon title={`Agent 更新失败: ${activeNode.agentUpdateError}`} />
+            )}
 
             <div>
               <div className="mcui-section-header">

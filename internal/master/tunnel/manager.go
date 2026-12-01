@@ -25,6 +25,8 @@ type ReportHandler func(nodeID uint, report proto.AgentReport)
 
 type ConnectHandler func(nodeID uint)
 
+type BinaryHandler func(rw http.ResponseWriter, req *http.Request, nodeID uint)
+
 type nodeSession struct {
 	nodeID  uint
 	session *yamux.Session
@@ -37,6 +39,7 @@ type Manager struct {
 	onReport    ReportHandler
 	onConnected ConnectHandler
 	onClosed    ConnectHandler
+	onBinary    BinaryHandler
 }
 
 func NewManager() *Manager {
@@ -51,6 +54,12 @@ func (m *Manager) SetHooks(onReport ReportHandler, onConnected, onClosed Connect
 	m.onReport = onReport
 	m.onConnected = onConnected
 	m.onClosed = onClosed
+}
+
+func (m *Manager) SetBinaryHandler(fn BinaryHandler) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onBinary = fn
 }
 
 func (m *Manager) IsOnline(nodeID uint) bool {
@@ -136,6 +145,16 @@ func (m *Manager) AcceptWebSocket(w http.ResponseWriter, r *http.Request, nodeID
 			fn(nodeID, rep)
 		}
 		rw.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /internal/v1/agent-binary", func(rw http.ResponseWriter, req *http.Request) {
+		m.mu.RLock()
+		fn := m.onBinary
+		m.mu.RUnlock()
+		if fn == nil {
+			http.NotFound(rw, req)
+			return
+		}
+		fn(rw, req, nodeID)
 	})
 
 	srv := &http.Server{
@@ -225,6 +244,10 @@ func (m *Manager) UninstallCore(ctx context.Context, nodeID uint, coreType proto
 	var out proto.CoreStatus
 	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/cores/uninstall", proto.UninstallCoreRequest{CoreType: coreType}, &out)
 	return out, err
+}
+
+func (m *Manager) TriggerAgentUpdate(ctx context.Context, nodeID uint, req proto.AgentUpdateRequest) error {
+	return m.doJSON(ctx, nodeID, http.MethodPost, "/v1/agent/update", req, nil)
 }
 
 func (m *Manager) CoreAction(ctx context.Context, nodeID uint, coreType proto.CoreType, action string) (proto.CoreStatus, error) {
