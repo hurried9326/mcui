@@ -23,7 +23,7 @@
 - **Go**：`1.26.11` 或更新的安全补丁版本（见 `go.mod`；构建与发布均要求纯 Go 静态编译 `CGO_ENABLED=0`）
 - **Node.js & pnpm**：Node.js `22` 与 `pnpm` `10`（与 GitHub Actions 发布工作流及 `Dockerfile` 保持一致）
 - **常用工具**：`make`、`git`；如需测试容器构建还需 Docker
-- **可选内核二进制**：仅当需要运行真实内核回归测试时，才需要准备 `xray`（同目录含 `geoip.dat`）或 Linux 下的 `mita` / `mieru` 二进制
+- **可选内核二进制**：仅当需要运行真实内核回归测试时，才需要准备 `xray`（同目录含 `geoip.dat`）、`sing-box`（`>= 1.12.0`）或 Linux 下的 `mita` / `mieru` 二进制
 
 ---
 
@@ -51,7 +51,7 @@ mcui/
 │   │   └── dist/               # 前端静态资源嵌入目录（embed.go + .gitignore 生成物）
 │   └── agent/
 │       ├── config/             # Agent 本地配置文件读写（agent.json）
-│       ├── core/               # Driver 接口、Manager 与各代理内核子驱动（xray / mita）
+│       ├── core/               # Driver 接口、Manager 与各代理内核子驱动（xray / singbox / mita）
 │       ├── sysinfo/            # 系统遥测、CPU 指数平滑采样与公网 IP 探测
 │       └── tunnel/             # Agent 侧反向 WebSocket/Yamux 客户端
 ├── frontend/                   # React 19 + Ant Design 6 + Vite + TypeScript 前端
@@ -127,7 +127,7 @@ make build
    go test ./internal/agent/...
    ```
 
-4. **真实内核回归测试（可选）**：当修改了 `xray` 或 `mita` 配置渲染、启停控制或流量统计逻辑时，建议参照 [技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试) 在本地配合真实二进制验证。
+4. **真实内核回归测试（可选）**：当修改了 `xray`、`sing-box` 或 `mita` 配置渲染、启停控制或流量统计逻辑时，建议参照 [技术参考文档 · 开发构建与真实内核测试](docs/technical-reference.md#开发构建与真实内核测试) 在本地配合真实二进制验证。
 
 5. **发布门禁**：发布标签触发的工作流会先运行 `go vet`、全项目竞态测试、Go 漏洞检查与前端类型检查，通过后才构建二进制或发布双架构镜像。维护 Go 依赖后也应运行 `govulncheck ./...`；不要仅凭依赖版本号或 npm 审计代替 Go 源码扫描。
 

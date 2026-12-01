@@ -6,7 +6,7 @@
 
 1. **双二进制极简拓扑**：全系统仅保留 `mcui-master`（控制面 + 内嵌前端 + 订阅服务）与 `mcui-agent`（无状态执行面）两个静态编译二进制。
 2. **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master，并在连接内升级 `hashicorp/yamux` 双向多路复用隧道；Agent 宿主机不额外暴露任何管理端口。
-3. **默认零 Core、按需下发**：Agent 裸装启动时不包含任何代理内核；由 Master 下发指定版本的 Xray 或 Mieru 安装指令后才拉取、校验并托管进程。
+3. **默认零 Core、按需下发**：Agent 裸装启动时不包含任何代理内核；由 Master 下发指定版本的 Xray、sing-box 或 Mieru 安装指令后才拉取、校验并托管进程。
 4. **集中式客户端模型**：对齐 `3x-ui` 多节点体验，`Client` 只在 Master 全局定义一次，通过 `ClientInbound` 多对多绑定任意节点的入站，统一汇总流量与生成聚合订阅。
 
 ---
@@ -29,7 +29,7 @@ flowchart TD
   - `pkg/proto`：Master ↔ Agent 强类型通信协议与状态枚举。
   - `pkg/wsconn` + `internal/master/tunnel` + `internal/agent/tunnel`：WebSocket 转 `net.Conn` 适配器与 Yamux 双向 RPC 隧道。
   - `internal/master/db` + `internal/master/model`：纯 Go SQLite（`CGO_ENABLED=0`）GORM 数据模型。
-  - `internal/agent/core/xray` 与 `internal/agent/core/mita`：子进程守护、配置下发、LKG 回滚与流量统计采集。Mita 按实例聚合用户及端口，累计用户指标由 Agent 转换为增量。
+  - `internal/agent/core/xray`、`internal/agent/core/singbox` 与 `internal/agent/core/mita`：子进程守护、配置下发、LKG 回滚与流量统计采集。sing-box 支持 `v2ray_api`（含按用户与入站精确统计）及官方发行版内置 `clash_api` 连接追踪回退；Mita 按实例聚合用户及端口，累计用户指标由 Agent 转换为增量。
 
 ### Phase 2：节点管理、注册鉴权与遥测同步（已完成）
 - **复杂度**：⭐⭐
@@ -46,7 +46,7 @@ flowchart TD
 - **依赖**：Phase 2（需要在线节点与状态回报链路）
 - **核心交付**：
   - `CoreService`（`internal/master/service/core_service.go`）：
-    - 拉取并缓存 `XTLS/Xray-core` 与 `enfein/mieru` 官方 GitHub Releases 稳定版本列表及各平台（`linux-amd64` / `linux-arm64`）压缩包下载地址与 SHA-256 摘要。
+    - 拉取并缓存 `XTLS/Xray-core`、`SagerNet/sing-box`（过滤 `>= v1.12.0`）与 `enfein/mieru` 官方 GitHub Releases 稳定版本列表及各平台（`linux-amd64` / `linux-arm64`）压缩包下载地址与 SHA-256 摘要。
     - 向指定在线节点下发安装、升级、启停、卸载对应内核的指令，以及读取节点 Core 运行日志。
 
 ### Phase 4：入站管理、全局客户端跨节点绑定与状态对账

@@ -8,6 +8,7 @@
   - [通用编排机制](#通用编排机制)
   - [Xray-core 协议参数](#xray-core-协议参数)
   - [Xray-core 路由与出站配置](#xray-core-路由与出站配置)
+  - [sing-box 协议参数](#sing-box-协议参数)
   - [Mieru (mita) 协议参数](#mieru-mita-协议参数)
 - [订阅格式与 Clash 兼容](#订阅格式与-clash-兼容)
 - [Agent 部署与命令行参数](#agent-部署与命令行参数)
@@ -88,6 +89,28 @@
 
 ---
 
+### sing-box 协议参数
+
+- **最低版本要求**：`sing-box >= 1.12.0`（推荐 `1.13+` / `1.14+`），Master 在拉取 `SagerNet/sing-box` Releases 时自动过滤低版本并基于 GitHub Release Asset `digest`（`sha256`）完成校验。
+- **支持协议与特性**：
+  - **Hysteria 2 (`hysteria2`)**：支持多用户 `users`、`up_mbps` / `down_mbps`（留空则由内核默认 BBR 控制）、`ignore_client_bandwidth`、Salamander 混淆（`obfs`）与可选 `hopPorts`（端口跳跃范围，需在宿主机通过 `nftables` / `iptables` DNAT 转发至监听端口，订阅链接与 Clash 配置自动附带 `mport` / `ports`）。
+  - **TUIC v5 (`tuic`)**：支持多用户 `UUID + Password`、拥塞控制（`bbr` / `cubic` / `new_reno`）、`zero_rtt_handshake`、心跳间隔与 `udp_relay_mode`（`native` / `quic`）。
+  - **AnyTLS (`anytls`)**：支持多用户 `password` 与自定义 `padding_scheme`（每行一条规则，留空沿用 sing-box 内置策略）。
+  - **VLESS (`vless`)**：支持 `xtls-rprx-vision` 与 `REALITY`（自动转换面板 `realitySettings.dest` 为 sing-box `handshake.server` / `server_port`）、`TLS` 与 `TCP` / `WebSocket` / `gRPC` / `HTTPUpgrade`。
+  - **Shadowsocks 2022 (`shadowsocks`) + ShadowTLS v3**：
+    - `2022-blake3-aes-128-gcm` 与 `2022-blake3-aes-256-gcm` 支持多用户 `users`（与 Xray 一致的派生 PSK 规则）；`2022-blake3-chacha20-poly1305` 与传统 AEAD 采用单密码模式，无活跃客户时自动跳过下发以撤回凭证。
+    - 启用 **ShadowTLS v3** 外壳时，Agent 自动生成内部 Shadowsocks 入站（`<tag>-ss`）与对外监听的 ShadowTLS v3 入站（`detour: "<tag>-ss"`），支持 `handshakeServer` / `handshakePort` 与 `strict_mode`。
+  - **Trojan (`trojan`) / VMess (`vmess`) / NaiveProxy (`naive`)**：支持对应传输层与 TLS 配置（VMess 不支持 REALITY）。
+- **双栈监听与 TLS 自签支持**：
+  - `listen` 设为 `::` 时在 Linux 上同时监听 IPv4 与 IPv6；配合入站的「默认连接 IP」即可独立生成 IPv4 或 IPv6 分享链接。
+  - `Hysteria 2`、`TUIC`、`AnyTLS`、`NaiveProxy` 必须启用 TLS；可在表单指定节点本地证书/私钥路径，或在测试阶段开启 **「自动生成自签证书」**（Agent 在 `cores/sing-box/certs/` 生成 ECDSA 自签证书并在订阅中附加 `insecure=1` / `skip-cert-verify: true`）。
+- **流量统计双模式适配**：
+  - 安装或启动时，Agent 通过 `sing-box version` 检测编译标签 `Tags:`：
+    - 若包含 `with_v2ray_api`，自动启用 `experimental.v2ray_api` 并通过 HTTP/2 gRPC `StatsService/QueryStats`（`reset=true`）拉取精确的每用户（`UserTraffic`）与每入站（`InboundTraffic`）流量增量；
+    - 官方 `SagerNet/sing-box` 预编译二进制默认仅包含 `with_clash_api`（不含 `with_v2ray_api`），此时 Agent 自动切换至 `experimental.clash_api`（通过 WebSocket + HTTP `/connections` 追踪各入站连接增量），避免在官方发行版下触发 `sing-box check` 失败。
+
+---
+
 ### Mieru (mita) 协议参数
 
 - **核心特性与监听方式**：使用 `mita` 运行，支持 `TCP`、`UDP` 与端口范围（`portRange`，例如 `10000-10010`），监听所有网络接口。
@@ -113,19 +136,27 @@
 ## 订阅格式与 Clash 兼容
 
 - **聚合订阅端点**：`GET /sub/{subId}`
-  - 默认返回 Base64 编码的多节点 URI 列表；附加 `?format=raw` 参数可返回未编码的明文逐行 URI 列表。
+  - 默认返回 Base64 编码的多节点 URI 列表（含 `vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`、`tuic://`、`anytls://`、`naive+https://`、`mierus://`）；附加参数支持：
+    - `?format=raw`：未编码的明文逐行 URI 列表；
+    - `?format=clash`（或 `mihomo`）：完整 Clash / Mihomo YAML 配置文件（自动跳过不兼容节点）；
+    - `?format=singbox`（或 `sing-box`）：`sing-box >= 1.12.0` 客户端 JSON 模板（含 `selector`、`urltest`、节点出站与基础分流规则）；
+    - `?skip=tuic,anytls`（或 `?exclude=...`）：按协议名过滤掉旧客户端不支持的节点。
   - 各入站按「默认连接 IP」使用节点公网 IPv4 或 IPv6；IPv6 的 URI 名称（`#` 后的备注）会以 `[IPv6] <节点名>` 开头。
   - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
   - SubID 是路径段；面板会对其进行 URL 编码，因此自定义值中的 `?`、`#` 等字符仍会作为 ID 一部分发送。
 - **单节点 Clash（Mihomo）配置切换与展示**：
   - 客户端详情弹窗中单节点直连分享链接列表以**入站名称前置**展示（后跟所属节点名称与内核标签；未填写备注时回退显示协议与端口），同时路由出站的「从面板现有节点导入链式出站」弹窗也保持入站名称前置。
   - 每个节点均可切换标准分享链接与 Clash（Mihomo）`proxies` 单节点 YAML 配置，支持以下组合：
+    - `Hysteria 2`（`type: hysteria2`，支持 `ports` 端口跳跃、`up`/`down` 限速、`salamander` 混淆、`sni`、`alpn: [h3]`、`skip-cert-verify`）
+    - `TUIC v5`（`type: tuic`，支持 `uuid`/`password`、`congestion-controller`、`udp-relay-mode`、`reduce-rtt`、`alpn: [h3]`、`skip-cert-verify`）
+    - `AnyTLS`（`type: anytls`，支持 `password`、`sni`、`client-fingerprint`、`skip-cert-verify`）
     - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
     - `VMess`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与无加密；默认 `udp: true`）
     - `Trojan`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
-    - `Shadowsocks`（含传统 AEAD 与 SS 2022；默认启用 `udp: true` 与 `udp-over-tcp: true`）
+    - `Shadowsocks`（含传统 AEAD、SS 2022 与 ShadowTLS v3 `plugin: shadow-tls`；默认启用 `udp: true`）
     - `Mieru`（`type: mieru`，支持 `TCP` / `UDP` 与 `port-range`；默认启用 `udp: true`，并透传 `multiplexing`、`handshake-mode`、`traffic-pattern`）
   - **以下情况不支持 Clash 配置导出**（前端按钮将禁用并提示）：
+    - `NaiveProxy`（`naive`）；
     - 使用 `xhttp` 传输层；
     - 启用非 `none` 的 VLESS Encryption；
     - `VMess` 使用 `REALITY`；
@@ -224,6 +255,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 ### 配置校验与 LKG 安全撤回
 
 - **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。ApplyState 任一阶段失败时，Driver 会比较当前配置和 LKG 与期望入站；如果其中包含已撤回的入站或凭据，会停止旧进程并写入持久化 `revoked` 标记，重启恢复会拒绝该 LKG，直到 Master 下发成功配置。未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。新建或编辑入站时，Xray `settings` 必须是 JSON 对象；刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
+- **sing-box 预检与安全撤回**：下发新配置时，Agent 写入临时文件 `config.candidate.json` 并调用 `sing-box check -c` 静态校验；校验通过后再切换 `config.json` 并启动，启动成功后保存 `config.lkg.json` 并清除阻止标记。若渲染、预检或启动失败且旧配置/LKG 中存在已被撤回的入站、端口、密码或用户凭据，Agent 立即停止进程并写入持久化 `revoked` 标记以防止泄露旧凭据。空期望配置（或无活跃用户的单用户 SS/ShadowTLS 入站）会停止 `sing-box` 并清理活动配置。
 - **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会停止 `mita`，先写入持久化撤回标记，再清除 `config.json` 与 `config.lkg.json`。删除失败会返回错误；重启时只要标记仍在，就跳过 LKG 恢复，直到新配置成功写入。候选配置失败时，`safeRollback` 会同时核对用户密码和监听端口绑定，确保回滚不会重新开放已撤回的凭据或端口。
 - **无配置待启动提示（通用内核状态）**：对于已安装但尚未生成有效配置（`state === "stopped"`、`errorMsg` 为空且 `configHash` 为空或 `"empty"`）的任意内核（含 `Xray-core`、`Mieru (mita)` 及后续扩展内核如 `sing-box`），面板前端统一将其展示为 **「待配置」**，并在内核插槽卡片提示缺少启用入站（或 Mieru 缺少活跃客户端）、提供「去添加入站」快捷入口，同时禁用手动「启动 / 重启」按钮，避免在无配置时触发无效启动。
 - **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。Xray 同时恢复本地 API 端口与配置哈希，端口被占用时重新分配并更新配置。
@@ -272,7 +304,13 @@ docker build --build-arg GO_VERSION=1.26.11 --build-arg AGENT_VERSION=vX.Y.Z -t 
    MCUI_TEST_XRAY_BINARY=/path/to/xray go test ./internal/agent/core/xray -run TestApplyStateWithRealXray -v
    ```
 
-2. **真实 Mita 驱动测试**（可在 Linux 执行，测试会短暂监听一个空闲端口）：
+2. **真实 sing-box 驱动测试**（需提供 `sing-box >= 1.12.0` 二进制）：
+
+   ```bash
+   MCUI_TEST_SINGBOX_BINARY=/path/to/sing-box go test ./internal/agent/core/singbox -run TestApplyStateWithRealSingbox -v
+   ```
+
+3. **真实 Mita 驱动测试**（可在 Linux 执行，测试会短暂监听一个空闲端口）：
 
    ```bash
    MCUI_TEST_MITA_BINARY=/path/to/mita go test ./internal/agent/core/mita -run TestApplyStateWithRealMita -v
