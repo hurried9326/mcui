@@ -182,6 +182,7 @@ func (d *Driver) Status() proto.CoreStatus {
 		ErrorMsg:    d.errorMsg,
 		ProgressPct: d.progressPct,
 		ConfigHash:  d.configHash,
+		V2RayAPI:    d.hasV2RayAPI,
 	}
 }
 
@@ -235,7 +236,11 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 	_ = tmpArchive.Close()
 	defer os.Remove(tmpArchivePath)
 
-	if err := d.downloadArchive(ctx, req.ArchiveURL, tmpArchivePath, expectedSHA256); err != nil {
+	if req.ArchivePath != "" {
+		if err := copyVerifiedArchive(req.ArchivePath, tmpArchivePath, expectedSHA256); err != nil {
+			return fail(err)
+		}
+	} else if err := d.downloadArchive(ctx, req.ArchiveURL, tmpArchivePath, expectedSHA256); err != nil {
 		return fail(err)
 	}
 
@@ -328,6 +333,32 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 		}
 	}
 	return nil
+}
+
+func copyVerifiedArchive(sourcePath, destPath, expectedSHA256 string) error {
+	input, err := os.Open(sourcePath)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	hasher := sha256.New()
+	const maxArchiveSize = 256 << 20
+	written, err := io.Copy(io.MultiWriter(output, hasher), io.LimitReader(input, maxArchiveSize+1))
+	if err != nil {
+		return err
+	}
+	if written > maxArchiveSize {
+		return errors.New("sing-box archive too large")
+	}
+	if hex.EncodeToString(hasher.Sum(nil)) != expectedSHA256 {
+		return errors.New("sing-box archive SHA-256 mismatch")
+	}
+	return output.Sync()
 }
 
 func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 string) error {

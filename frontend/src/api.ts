@@ -29,6 +29,7 @@ export interface NodeCore {
   errorMsg: string;
   progressPct: number;
   configHash: string;
+  v2rayApi?: boolean;
 }
 
 export interface NodeItem {
@@ -226,6 +227,18 @@ export interface NodeXrayConfigView extends ConfigSyncResult {
   observatory?: Record<string, any>;
   burstObservatory?: Record<string, any>;
   reverse?: Record<string, any>;
+  updatedAt?: number;
+}
+
+export interface NodeSingboxConfigView extends ConfigSyncResult {
+  nodeId: number;
+  nodeName: string;
+  isDefault: boolean;
+  endpoints: unknown[];
+  outbounds: unknown[];
+  route: Record<string, unknown>;
+  dns: Record<string, unknown>;
+  ruleSet: unknown[];
   updatedAt?: number;
 }
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +34,9 @@ const singboxReleasesAPI = "https://api.github.com/repos/SagerNet/sing-box/relea
 const singboxMinVersion = "v1.12.0"
 
 const maxCoreReleasesBytes = 32 << 20
+
+var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$`)
+var singboxArchivePattern = regexp.MustCompile(`^[A-Za-z0-9_.+-]+\.tar\.gz$`)
 
 type CoreService struct {
 	db                *gorm.DB
@@ -431,10 +438,13 @@ func (s *CoreService) fetchMitaSHA256(ctx context.Context, url string) (string, 
 }
 
 type InstallNodeCoreInput struct {
-	CoreType   proto.CoreType `json:"coreType"`
-	Version    string         `json:"version"`
-	ArchiveURL string         `json:"archiveUrl,omitempty"`
-	SHA256     string         `json:"sha256,omitempty"`
+	CoreType         proto.CoreType `json:"coreType"`
+	Version          string         `json:"version"`
+	ArchiveURL       string         `json:"archiveUrl,omitempty"`
+	SHA256           string         `json:"sha256,omitempty"`
+	CustomRepository string         `json:"customRepository,omitempty"`
+	CustomAsset      string         `json:"customAsset,omitempty"`
+	CustomSHA256     string         `json:"customSha256,omitempty"`
 }
 
 func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in InstallNodeCoreInput) (proto.CoreStatus, error) {
@@ -443,6 +453,12 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	}
 	if in.CoreType != proto.CoreXray && in.CoreType != proto.CoreMita && in.CoreType != proto.CoreSingbox {
 		return proto.CoreStatus{}, fmt.Errorf("unsupported core type %q", in.CoreType)
+	}
+	if in.CoreType != proto.CoreSingbox && (in.CustomRepository != "" || in.CustomAsset != "" || in.CustomSHA256 != "") {
+		return proto.CoreStatus{}, errors.New("custom release settings are only supported for sing-box")
+	}
+	if in.ArchiveURL != "" || in.SHA256 != "" {
+		return proto.CoreStatus{}, errors.New("archive URL overrides are not supported")
 	}
 
 	version := strings.TrimSpace(in.Version)
@@ -507,7 +523,25 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			if err != nil {
 				return proto.CoreStatus{}, err
 			}
-			asset, err := s.resolveSingboxAsset(ctx, version, assetName)
+			repository := strings.TrimSpace(in.CustomRepository)
+			if repository == "" {
+				repository = "SagerNet/sing-box"
+			}
+			if !githubRepositoryPattern.MatchString(repository) || strings.Contains(repository, "..") {
+				return proto.CoreStatus{}, errors.New("custom repository must be a GitHub owner/repository")
+			}
+			if in.CustomAsset != "" {
+				assetName = strings.TrimSpace(in.CustomAsset)
+			}
+			if !singboxArchivePattern.MatchString(assetName) || strings.Contains(assetName, "..") {
+				return proto.CoreStatus{}, errors.New("sing-box asset must be a .tar.gz filename")
+			}
+			var asset githubReleaseAsset
+			if repository == "SagerNet/sing-box" {
+				asset, err = s.resolveSingboxAsset(ctx, version, assetName)
+			} else {
+				asset, err = s.resolveSingboxAssetFromRepository(ctx, repository, version, assetName)
+			}
 			if err != nil {
 				return proto.CoreStatus{}, fmt.Errorf("fetch sing-box release asset: %w", err)
 			}
@@ -515,7 +549,10 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			if archiveURL == "" {
 				archiveURL = fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/%s", version, assetName)
 			}
-			digest := strings.TrimSpace(asset.Digest)
+			digest := strings.TrimSpace(in.CustomSHA256)
+			if digest == "" {
+				digest = strings.TrimSpace(asset.Digest)
+			}
 			if strings.HasPrefix(strings.ToLower(digest), "sha256:") {
 				digest = digest[len("sha256:"):]
 			}
@@ -537,6 +574,19 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 		return proto.CoreStatus{}, fmt.Errorf("%s checksum: %w", in.CoreType, checksumErr)
 	}
 	sha256Hex = normalizedSHA256
+	if in.CoreType == proto.CoreSingbox {
+		archivePath, err := s.downloadVerifiedArchive(ctx, archiveURL, sha256Hex)
+		if err != nil {
+			return proto.CoreStatus{}, err
+		}
+		defer os.Remove(archivePath)
+		st, err := s.tunnels.InstallCoreArchive(ctx, nodeID, version, sha256Hex, archivePath)
+		if err != nil {
+			return proto.CoreStatus{}, err
+		}
+		s.recordInstallState(nodeID, in.CoreType, version)
+		return st, nil
+	}
 
 	st, err := s.tunnels.InstallCore(ctx, nodeID, proto.InstallCoreRequest{
 		CoreType:   in.CoreType,
@@ -563,6 +613,99 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	_ = s.db.Model(&model.Node{}).Where("id = ?", nodeID).Update("config_dirty", true).Error
 
 	return st, nil
+}
+
+func (s *CoreService) resolveSingboxAssetFromRepository(ctx context.Context, repository, version, assetName string) (githubReleaseAsset, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repository, url.PathEscape(version)), nil)
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "mcui-master")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return githubReleaseAsset{}, fmt.Errorf("GitHub release %s HTTP %d", version, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return githubReleaseAsset{}, err
+	}
+	var release githubRelease
+	if err := json.Unmarshal(raw, &release); err != nil {
+		return githubReleaseAsset{}, err
+	}
+	for _, asset := range release.Assets {
+		if asset.Name == assetName {
+			return asset, nil
+		}
+	}
+	return githubReleaseAsset{}, fmt.Errorf("GitHub release %s missing asset %s", version, assetName)
+}
+
+func (s *CoreService) downloadVerifiedArchive(ctx context.Context, archiveURL, expectedSHA256 string) (string, error) {
+	parsed, err := url.Parse(archiveURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" {
+		return "", errors.New("sing-box release asset URL must use https://github.com")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download sing-box release: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download sing-box release HTTP %d", resp.StatusCode)
+	}
+	const maxArchiveSize = 256 << 20
+	if resp.ContentLength > maxArchiveSize {
+		return "", errors.New("sing-box archive too large")
+	}
+	file, err := os.CreateTemp("", "mcui-sing-box-*.tar.gz")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(file, hasher), io.LimitReader(resp.Body, maxArchiveSize+1))
+	if copyErr == nil && written > maxArchiveSize {
+		copyErr = errors.New("sing-box archive too large")
+	}
+	if copyErr == nil && hex.EncodeToString(hasher.Sum(nil)) != expectedSHA256 {
+		copyErr = errors.New("sing-box archive SHA-256 mismatch")
+	}
+	if copyErr == nil {
+		copyErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = os.Remove(path)
+		return "", copyErr
+	}
+	return path, nil
+}
+
+func (s *CoreService) recordInstallState(nodeID uint, coreType proto.CoreType, version string) {
+	nc := model.NodeCore{NodeID: nodeID, CoreType: coreType, DesiredVersion: version, State: proto.CoreInstalling}
+	_ = s.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "node_id"}, {Name: "core_type"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"desired_version": version,
+			"state":           proto.CoreInstalling,
+			"error_msg":       "",
+			"progress_pct":    0,
+		}),
+	}).Create(&nc).Error
+	_ = s.db.Model(&model.Node{}).Where("id = ?", nodeID).Update("config_dirty", true).Error
 }
 
 func (s *CoreService) UninstallOnNode(ctx context.Context, nodeID uint, coreType proto.CoreType) (proto.CoreStatus, error) {

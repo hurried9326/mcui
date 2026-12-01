@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -35,6 +36,7 @@ type FullConfig struct {
 	Log          map[string]any   `json:"log"`
 	DNS          any              `json:"dns,omitempty"`
 	Inbounds     []map[string]any `json:"inbounds"`
+	Endpoints    []map[string]any `json:"endpoints,omitempty"`
 	Outbounds    []map[string]any `json:"outbounds"`
 	Route        map[string]any   `json:"route,omitempty"`
 	Experimental map[string]any   `json:"experimental,omitempty"`
@@ -74,9 +76,20 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 	if err != nil {
 		return nil, "", fmt.Errorf("outbounds: %w", err)
 	}
+	endpoints, err := renderEndpoints(spec.Endpoints)
+	if err != nil {
+		return nil, "", fmt.Errorf("endpoints: %w", err)
+	}
 	routeCfg, err := renderRoute(spec.Routing)
 	if err != nil {
 		return nil, "", fmt.Errorf("route: %w", err)
+	}
+	if strings.TrimSpace(string(spec.RuleSet)) != "" && strings.TrimSpace(string(spec.RuleSet)) != "null" {
+		var ruleSets []map[string]any
+		if err := json.Unmarshal(spec.RuleSet, &ruleSets); err != nil || ruleSets == nil {
+			return nil, "", errors.New("invalid rule_set JSON")
+		}
+		routeCfg["rule_set"] = ruleSets
 	}
 
 	var experimental map[string]any
@@ -112,6 +125,7 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 		},
 		DNS:          decodeOptionalSection(spec.DNS),
 		Inbounds:     inbounds,
+		Endpoints:    endpoints,
 		Outbounds:    outbounds,
 		Route:        routeCfg,
 		Experimental: experimental,
@@ -123,6 +137,30 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 	}
 	sum := sha256.Sum256(raw)
 	return raw, hex.EncodeToString(sum[:16]), nil
+}
+
+func renderEndpoints(raw json.RawMessage) ([]map[string]any, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	var endpoints []map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &endpoints); err != nil || endpoints == nil {
+		return nil, errors.New("expected a JSON array")
+	}
+	seen := make(map[string]struct{}, len(endpoints))
+	for i, endpoint := range endpoints {
+		tag := strings.TrimSpace(strField(endpoint, "tag", ""))
+		typ := strings.TrimSpace(strField(endpoint, "type", ""))
+		if tag == "" || typ == "" {
+			return nil, fmt.Errorf("endpoint[%d] requires tag and type", i)
+		}
+		if _, exists := seen[tag]; exists {
+			return nil, fmt.Errorf("duplicate endpoint tag %q", tag)
+		}
+		seen[tag] = struct{}{}
+	}
+	return endpoints, nil
 }
 
 func skipInbound(ib proto.InboundSpec) bool {

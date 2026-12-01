@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Input,
   Popconfirm,
   Progress,
   Select,
@@ -34,6 +35,7 @@ interface CoreSlotCardProps {
   onOpenLogs: (coreType: CoreType) => void;
   onOpenInbounds: (coreType: CoreType) => void;
   onOpenRouting?: () => void;
+  onOpenSingboxRouting?: () => void;
 }
 
 export default function CoreSlotCard({
@@ -43,11 +45,15 @@ export default function CoreSlotCard({
   onOpenLogs,
   onOpenInbounds,
   onOpenRouting,
+  onOpenSingboxRouting,
 }: CoreSlotCardProps) {
   const qc = useQueryClient();
   const meta = getCoreDescriptor(slot.coreType);
   const stateMeta = getCoreDisplayState(slot);
   const [selectedVer, setSelectedVer] = useState<string>('');
+  const [customRepository, setCustomRepository] = useState('');
+  const [customAsset, setCustomAsset] = useState('');
+  const [customSHA256, setCustomSHA256] = useState('');
 
   const {
     data: versions = [],
@@ -70,10 +76,20 @@ export default function CoreSlotCard({
   };
 
   const installMutation = useMutation({
-    mutationFn: (version: string) =>
+    mutationFn: (values: { version: string }) =>
       apiRequest(`/api/nodes/${nodeId}/cores/install`, {
         method: 'POST',
-        body: JSON.stringify({ coreType: slot.coreType, version }),
+        body: JSON.stringify({
+          coreType: slot.coreType,
+          version: values.version,
+          ...(slot.coreType === 'sing-box' && customRepository.trim()
+            ? {
+                customRepository: customRepository.trim(),
+                ...(customAsset.trim() ? { customAsset: customAsset.trim() } : {}),
+                ...(customSHA256.trim() ? { customSha256: customSHA256.trim() } : {}),
+              }
+            : {}),
+        }),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['nodes'] });
@@ -126,6 +142,9 @@ export default function CoreSlotCard({
                   {slot.installedVersion}
                 </Tag>
               )}
+              {slot.coreType === 'sing-box' && slot.v2rayApi && (
+                <Tag color="green" style={{ marginInlineEnd: 0 }}>按用户精确统计</Tag>
+              )}
               <Tag color={stateMeta.tagColor} className="mcui-core-pill" style={{ marginInlineEnd: 0 }}>
                 <span className={`mcui-dot mcui-dot-sm ${stateMeta.dotClass}`} />
                 <span>{slot.state === 'installing' ? `安装中 ${slot.progressPct}%` : stateMeta.label}</span>
@@ -145,6 +164,11 @@ export default function CoreSlotCard({
             </Button>
             {slot.coreType === 'xray' && onOpenRouting && (
               <Button size="small" icon={<BranchesOutlined />} onClick={onOpenRouting}>
+                路由
+              </Button>
+            )}
+            {slot.coreType === 'sing-box' && onOpenSingboxRouting && (
+              <Button size="small" icon={<BranchesOutlined />} onClick={onOpenSingboxRouting}>
                 路由
               </Button>
             )}
@@ -181,6 +205,34 @@ export default function CoreSlotCard({
           </div>
         )}
 
+        {slot.coreType === 'sing-box' && (
+          <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              自定义 GitHub 仓库可用于带 with_v2ray_api 的构建。发布包由 Master 校验后经 Yamux 下发。
+            </Typography.Text>
+            <Space wrap style={{ width: '100%' }}>
+              <Input
+                style={{ minWidth: 220, flex: 1 }}
+                placeholder="仓库 owner/repo，默认官方仓库"
+                value={customRepository}
+                onChange={(event) => setCustomRepository(event.target.value)}
+              />
+              <Input
+                style={{ minWidth: 220, flex: 1 }}
+                placeholder="自定义包名，可留空使用标准包名"
+                value={customAsset}
+                onChange={(event) => setCustomAsset(event.target.value)}
+              />
+              <Input
+                style={{ minWidth: 260, flex: 1 }}
+                placeholder="SHA-256，可留空使用 GitHub 发布摘要"
+                value={customSHA256}
+                onChange={(event) => setCustomSHA256(event.target.value)}
+              />
+            </Space>
+          </Space>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <Space size={8} wrap style={{ flex: 1, minWidth: 230 }}>
             <Select
@@ -199,7 +251,7 @@ export default function CoreSlotCard({
               icon={<CloudDownloadOutlined />}
               disabled={!nodeOnline || slot.state === 'installing'}
               loading={installMutation.isPending}
-              onClick={() => installMutation.mutate(targetVersion || 'latest')}
+              onClick={() => installMutation.mutate({ version: targetVersion || 'latest' })}
             >
               {slot.installed ? '切换 / 升级' : `安装 ${meta.name}`}
             </Button>

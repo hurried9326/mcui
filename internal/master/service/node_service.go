@@ -143,6 +143,9 @@ func (s *NodeService) DeleteNode(nodeID uint) error {
 		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeXrayConfig{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeSingboxConfig{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(&model.Node{}, nodeID).Error
 	})
 }
@@ -313,11 +316,12 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 				ErrorMsg:         cs.ErrorMsg,
 				ProgressPct:      cs.ProgressPct,
 				ConfigHash:       cs.ConfigHash,
+				V2RayAPI:         cs.V2RayAPI,
 			}
 			if err := tx.Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name: "node_id"}, {Name: "core_type"}},
 				DoUpdates: clause.AssignmentColumns([]string{
-					"installed", "installed_version", "state", "error_msg", "progress_pct", "config_hash", "updated_at",
+					"installed", "installed_version", "state", "error_msg", "progress_pct", "config_hash", "v2ray_api", "updated_at",
 				}),
 			}).Create(&row).Error; err != nil {
 				return err

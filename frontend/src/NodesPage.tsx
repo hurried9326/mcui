@@ -645,6 +645,11 @@ export default function NodesPage() {
                           ? () => navigate(`/routing?node=${activeNode.id}`)
                           : undefined
                       }
+                      onOpenSingboxRouting={
+                        slot.coreType === 'sing-box'
+                          ? () => navigate(`/singbox-routing?node=${activeNode.id}`)
+                          : undefined
+                      }
                     />
                   ))}
                 </Space>

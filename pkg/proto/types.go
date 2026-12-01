@@ -61,6 +61,7 @@ type CoreStatus struct {
 	ErrorMsg    string    `json:"errorMsg,omitempty"`
 	ProgressPct int       `json:"progressPct,omitempty"`
 	ConfigHash  string    `json:"configHash,omitempty"`
+	V2RayAPI    bool      `json:"v2rayApi,omitempty"`
 }
 
 type TrafficCounter struct {
@@ -88,10 +89,11 @@ type AgentUpdateRequest struct {
 
 // InstallCoreRequest instructs the Agent to download, verify, and install a proxy core.
 type InstallCoreRequest struct {
-	CoreType   CoreType `json:"coreType"`
-	Version    string   `json:"version"`
-	ArchiveURL string   `json:"archiveUrl"`
-	SHA256     string   `json:"sha256,omitempty"`
+	CoreType    CoreType `json:"coreType"`
+	Version     string   `json:"version"`
+	ArchiveURL  string   `json:"archiveUrl"`
+	SHA256      string   `json:"sha256,omitempty"`
+	ArchivePath string   `json:"-"`
 }
 
 type UninstallCoreRequest struct {
@@ -126,8 +128,10 @@ type InboundSpec struct {
 type DesiredCoreSpec struct {
 	CoreType         CoreType        `json:"coreType"`
 	Inbounds         []InboundSpec   `json:"inbounds"`
+	Endpoints        json.RawMessage `json:"endpoints,omitempty"`
 	Outbounds        json.RawMessage `json:"outbounds,omitempty"`
 	Routing          json.RawMessage `json:"routing,omitempty"`
+	RuleSet          json.RawMessage `json:"ruleSet,omitempty"`
 	DNS              json.RawMessage `json:"dns,omitempty"`
 	FakeDNS          json.RawMessage `json:"fakedns,omitempty"`
 	Observatory      json.RawMessage `json:"observatory,omitempty"`

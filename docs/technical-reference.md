@@ -93,7 +93,7 @@
 
 - **最低版本要求**：`sing-box >= 1.12.0`（推荐 `1.13+` / `1.14+`），Master 在拉取 `SagerNet/sing-box` Releases 时自动过滤低版本并基于 GitHub Release Asset `digest`（`sha256`）完成校验。
 - **支持协议与特性**：
-  - **Hysteria 2 (`hysteria2`)**：支持多用户 `users`、`up_mbps` / `down_mbps`（留空则由内核默认 BBR 控制）、`ignore_client_bandwidth`、Salamander 混淆（`obfs`）与可选 `hopPorts`（端口跳跃范围，需在宿主机通过 `nftables` / `iptables` DNAT 转发至监听端口，订阅链接与 Clash 配置自动附带 `mport` / `ports`）。
+  - **Hysteria 2 (`hysteria2`)**：支持多用户 `users`、`up_mbps` / `down_mbps`（留空则由内核默认 BBR 控制）、`ignore_client_bandwidth`、Salamander 混淆（`obfs`）与可选 `hopPorts`（订阅链接与 Clash 配置自动附带 `mport` / `ports`）。可在入站中打开 Agent 防火墙托管，Linux Agent 会用 nftables 或 iptables 将端口段转发到监听端口，关闭或删除托管后清理 MCUI 规则链。
   - **TUIC v5 (`tuic`)**：支持多用户 `UUID + Password`、拥塞控制（`bbr` / `cubic` / `new_reno`）、`zero_rtt_handshake`、心跳间隔与 `udp_relay_mode`（`native` / `quic`）。
   - **AnyTLS (`anytls`)**：支持多用户 `password` 与自定义 `padding_scheme`（每行一条规则，留空沿用 sing-box 内置策略）。
   - **VLESS (`vless`)**：支持 `xtls-rprx-vision` 与 `REALITY`（自动转换面板 `realitySettings.dest` 为 sing-box `handshake.server` / `server_port`）、`TLS` 与 `TCP` / `WebSocket` / `gRPC` / `HTTPUpgrade`。
@@ -109,6 +109,8 @@
   - 安装或启动时，Agent 通过 `sing-box version` 检测编译标签 `Tags:`：
     - 若包含 `with_v2ray_api`，自动启用 `experimental.v2ray_api` 并通过 HTTP/2 gRPC `StatsService/QueryStats`（`reset=true`）拉取精确的每用户（`UserTraffic`）与每入站（`InboundTraffic`）流量增量；
     - 官方 `SagerNet/sing-box` 预编译二进制默认仅包含 `with_clash_api`（不含 `with_v2ray_api`），此时 Agent 自动切换至 `experimental.clash_api`（通过 WebSocket + HTTP `/connections` 追踪各入站连接增量），避免在官方发行版下触发 `sing-box check` 失败。
+- **自定义 sing-box 发行包**：节点内核卡片可填写 GitHub `owner/repository`、压缩包文件名和 SHA-256。Master 从该仓库的对应 Release 获取压缩包，在 Master 侧校验 SHA-256，再经在线 Agent 的 Yamux 隧道传输。节点无需访问 GitHub。省略自定义仓库时使用官方发布源。自定义包需包含名为 `sing-box` 的可执行文件，且版本不低于 `1.12.0`；GitHub Release 未提供 `digest` 时需手动填写 64 位 SHA-256。安装状态会显示内核是否含 `with_v2ray_api`。
+- **节点级 sing-box 配置**：侧边栏的 **sing-box 路由** 独立管理 `endpoints`、`outbounds`、`route`、`dns` 和 `rule_set`。规则集在编辑器中单独填写，保存时合并进 `route.rule_set`。默认路由识别并拒绝 BT 流量和私有目标 IP，其他流量交给 `direct`。WARP WireGuard endpoint、链式出站、远程 SRS URL 等由 sing-box 原生配置支持。保存后 Agent 使用该节点当前内核执行 `sing-box check`，校验成功再应用。
 
 ---
 

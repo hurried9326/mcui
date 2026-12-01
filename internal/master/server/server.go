@@ -46,6 +46,7 @@ type Server struct {
 	inboundSvc     *service.InboundService
 	clientSvc      *service.ClientService
 	xrayCfgSvc     *service.XrayConfigService
+	singboxCfgSvc  *service.SingboxConfigService
 	reconcileSvc   *service.ReconcileService
 	agentUpdateSvc *service.AgentUpdateService
 	subSvc         *sub.Service
@@ -83,6 +84,7 @@ func New(
 	inboundSvc := service.NewInboundService(gdb, reconcileSvc)
 	clientSvc := service.NewClientService(gdb, reconcileSvc)
 	xrayCfgSvc := service.NewXrayConfigService(gdb, reconcileSvc)
+	singboxCfgSvc := service.NewSingboxConfigService(gdb, reconcileSvc)
 	subSvc := sub.NewService(gdb)
 
 	s := &Server{
@@ -92,6 +94,7 @@ func New(
 		inboundSvc:     inboundSvc,
 		clientSvc:      clientSvc,
 		xrayCfgSvc:     xrayCfgSvc,
+		singboxCfgSvc:  singboxCfgSvc,
 		reconcileSvc:   reconcileSvc,
 		agentUpdateSvc: agentUpdateSvc,
 		subSvc:         subSvc,
@@ -231,6 +234,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes/{id}/xray-config", s.requireAdmin(s.handleGetNodeXrayConfig))
 	mux.HandleFunc("PUT /api/nodes/{id}/xray-config", s.requireAdmin(s.handleUpdateNodeXrayConfig))
 	mux.HandleFunc("DELETE /api/nodes/{id}/xray-config", s.requireAdmin(s.handleResetNodeXrayConfig))
+	mux.HandleFunc("GET /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleGetNodeSingboxConfig))
+	mux.HandleFunc("PUT /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleUpdateNodeSingboxConfig))
 
 	mux.HandleFunc("GET /api/cores/{coreType}/versions", s.requireAdmin(s.handleListCoreVersions))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/install", s.requireAdmin(s.handleInstallNodeCore))
@@ -642,6 +647,37 @@ func (s *Server) handleResetNodeXrayConfig(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleGetNodeSingboxConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	cfg, err := s.singboxCfgSvc.GetNodeConfig(id)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleUpdateNodeSingboxConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var in service.SingboxConfigInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	cfg, err := s.singboxCfgSvc.UpdateNodeConfig(r.Context(), id, in)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
 }
 
 func (s *Server) handleListCoreVersions(w http.ResponseWriter, r *http.Request, _ *model.User) {

@@ -58,6 +58,19 @@ func (s *ReconcileService) BuildDesiredSpec(nodeID uint, coreType proto.CoreType
 			spec.BurstObservatory = rawOrNil(xrayCfg.BurstObservatory)
 			spec.Reverse = rawOrNil(xrayCfg.Reverse)
 		}
+	} else if coreType == proto.CoreSingbox {
+		var singboxCfg model.NodeSingboxConfig
+		err := s.db.Where("node_id = ?", nodeID).First(&singboxCfg).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return proto.DesiredCoreSpec{}, err
+		}
+		if err == nil {
+			spec.Endpoints = rawOrNil(singboxCfg.Endpoints)
+			spec.Outbounds = rawOrNil(singboxCfg.Outbounds)
+			spec.Routing = rawOrNil(singboxCfg.Route)
+			spec.DNS = rawOrNil(singboxCfg.DNS)
+			spec.RuleSet = rawOrNil(singboxCfg.RuleSet)
+		}
 	}
 
 	ibIDs := make([]uint, len(inbounds))

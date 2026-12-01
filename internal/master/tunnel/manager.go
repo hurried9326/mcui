@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -238,6 +239,61 @@ func (m *Manager) InstallCore(ctx context.Context, nodeID uint, req proto.Instal
 	var out proto.CoreStatus
 	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/cores/install", req, &out)
 	return out, err
+}
+
+func (m *Manager) InstallCoreArchive(ctx context.Context, nodeID uint, version, checksum, archivePath string) (proto.CoreStatus, error) {
+	m.mu.RLock()
+	ns, ok := m.sessions[nodeID]
+	m.mu.RUnlock()
+	if !ok || ns.session.IsClosed() {
+		return proto.CoreStatus{}, ErrNodeOffline
+	}
+	archive, err := os.Open(archivePath)
+	if err != nil {
+		return proto.CoreStatus{}, err
+	}
+	defer archive.Close()
+	stat, err := archive.Stat()
+	if err != nil {
+		return proto.CoreStatus{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/v1/cores/install-archive", archive)
+	if err != nil {
+		return proto.CoreStatus{}, err
+	}
+	req.ContentLength = stat.Size()
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-MCUI-Core-Type", string(proto.CoreSingbox))
+	req.Header.Set("X-MCUI-Core-Version", version)
+	req.Header.Set("X-MCUI-Core-SHA256", checksum)
+	resp, err := (&http.Client{Transport: ns.client.Transport}).Do(req)
+	if err != nil {
+		return proto.CoreStatus{}, fmt.Errorf("agent archive rpc: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return proto.CoreStatus{}, err
+	}
+	var env struct {
+		Success bool            `json:"success"`
+		Msg     string          `json:"msg"`
+		Obj     json.RawMessage `json:"obj"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return proto.CoreStatus{}, fmt.Errorf("agent invalid archive response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	if !env.Success {
+		if env.Msg != "" {
+			return proto.CoreStatus{}, errors.New(env.Msg)
+		}
+		return proto.CoreStatus{}, fmt.Errorf("agent archive HTTP %d", resp.StatusCode)
+	}
+	var out proto.CoreStatus
+	if err := json.Unmarshal(env.Obj, &out); err != nil {
+		return proto.CoreStatus{}, err
+	}
+	return out, nil
 }
 
 func (m *Manager) UninstallCore(ctx context.Context, nodeID uint, coreType proto.CoreType) (proto.CoreStatus, error) {

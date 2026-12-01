@@ -36,6 +36,7 @@ import OverviewPage from './OverviewPage';
 import NodesPage from './NodesPage';
 import InboundsPage from './InboundsPage';
 import XrayRoutingPage from './XrayRoutingPage';
+import SingboxRoutingPage from './SingboxRoutingPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
 
@@ -77,6 +78,13 @@ const NAV_ROUTES: NavRouteMeta[] = [
     icon: <BranchesOutlined />,
   },
   {
+    key: '/singbox-routing',
+    path: '/singbox-routing',
+    label: 'sing-box 路由',
+    subtitle: '按节点配置 sing-box 出站、DNS 与 SRS 规则集',
+    icon: <BranchesOutlined />,
+  },
+  {
     key: '/clients',
     path: '/clients',
     label: '客户端',
@@ -103,6 +111,7 @@ function resolveNavKey(pathname: string): string {
   if (pathname.startsWith('/nodes')) return '/nodes';
   if (pathname.startsWith('/inbounds')) return '/inbounds';
   if (pathname.startsWith('/routing')) return '/routing';
+  if (pathname.startsWith('/singbox-routing')) return '/singbox-routing';
   if (pathname.startsWith('/clients')) return '/clients';
   if (pathname.startsWith('/settings')) return '/settings';
   return '';
@@ -472,6 +481,7 @@ export default function App() {
                 <Route path="/nodes/:nodeId" element={<NodesPage />} />
                 <Route path="/inbounds" element={<InboundsPage />} />
                 <Route path="/routing" element={<XrayRoutingPage />} />
+                <Route path="/singbox-routing" element={<SingboxRoutingPage />} />
                 <Route path="/clients" element={<ClientsPage />} />
                 <Route
                   path="/settings"

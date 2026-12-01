@@ -175,6 +175,31 @@ func TestRenderConfigProtocolsAndAPIs(t *testing.T) {
 	}
 }
 
+func TestRenderConfigIncludesEndpointsAndSeparateRuleSets(t *testing.T) {
+	raw, _, err := RenderConfig(proto.DesiredCoreSpec{
+		CoreType:  proto.CoreSingbox,
+		Outbounds: json.RawMessage(`[{"type":"direct","tag":"direct"}]`),
+		Endpoints: json.RawMessage(`[{"type":"wireguard","tag":"warp","address":["172.16.0.2/32"],"private_key":"key","peers":[]}]`),
+		Routing:   json.RawMessage(`{"rules":[{"rule_set":"blocklist","action":"reject"}],"final":"direct"}`),
+		DNS:       json.RawMessage(`{"servers":[{"type":"local","tag":"local"}],"final":"local"}`),
+		RuleSet:   json.RawMessage(`[{"type":"remote","tag":"blocklist","format":"binary","url":"https://example.org/blocklist.srs"}]`),
+	}, RenderOptions{})
+	if err != nil {
+		t.Fatalf("RenderConfig failed: %v", err)
+	}
+	var config FullConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Endpoints) != 1 || config.Endpoints[0]["tag"] != "warp" {
+		t.Fatalf("endpoints = %#v, want the configured WireGuard endpoint", config.Endpoints)
+	}
+	ruleSets, ok := config.Route["rule_set"].([]any)
+	if !ok || len(ruleSets) != 1 {
+		t.Fatalf("route.rule_set = %#v, want one configured rule set", config.Route["rule_set"])
+	}
+}
+
 func TestSkipEmptySingleUserSS2022AndShadowTLS(t *testing.T) {
 	spec := proto.DesiredCoreSpec{
 		CoreType: proto.CoreSingbox,

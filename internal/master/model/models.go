@@ -31,21 +31,21 @@ type Node struct {
 	AgentUpdateState     string  `json:"agentUpdateState,omitempty" gorm:"-"`
 	AgentUpdateError     string  `json:"agentUpdateError,omitempty" gorm:"-"`
 	Hostname             string  `json:"hostname" gorm:"size:128"`
-	OS           string  `json:"os" gorm:"size:32"`
-	Arch         string  `json:"arch" gorm:"size:32"`
-	PublicIPv4   string  `json:"publicIpv4" gorm:"size:64"`
-	PublicIPv6   string  `json:"publicIpv6" gorm:"size:128"`
-	CPUPercent   float64 `json:"cpuPercent"`
-	CPUCores     int     `json:"cpuCores"`
-	MemUsed      uint64  `json:"memUsed"`
-	MemTotal     uint64  `json:"memTotal"`
-	DiskUsed     uint64  `json:"diskUsed"`
-	DiskTotal    uint64  `json:"diskTotal"`
-	NetUpRate    uint64  `json:"netUpRate"`
-	NetDownRate  uint64  `json:"netDownRate"`
-	NetUpTotal   uint64  `json:"netUpTotal"`
-	NetDownTotal uint64  `json:"netDownTotal"`
-	Uptime       uint64  `json:"uptime"`
+	OS                   string  `json:"os" gorm:"size:32"`
+	Arch                 string  `json:"arch" gorm:"size:32"`
+	PublicIPv4           string  `json:"publicIpv4" gorm:"size:64"`
+	PublicIPv6           string  `json:"publicIpv6" gorm:"size:128"`
+	CPUPercent           float64 `json:"cpuPercent"`
+	CPUCores             int     `json:"cpuCores"`
+	MemUsed              uint64  `json:"memUsed"`
+	MemTotal             uint64  `json:"memTotal"`
+	DiskUsed             uint64  `json:"diskUsed"`
+	DiskTotal            uint64  `json:"diskTotal"`
+	NetUpRate            uint64  `json:"netUpRate"`
+	NetDownRate          uint64  `json:"netDownRate"`
+	NetUpTotal           uint64  `json:"netUpTotal"`
+	NetDownTotal         uint64  `json:"netDownTotal"`
+	Uptime               uint64  `json:"uptime"`
 
 	Cores     []NodeCore `json:"cores" gorm:"foreignKey:NodeID;constraint:OnDelete:CASCADE"`
 	CreatedAt int64      `json:"createdAt" gorm:"autoCreateTime:milli"`
@@ -63,6 +63,7 @@ type NodeCore struct {
 	ErrorMsg         string          `json:"errorMsg"`
 	ProgressPct      int             `json:"progressPct"`
 	ConfigHash       string          `json:"configHash" gorm:"size:64"`
+	V2RayAPI         bool            `json:"v2rayApi" gorm:"column:v2ray_api;default:false"`
 	UpdatedAt        int64           `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
 
@@ -137,4 +138,15 @@ type NodeXrayConfig struct {
 	BurstObservatory string `json:"-" gorm:"type:text"`
 	Reverse          string `json:"-" gorm:"type:text"`
 	UpdatedAt        int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+type NodeSingboxConfig struct {
+	ID        uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	NodeID    uint   `json:"nodeId" gorm:"uniqueIndex;not null"`
+	Endpoints string `json:"-" gorm:"type:text"`
+	Outbounds string `json:"-" gorm:"type:text;not null"`
+	Route     string `json:"-" gorm:"type:text;not null"`
+	DNS       string `json:"-" gorm:"type:text"`
+	RuleSet   string `json:"-" gorm:"type:text"`
+	UpdatedAt int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }

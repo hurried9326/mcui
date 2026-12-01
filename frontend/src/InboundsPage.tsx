@@ -101,6 +101,7 @@ interface InboundFormValues {
   hy2ObfsType?: string;
   hy2ObfsPassword?: string;
   hy2HopPorts?: string;
+  hy2ManageHopPorts?: boolean;
   hy2IgnoreClientBandwidth?: boolean;
   tuicCongestionControl?: string;
   tuicUdpRelayMode?: string;
@@ -272,6 +273,7 @@ function buildStructuredPayloads(
       settings.obfsPassword = v.hy2ObfsPassword || '';
     }
     if (v.hy2HopPorts?.trim()) settings.hopPorts = v.hy2HopPorts.trim();
+    if (v.hy2ManageHopPorts) settings.manageHopPorts = true;
   } else if (v.protocol === 'tuic') {
     settings.congestionControl = v.tuicCongestionControl || 'bbr';
     settings.udpRelayMode = v.tuicUdpRelayMode || 'native';
@@ -407,6 +409,7 @@ function extractFormFieldsFromPayloads(
     hy2ObfsType: settings.obfsType || obfsObj.type || 'none',
     hy2ObfsPassword: settings.obfsPassword || obfsObj.password || '',
     hy2HopPorts: settings.hopPorts || '',
+    hy2ManageHopPorts: Boolean(settings.manageHopPorts),
     hy2IgnoreClientBandwidth: Boolean(settings.ignoreClientBandwidth ?? settings.ignore_client_bandwidth),
     tuicCongestionControl: settings.congestionControl || settings.congestion_control || 'bbr',
     tuicUdpRelayMode: settings.udpRelayMode || settings.udp_relay_mode || 'native',
@@ -458,6 +461,7 @@ export default function InboundsPage() {
   const security = Form.useWatch('security', form) ?? 'reality';
   const ssMethod = Form.useWatch('ssMethod', form);
   const hy2ObfsType = Form.useWatch('hy2ObfsType', form);
+  const hy2ManageHopPorts = Form.useWatch('hy2ManageHopPorts', form);
   const ssShadowtlsEnabled = Form.useWatch('ssShadowtlsEnabled', form);
   const tlsSelfSigned = Form.useWatch('tlsSelfSigned', form);
 
@@ -1638,9 +1642,13 @@ export default function InboundsPage() {
                     <Form.Item
                       name="hy2HopPorts"
                       label="端口跳跃范围（可选，写入订阅 mport）"
-                      extra="需配合宿主机防火墙/nftables DNAT 转发至当前监听端口"
+                      extra="可配置逗号分隔端口或范围，例如 20000-21000,22000。"
+                      rules={hy2ManageHopPorts ? [{ required: true, whitespace: true, message: '启用自动托管时需要填写端口范围' }] : []}
                     >
                       <Input placeholder="20000-30000" />
+                    </Form.Item>
+                    <Form.Item name="hy2ManageHopPorts" label="Agent 自动托管防火墙转发" valuePropName="checked" extra="Linux 节点需要 root 和 nftables 或 iptables。停用后 Agent 清理自己创建的规则。">
+                      <Switch />
                     </Form.Item>
                     <Form.Item name="hy2IgnoreClientBandwidth" label="忽略客户端带宽声明" valuePropName="checked">
                       <Switch />

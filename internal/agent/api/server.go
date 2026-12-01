@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,6 +35,7 @@ type SelfUpdateConfig struct {
 
 type Server struct {
 	cores      *core.Manager
+	portHops   *portHopManager
 	onChanged  func()
 	selfUpdate SelfUpdateConfig
 	updateMu   sync.Mutex
@@ -45,7 +47,7 @@ func NewServer(cores *core.Manager, onChanged func(), selfUpdate ...SelfUpdateCo
 	if len(selfUpdate) > 0 {
 		cfg = selfUpdate[0]
 	}
-	return &Server{cores: cores, onChanged: onChanged, selfUpdate: cfg}
+	return &Server{cores: cores, portHops: newPortHopManager(), onChanged: onChanged, selfUpdate: cfg}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -53,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/ping", s.handlePing)
 	mux.HandleFunc("GET /v1/cores", s.handleListCores)
 	mux.HandleFunc("POST /v1/cores/install", s.handleInstallCore)
+	mux.HandleFunc("POST /v1/cores/install-archive", s.handleInstallCoreArchive)
 	mux.HandleFunc("POST /v1/cores/uninstall", s.handleUninstallCore)
 	mux.HandleFunc("POST /v1/cores/action", s.handleCoreAction)
 	mux.HandleFunc("POST /v1/state/apply", s.handleApplyState)
@@ -111,6 +114,61 @@ func (s *Server) handleInstallCore(w http.ResponseWriter, r *http.Request) {
 		Msg:     "installation started",
 		Obj:     drv.Status(),
 	})
+}
+
+func (s *Server) handleInstallCoreArchive(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-MCUI-Core-Type") != string(proto.CoreSingbox) {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "archive install is only supported for sing-box"})
+		return
+	}
+	version := strings.TrimSpace(r.Header.Get("X-MCUI-Core-Version"))
+	checksum := strings.TrimSpace(r.Header.Get("X-MCUI-Core-SHA256"))
+	if version == "" || checksum == "" {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "version and SHA-256 headers are required"})
+		return
+	}
+	drv, err := s.cores.Get(proto.CoreSingbox)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	archive, err := os.CreateTemp("", "mcui-sing-box-*.tar.gz")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	archivePath := archive.Name()
+	defer archive.Close()
+	const maxArchiveSize = 256 << 20
+	written, err := io.Copy(archive, io.LimitReader(r.Body, maxArchiveSize+1))
+	if err != nil || written > maxArchiveSize {
+		_ = os.Remove(archivePath)
+		if err == nil {
+			err = errors.New("sing-box archive too large")
+		}
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if err := archive.Sync(); err != nil {
+		_ = os.Remove(archivePath)
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if err := archive.Close(); err != nil {
+		_ = os.Remove(archivePath)
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	installReq := proto.InstallCoreRequest{CoreType: proto.CoreSingbox, Version: version, SHA256: checksum, ArchivePath: archivePath}
+	go func() {
+		defer os.Remove(archivePath)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		s.notify()
+		_ = drv.Install(ctx, installReq)
+		s.notify()
+	}()
+	writeJSON(w, http.StatusAccepted, proto.APIEnvelope[proto.CoreStatus]{Success: true, Msg: "installation started", Obj: drv.Status()})
 }
 
 func (s *Server) handleUninstallCore(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +234,10 @@ func (s *Server) handleApplyState(w http.ResponseWriter, r *http.Request) {
 	res, err := drv.ApplyState(r.Context(), spec)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if err := s.portHops.sync(r.Context(), spec.CoreType, spec); err != nil {
+		writeJSON(w, http.StatusBadGateway, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
 	s.notify()
