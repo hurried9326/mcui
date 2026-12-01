@@ -94,6 +94,23 @@ interface InboundFormValues {
   tlsServerName?: string;
   tlsCertFile?: string;
   tlsKeyFile?: string;
+  tlsInsecure?: boolean;
+  tlsSelfSigned?: boolean;
+  hy2UpMbps?: number;
+  hy2DownMbps?: number;
+  hy2ObfsType?: string;
+  hy2ObfsPassword?: string;
+  hy2HopPorts?: string;
+  hy2IgnoreClientBandwidth?: boolean;
+  tuicCongestionControl?: string;
+  tuicUdpRelayMode?: string;
+  tuicZeroRtt?: boolean;
+  tuicHeartbeat?: string;
+  anytlsPaddingScheme?: string;
+  ssShadowtlsEnabled?: boolean;
+  ssShadowtlsHandshakeServer?: string;
+  ssShadowtlsHandshakePort?: number;
+  ssShadowtlsStrictMode?: boolean;
   realityDest?: string;
   realityServerName?: string;
   realityPrivateKey?: string;
@@ -246,36 +263,71 @@ function buildStructuredPayloads(
     if (v.mieruDualStack) settings.dualStack = v.mieruDualStack;
     if (v.mieruTrafficPattern?.trim()) settings.trafficPattern = JSON.parse(v.mieruTrafficPattern);
     if (v.mieruClientTrafficPattern?.trim()) settings.clientTrafficPattern = v.mieruClientTrafficPattern.trim();
+  } else if (v.protocol === 'hysteria2') {
+    if (v.hy2UpMbps && v.hy2UpMbps > 0) settings.upMbps = v.hy2UpMbps;
+    if (v.hy2DownMbps && v.hy2DownMbps > 0) settings.downMbps = v.hy2DownMbps;
+    if (v.hy2IgnoreClientBandwidth) settings.ignoreClientBandwidth = true;
+    if (v.hy2ObfsType === 'salamander') {
+      settings.obfsType = 'salamander';
+      settings.obfsPassword = v.hy2ObfsPassword || '';
+    }
+    if (v.hy2HopPorts?.trim()) settings.hopPorts = v.hy2HopPorts.trim();
+  } else if (v.protocol === 'tuic') {
+    settings.congestionControl = v.tuicCongestionControl || 'bbr';
+    settings.udpRelayMode = v.tuicUdpRelayMode || 'native';
+    if (v.tuicZeroRtt) settings.zeroRttHandshake = true;
+    if (v.tuicHeartbeat?.trim()) settings.heartbeat = v.tuicHeartbeat.trim();
+  } else if (v.protocol === 'anytls') {
+    const lines = (v.anytlsPaddingScheme || '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length > 0) settings.paddingScheme = lines;
   } else if (v.protocol === 'shadowsocks') {
     settings.method = v.ssMethod || '2022-blake3-aes-128-gcm';
     settings.network = 'tcp,udp';
     if (v.ssMethod?.startsWith('2022-blake3-') && v.ssPassword) {
       settings.password = v.ssPassword;
+    } else if (coreMeta.type === 'sing-box' && v.ssPassword) {
+      settings.password = v.ssPassword;
     }
   }
 
-  const net = v.network || 'tcp';
-  const sec = v.protocol === 'shadowsocks' ? 'none' : v.security || 'none';
+  const tlsOnlyProto = ['hysteria2', 'tuic', 'anytls', 'naive'].includes(v.protocol || '');
+  const net = tlsOnlyProto ? (v.protocol === 'hysteria2' || v.protocol === 'tuic' ? 'udp' : 'tcp') : v.network || 'tcp';
+  let sec: string = tlsOnlyProto ? 'tls' : v.protocol === 'shadowsocks' ? 'none' : v.security || 'none';
+  if (v.protocol === 'shadowsocks' && coreMeta.type === 'sing-box' && v.ssShadowtlsEnabled) {
+    sec = 'shadowtls';
+  }
   const streamSettings: Record<string, unknown> = {
     network: net,
     security: sec,
   };
 
-  if (v.protocol !== 'shadowsocks') {
-    if (net === 'ws') {
-      streamSettings.wsSettings = {
-        path: v.wsPath || '/',
-        headers: v.wsHost ? { Host: v.wsHost } : {},
-      };
-    } else if (net === 'grpc') {
-      streamSettings.grpcSettings = { serviceName: v.grpcServiceName || 'grpc' };
-    } else if (net === 'xhttp') {
-      streamSettings.xhttpSettings = { path: v.xhttpPath || '/' };
-    } else if (net === 'httpupgrade') {
-      streamSettings.httpupgradeSettings = {
-        path: v.httpupgradePath || '/',
-        host: v.httpupgradeHost || '',
-      };
+  if (v.protocol === 'shadowsocks' && sec === 'shadowtls') {
+    streamSettings.shadowtlsSettings = {
+      version: 3,
+      handshakeServer: v.ssShadowtlsHandshakeServer?.trim() || 'gateway.icloud.com',
+      handshakePort: v.ssShadowtlsHandshakePort || 443,
+      strictMode: v.ssShadowtlsStrictMode ?? true,
+    };
+  } else if (v.protocol !== 'shadowsocks') {
+    if (!tlsOnlyProto) {
+      if (net === 'ws') {
+        streamSettings.wsSettings = {
+          path: v.wsPath || '/',
+          headers: v.wsHost ? { Host: v.wsHost } : {},
+        };
+      } else if (net === 'grpc') {
+        streamSettings.grpcSettings = { serviceName: v.grpcServiceName || 'grpc' };
+      } else if (net === 'xhttp') {
+        streamSettings.xhttpSettings = { path: v.xhttpPath || '/' };
+      } else if (net === 'httpupgrade') {
+        streamSettings.httpupgradeSettings = {
+          path: v.httpupgradePath || '/',
+          host: v.httpupgradeHost || '',
+        };
+      }
     }
 
     if (sec === 'reality') {
@@ -295,6 +347,8 @@ function buildStructuredPayloads(
     } else if (sec === 'tls') {
       streamSettings.tlsSettings = {
         serverName: v.tlsServerName || '',
+        ...(v.tlsInsecure ? { insecure: true } : {}),
+        ...(v.tlsSelfSigned ? { selfSigned: true } : {}),
         certificates:
           v.tlsCertFile && v.tlsKeyFile
             ? [{ certificateFile: v.tlsCertFile, keyFile: v.tlsKeyFile }]
@@ -313,6 +367,15 @@ function extractFormFieldsFromPayloads(
   const r = stream.realitySettings || {};
   const tls = stream.tlsSettings || {};
   const cert = (tls.certificates && tls.certificates[0]) || {};
+  const st = stream.shadowtlsSettings || settings.shadowtls || {};
+  const obfsObj = settings.obfs || {};
+  const padScheme = Array.isArray(settings.paddingScheme)
+    ? settings.paddingScheme.join('\n')
+    : Array.isArray(settings.padding_scheme)
+      ? settings.padding_scheme.join('\n')
+      : typeof settings.paddingScheme === 'string'
+        ? settings.paddingScheme
+        : '';
   return {
     network: (stream.network || 'tcp').toLowerCase(),
     mieruProfile: ['iplc', 'balanced', 'stealth', 'custom'].includes(settings.profile)
@@ -335,6 +398,21 @@ function extractFormFieldsFromPayloads(
     security: stream.security || 'none',
     ssMethod: settings.method || 'chacha20-ietf-poly1305',
     ssPassword: settings.password || '',
+    ssShadowtlsEnabled: (stream.security || '').toLowerCase() === 'shadowtls',
+    ssShadowtlsHandshakeServer: st.handshakeServer || st.server || 'gateway.icloud.com',
+    ssShadowtlsHandshakePort: st.handshakePort || st.server_port || 443,
+    ssShadowtlsStrictMode: st.strictMode ?? st.strict_mode ?? true,
+    hy2UpMbps: settings.upMbps ?? settings.up_mbps,
+    hy2DownMbps: settings.downMbps ?? settings.down_mbps,
+    hy2ObfsType: settings.obfsType || obfsObj.type || 'none',
+    hy2ObfsPassword: settings.obfsPassword || obfsObj.password || '',
+    hy2HopPorts: settings.hopPorts || '',
+    hy2IgnoreClientBandwidth: Boolean(settings.ignoreClientBandwidth ?? settings.ignore_client_bandwidth),
+    tuicCongestionControl: settings.congestionControl || settings.congestion_control || 'bbr',
+    tuicUdpRelayMode: settings.udpRelayMode || settings.udp_relay_mode || 'native',
+    tuicZeroRtt: Boolean(settings.zeroRttHandshake ?? settings.zero_rtt_handshake),
+    tuicHeartbeat: settings.heartbeat || '',
+    anytlsPaddingScheme: padScheme,
     vlessDecryption: settings.decryption || 'none',
     vlessEncryption: settings.encryption || 'none',
     wsPath: stream.wsSettings?.path,
@@ -343,9 +421,11 @@ function extractFormFieldsFromPayloads(
     xhttpPath: stream.xhttpSettings?.path,
     httpupgradePath: stream.httpupgradeSettings?.path,
     httpupgradeHost: stream.httpupgradeSettings?.host,
-    tlsServerName: tls.serverName,
-    tlsCertFile: cert.certificateFile,
-    tlsKeyFile: cert.keyFile,
+    tlsServerName: tls.serverName ?? tls.server_name,
+    tlsCertFile: cert.certificateFile ?? tls.certificatePath ?? tls.certificate_path,
+    tlsKeyFile: cert.keyFile ?? tls.keyPath ?? tls.key_path,
+    tlsInsecure: Boolean(tls.insecure),
+    tlsSelfSigned: Boolean(tls.selfSigned ?? tls.self_signed),
     realityDest: r.dest,
     realityServerName: r.serverNames?.[0] || r.serverName,
     realityPrivateKey: r.privateKey,
@@ -377,6 +457,9 @@ export default function InboundsPage() {
   const network = Form.useWatch('network', form) ?? 'tcp';
   const security = Form.useWatch('security', form) ?? 'reality';
   const ssMethod = Form.useWatch('ssMethod', form);
+  const hy2ObfsType = Form.useWatch('hy2ObfsType', form);
+  const ssShadowtlsEnabled = Form.useWatch('ssShadowtlsEnabled', form);
+  const tlsSelfSigned = Form.useWatch('tlsSelfSigned', form);
 
   const filterNode = useMemo(() => {
     const raw = Number(searchParams.get('node') || '0');
@@ -467,7 +550,7 @@ export default function InboundsPage() {
   }, [coreMeta, protocol]);
 
   const protocolFilterOptions = useMemo(() => {
-    const set = new Set<string>(['vless', 'trojan', 'vmess', 'shadowsocks', 'mieru']);
+    const set = new Set<string>(['hysteria2', 'tuic', 'anytls', 'vless', 'trojan', 'vmess', 'shadowsocks', 'naive', 'mieru']);
     for (const ib of inbounds) {
       if (ib.protocol) set.add(ib.protocol);
     }
@@ -671,15 +754,19 @@ export default function InboundsPage() {
     const nextNet = nextMeta.transports.some((t) => t.value === curNet)
       ? curNet
       : nextMeta.transports[0]?.value ?? 'tcp';
-    const nextSec = nextMeta.securities.some((s) => s.value === curSec)
-      ? curSec
-      : nextMeta.securities[0]?.value ?? 'none';
+    const tlsOnly = ['hysteria2', 'tuic', 'anytls', 'naive'].includes(nextProto);
+    const nextSec = tlsOnly
+      ? 'tls'
+      : nextMeta.securities.some((s) => s.value === curSec)
+        ? curSec
+        : nextMeta.securities[0]?.value ?? 'none';
 
     form.setFieldsValue({
       coreType: nextCoreType,
       protocol: nextProto,
       network: nextNet as TransportType,
       security: nextSec as SecurityType,
+      ...(nextCoreType === 'sing-box' && !form.getFieldValue('listen') ? { listen: '::' } : {}),
     });
 
     if (nextProto === 'mieru') syncMieruDefaultsFromNode(Number(form.getFieldValue('nodeId') || 0));
@@ -717,8 +804,19 @@ export default function InboundsPage() {
       return;
     }
     setConfigMode('form');
-    if (nextProto !== 'shadowsocks') {
+    if (['hysteria2', 'tuic', 'anytls', 'naive'].includes(nextProto)) {
+      form.setFieldsValue({
+        security: 'tls',
+        ...(nextProto === 'hysteria2' && !form.getFieldValue('hy2ObfsType') ? { hy2ObfsType: 'none' } : {}),
+        ...(nextProto === 'tuic' && !form.getFieldValue('tuicCongestionControl')
+          ? { tuicCongestionControl: 'bbr', tuicUdpRelayMode: 'native' }
+          : {}),
+      });
+    } else if (nextProto !== 'shadowsocks') {
       const curSec = form.getFieldValue('security');
+      if (nextProto === 'vmess' && curSec === 'reality') {
+        form.setFieldsValue({ security: 'tls' });
+      }
       if (curSec === 'reality' && coreMeta.features.realityKeyGen && !form.getFieldValue('realityPrivateKey')) {
         void fillRealityKeys();
       }
@@ -850,9 +948,12 @@ export default function InboundsPage() {
     const meta = getCoreDescriptor(defaultCore);
     const defaultProto = meta.protocols[0]?.value ?? 'vless';
     const defaultNet = (meta.transports[0]?.value ?? 'tcp') as TransportType;
-    const defaultSec = (meta.securities.some((s) => s.value === 'reality')
-      ? 'reality'
-      : meta.securities[0]?.value ?? 'none') as SecurityType;
+    const tlsOnlyDefault = ['hysteria2', 'tuic', 'anytls', 'naive'].includes(defaultProto);
+    const defaultSec = (tlsOnlyDefault
+      ? 'tls'
+      : meta.securities.some((s) => s.value === 'reality')
+        ? 'reality'
+        : meta.securities[0]?.value ?? 'none') as SecurityType;
 
     if (!meta.features.structuredProtocols.includes(defaultProto)) {
       setConfigMode('json');
@@ -862,12 +963,18 @@ export default function InboundsPage() {
       nodeId: defaultNode?.id,
       coreType: defaultCore,
       protocol: defaultProto,
-      listen: '0.0.0.0',
+      listen: defaultCore === 'sing-box' ? '::' : '0.0.0.0',
       connectIpFamily: 'ipv4',
       port: Math.floor(10000 + Math.random() * 45000),
       enable: true,
       network: defaultNet,
       security: defaultSec,
+      hy2ObfsType: 'none',
+      tuicCongestionControl: 'bbr',
+      tuicUdpRelayMode: 'native',
+      ssShadowtlsHandshakeServer: 'gateway.icloud.com',
+      ssShadowtlsHandshakePort: 443,
+      ssShadowtlsStrictMode: true,
       realityDest: 'www.microsoft.com:443',
       realityServerName: 'www.microsoft.com',
       realityShow: false,
@@ -876,7 +983,7 @@ export default function InboundsPage() {
       realitySpiderX: '/',
       vlessDecryption: 'none',
       vlessEncryption: 'none',
-      ssMethod: 'chacha20-ietf-poly1305',
+      ssMethod: defaultCore === 'sing-box' ? '2022-blake3-aes-128-gcm' : 'chacha20-ietf-poly1305',
       rawSettingsJson: '{}',
       rawStreamSettingsJson: JSON.stringify({ network: defaultNet, security: defaultSec }, null, 2),
     });
@@ -1256,8 +1363,18 @@ export default function InboundsPage() {
             </div>
 
             <div className="mcui-form-grid-2-switch">
-              <Form.Item name="listen" label="监听 IP" extra={protocol === 'mieru' ? 'Mieru 监听所有网络接口' : undefined}>
-                <Input placeholder="0.0.0.0" disabled={protocol === 'mieru'} />
+              <Form.Item
+                name="listen"
+                label="监听 IP"
+                extra={
+                  protocol === 'mieru'
+                    ? 'Mieru 监听所有网络接口'
+                    : activeCoreType === 'sing-box'
+                      ? '填 :: 启用 IPv4/IPv6 双栈监听'
+                      : undefined
+                }
+              >
+                <Input placeholder={activeCoreType === 'sing-box' ? '::' : '0.0.0.0'} disabled={protocol === 'mieru'} />
               </Form.Item>
               <Form.Item name="port" label="端口" rules={[{ required: true }]}>
                 <InputNumber min={1} max={65535} style={{ width: '100%' }} />
@@ -1473,14 +1590,127 @@ export default function InboundsPage() {
                       title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。"
                     />
                   )}
+                  {activeCoreType === 'sing-box' && (
+                    <Card size="small" title="ShadowTLS v3 外壳伪装（可选）">
+                      <Form.Item name="ssShadowtlsEnabled" label="启用 ShadowTLS v3 (detour 转发至当前 Shadowsocks)" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      {ssShadowtlsEnabled && (
+                        <div className="mcui-form-grid-3-switch">
+                          <Form.Item name="ssShadowtlsHandshakeServer" label="握手目标域名 (Handshake)">
+                            <Input placeholder="gateway.icloud.com" />
+                          </Form.Item>
+                          <Form.Item name="ssShadowtlsHandshakePort" label="握手端口">
+                            <InputNumber min={1} max={65535} style={{ width: '100%' }} />
+                          </Form.Item>
+                          <Form.Item name="ssShadowtlsStrictMode" label="Strict Mode" valuePropName="checked">
+                            <Switch />
+                          </Form.Item>
+                        </div>
+                      )}
+                    </Card>
+                  )}
                 </>
+              ) : protocol === 'hysteria2' ? (
+                <Card size="small" title="Hysteria 2 (QUIC) 参数">
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="hy2UpMbps" label="上行带宽限制 (Mbps, 0 不限)">
+                      <InputNumber min={0} style={{ width: '100%' }} placeholder="0 (BBR)" />
+                    </Form.Item>
+                    <Form.Item name="hy2DownMbps" label="下行带宽限制 (Mbps, 0 不限)">
+                      <InputNumber min={0} style={{ width: '100%' }} placeholder="0 (BBR)" />
+                    </Form.Item>
+                  </div>
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="hy2ObfsType" label="混淆模式 (Obfs)">
+                      <Select
+                        options={[
+                          { label: '无混淆', value: 'none' },
+                          { label: 'Salamander', value: 'salamander' },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item name="hy2ObfsPassword" label="Salamander 混淆密码">
+                      <Input className="mono" disabled={hy2ObfsType !== 'salamander'} placeholder="选填" />
+                    </Form.Item>
+                  </div>
+                  <div className="mcui-form-grid-2-switch">
+                    <Form.Item
+                      name="hy2HopPorts"
+                      label="端口跳跃范围（可选，写入订阅 mport）"
+                      extra="需配合宿主机防火墙/nftables DNAT 转发至当前监听端口"
+                    >
+                      <Input placeholder="20000-30000" />
+                    </Form.Item>
+                    <Form.Item name="hy2IgnoreClientBandwidth" label="忽略客户端带宽声明" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                  </div>
+                </Card>
+              ) : protocol === 'tuic' ? (
+                <Card size="small" title="TUIC v5 参数">
+                  <div className="mcui-form-grid-2">
+                    <Form.Item name="tuicCongestionControl" label="拥塞控制算法">
+                      <Select
+                        options={[
+                          { label: 'BBR', value: 'bbr' },
+                          { label: 'Cubic', value: 'cubic' },
+                          { label: 'New Reno', value: 'new_reno' },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item name="tuicUdpRelayMode" label="UDP 转发模式 (订阅)">
+                      <Select
+                        options={[
+                          { label: 'Native', value: 'native' },
+                          { label: 'QUIC', value: 'quic' },
+                        ]}
+                      />
+                    </Form.Item>
+                  </div>
+                  <div className="mcui-form-grid-2-switch">
+                    <Form.Item name="tuicHeartbeat" label="心跳间隔 (可选)">
+                      <Input placeholder="10s" />
+                    </Form.Item>
+                    <Form.Item name="tuicZeroRtt" label="0-RTT 握手" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                  </div>
+                </Card>
+              ) : protocol === 'anytls' ? (
+                <Card size="small" title="AnyTLS 填充策略">
+                  <Form.Item
+                    name="anytlsPaddingScheme"
+                    label="Padding Scheme（每行一条规则，留空使用 sing-box 默认策略）"
+                    style={{ marginBottom: 0 }}
+                  >
+                    <Input.TextArea
+                      className="mono"
+                      rows={4}
+                      placeholder={'stop=8\n0=30-30\n1=100-400'}
+                    />
+                  </Form.Item>
+                </Card>
+              ) : protocol === 'naive' ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="NaiveProxy 基于 HTTPS/HTTP2 伪装传输，请确保下方 TLS 证书配置有效（建议使用真实域名证书）。"
+                />
               ) : (
                 <div className="mcui-form-grid-2">
                   <Form.Item name="network" label="传输层 (Network)" style={{ marginBottom: 0 }}>
                     <Select options={coreMeta.transports} />
                   </Form.Item>
                   <Form.Item name="security" label="安全层 (Security)" style={{ marginBottom: 0 }}>
-                    <Select onChange={handleSecurityChange} options={coreMeta.securities} />
+                    <Select
+                      onChange={handleSecurityChange}
+                      options={
+                        protocol === 'vmess'
+                          ? coreMeta.securities.filter((s) => s.value !== 'reality')
+                          : coreMeta.securities
+                      }
+                    />
                   </Form.Item>
                 </div>
               )}
@@ -1541,7 +1771,7 @@ export default function InboundsPage() {
                 />
               )}
 
-              {protocol !== 'shadowsocks' && network === 'ws' && (
+              {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && network === 'ws' && (
                 <div className="mcui-form-grid-2">
                   <Form.Item name="wsPath" label="WebSocket Path">
                     <Input placeholder="/ws" />
@@ -1552,19 +1782,19 @@ export default function InboundsPage() {
                 </div>
               )}
 
-              {protocol !== 'shadowsocks' && network === 'grpc' && (
+              {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && network === 'grpc' && (
                 <Form.Item name="grpcServiceName" label="gRPC ServiceName">
                   <Input placeholder="grpc" />
                 </Form.Item>
               )}
 
-              {protocol !== 'shadowsocks' && network === 'xhttp' && (
+              {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && network === 'xhttp' && (
                 <Form.Item name="xhttpPath" label="XHTTP Path">
                   <Input placeholder="/xhttp" />
                 </Form.Item>
               )}
 
-              {protocol !== 'shadowsocks' && network === 'httpupgrade' && (
+              {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && network === 'httpupgrade' && (
                 <div className="mcui-form-grid-2">
                   <Form.Item name="httpupgradePath" label="HTTPUpgrade Path">
                     <Input placeholder="/" />
@@ -1575,7 +1805,7 @@ export default function InboundsPage() {
                 </div>
               )}
 
-              {protocol !== 'shadowsocks' && security === 'reality' && coreMeta.features.reality && (
+              {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && security === 'reality' && coreMeta.features.reality && (
                 <Card
                   size="small"
                   title="REALITY 参数"
@@ -1636,17 +1866,27 @@ export default function InboundsPage() {
                 </Card>
               )}
 
-              {protocol !== 'shadowsocks' && security === 'tls' && (
+              {protocol !== 'shadowsocks' && (security === 'tls' || ['hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol)) && (
                 <Card size="small" title="TLS 证书配置 (节点本地路径)">
                   <Form.Item name="tlsServerName" label="SNI 域名">
                     <Input placeholder="node.example.com" />
                   </Form.Item>
+                  {activeCoreType === 'sing-box' && (
+                    <div className="mcui-form-grid-2">
+                      <Form.Item name="tlsSelfSigned" label="自动生成自签证书 (无域名测试)" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                      <Form.Item name="tlsInsecure" label="订阅标记跳过证书校验 (insecure)" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                    </div>
+                  )}
                   <div className="mcui-form-grid-2">
                     <Form.Item name="tlsCertFile" label="证书路径 (fullchain.pem)">
-                      <Input placeholder="/etc/ssl/certs/node.pem" />
+                      <Input placeholder="/etc/ssl/certs/node.pem" disabled={activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)} />
                     </Form.Item>
                     <Form.Item name="tlsKeyFile" label="私钥路径 (privkey.key)">
-                      <Input placeholder="/etc/ssl/private/node.key" />
+                      <Input placeholder="/etc/ssl/private/node.key" disabled={activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)} />
                     </Form.Item>
                   </div>
                 </Card>

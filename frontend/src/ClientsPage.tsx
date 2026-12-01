@@ -528,7 +528,7 @@ export default function ClientsPage() {
             </Form.Item>
           </div>
 
-          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks / Mieru)">
+          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / Mieru)">
             <Input className="mono" placeholder="新建时留空可由服务端安全生成" />
           </Form.Item>
 
@@ -568,21 +568,51 @@ export default function ClientsPage() {
                 <div className="code-box mono" style={{ marginTop: 6, marginBottom: 8 }}>
                   {subscriptionURL(subModal.client.subId)}
                 </div>
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<CopyOutlined />}
-                  onClick={async () => {
-                    try {
-                      await copyToClipboard(subscriptionURL(subModal.client.subId));
-                      message.success('订阅链接已复制');
-                    } catch (e) {
-                      message.error(e instanceof Error ? e.message : '复制失败');
-                    }
-                  }}
-                >
-                  复制订阅 URL
-                </Button>
+                <Space size={8} wrap>
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={async () => {
+                      try {
+                        await copyToClipboard(subscriptionURL(subModal.client.subId));
+                        message.success('订阅链接已复制');
+                      } catch (e) {
+                        message.error(e instanceof Error ? e.message : '复制失败');
+                      }
+                    }}
+                  >
+                    复制通用订阅
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={async () => {
+                      try {
+                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=clash`);
+                        message.success('Clash (Mihomo) 订阅地址已复制');
+                      } catch (e) {
+                        message.error(e instanceof Error ? e.message : '复制失败');
+                      }
+                    }}
+                  >
+                    Clash 订阅
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={async () => {
+                      try {
+                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=singbox`);
+                        message.success('sing-box 订阅地址已复制');
+                      } catch (e) {
+                        message.error(e instanceof Error ? e.message : '复制失败');
+                      }
+                    }}
+                  >
+                    sing-box 订阅
+                  </Button>
+                </Space>
               </div>
             </div>
 

@@ -48,6 +48,17 @@ const STANDARD_PROTOCOLS: CoreProtocolOption[] = [
   { value: 'shadowsocks', label: 'Shadowsocks', usesTransport: false, usesSecurity: false },
 ];
 
+const SINGBOX_PROTOCOLS: CoreProtocolOption[] = [
+  { value: 'hysteria2', label: 'Hysteria 2', usesTransport: false, usesSecurity: true },
+  { value: 'tuic', label: 'TUIC v5', usesTransport: false, usesSecurity: true },
+  { value: 'anytls', label: 'AnyTLS', usesTransport: false, usesSecurity: true },
+  { value: 'vless', label: 'VLESS', usesTransport: true, usesSecurity: true },
+  { value: 'shadowsocks', label: 'Shadowsocks', usesTransport: false, usesSecurity: false },
+  { value: 'trojan', label: 'Trojan', usesTransport: true, usesSecurity: true },
+  { value: 'vmess', label: 'VMess', usesTransport: true, usesSecurity: true },
+  { value: 'naive', label: 'NaiveProxy', usesTransport: false, usesSecurity: true },
+];
+
 const CORE_ORDER: string[] = ['xray', 'sing-box', 'mita'];
 
 const DEFAULT_AWAITING_CONFIG_HINT = '当前节点暂无启用中的入站配置，添加并启用入站后将自动启动';
@@ -90,12 +101,12 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
     name: 'sing-box',
     fullName: 'sing-box',
     shortTag: 'S',
-    description: '通用高性能多协议代理内核',
+    description: 'Hysteria 2 / TUIC / AnyTLS / REALITY 通用内核',
     awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
     accentColor: '#0891b2',
     accentBg: 'rgba(8, 145, 178, 0.12)',
     tagColor: 'cyan',
-    protocols: STANDARD_PROTOCOLS,
+    protocols: SINGBOX_PROTOCOLS,
     transports: [
       { value: 'tcp', label: 'TCP' },
       { value: 'ws', label: 'WebSocket (WS)' },
@@ -111,10 +122,10 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
       vlessEncryption: false,
       reality: true,
       ss2022: true,
-      ss2022SingleUserChaCha: false,
+      ss2022SingleUserChaCha: true,
       realityKeyGen: true,
       ss2022KeyGen: true,
-      structuredProtocols: ['vless', 'trojan', 'vmess', 'shadowsocks'],
+      structuredProtocols: ['hysteria2', 'tuic', 'anytls', 'vless', 'shadowsocks', 'trojan', 'vmess', 'naive'],
     },
   },
   mita: {
@@ -283,6 +294,8 @@ export function formatProtocolLabel(protocol: string): string {
     shadowsocks: 'Shadowsocks',
     hysteria2: 'Hysteria2',
     tuic: 'TUIC',
+    anytls: 'AnyTLS',
+    naive: 'NaiveProxy',
     mieru: 'Mieru',
   };
   return map[protocol.toLowerCase()] || protocol.toUpperCase();

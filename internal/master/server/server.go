@@ -895,12 +895,35 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		cl.Up, cl.Down, cl.TotalBytes, expireSec,
 	))
 	w.Header().Set("Profile-Title", cl.Email)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if r.URL.Query().Get("format") == "raw" {
-		_, _ = w.Write([]byte(strings.Join(bundle.Links, "\n")))
-		return
+
+	skipProtocols := make(map[string]bool)
+	for _, rawParam := range []string{r.URL.Query().Get("skip"), r.URL.Query().Get("exclude")} {
+		for _, item := range strings.Split(rawParam, ",") {
+			if p := strings.ToLower(strings.TrimSpace(item)); p != "" {
+				skipProtocols[p] = true
+			}
+		}
 	}
-	_, _ = w.Write([]byte(bundle.RawB64))
+
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
+	case "raw":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(strings.Join(bundle.Links, "\n")))
+	case "clash", "mihomo":
+		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		_, _ = w.Write([]byte(sub.BuildClashYAML(bundle, skipProtocols)))
+	case "singbox", "sing-box":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		rawCfg, err := sub.BuildSingboxConfig(bundle, skipProtocols)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(rawCfg)
+	default:
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(bundle.RawB64))
+	}
 }
 
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {

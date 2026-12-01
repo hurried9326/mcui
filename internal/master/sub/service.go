@@ -36,10 +36,11 @@ type ShareLinkItem struct {
 }
 
 type SubscriptionBundle struct {
-	Client    model.Client    `json:"client"`
-	Links     []string        `json:"links"`
-	LinkItems []ShareLinkItem `json:"linkItems"`
-	RawB64    string          `json:"rawBase64"`
+	Client       model.Client     `json:"client"`
+	Links        []string         `json:"links"`
+	LinkItems    []ShareLinkItem  `json:"linkItems"`
+	RawB64       string           `json:"rawBase64"`
+	SingboxItems []map[string]any `json:"-"`
 }
 
 func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
@@ -123,6 +124,7 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 				Link:          uri,
 				ClashConfig:   clashCfg,
 			})
+			bundle.SingboxItems = append(bundle.SingboxItems, buildSingboxOutbounds(ib, cl, host, flow, remark)...)
 		}
 	}
 
@@ -242,11 +244,125 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 		raw, _ := json.Marshal(vmessObj)
 		return "vmess://" + base64.StdEncoding.EncodeToString(raw)
 
+	case proto.ProtocolHysteria2:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		q := url.Values{}
+		if sni := tlsSNI(stream); sni != "" {
+			q.Set("sni", sni)
+		}
+		if tlsInsecure(stream) {
+			q.Set("insecure", "1")
+		}
+		obfsType := strField(settings, "obfsType", "")
+		obfsPwd := strField(settings, "obfsPassword", "")
+		if obfsMap, ok := settings["obfs"].(map[string]any); ok {
+			if obfsType == "" {
+				obfsType = strField(obfsMap, "type", "")
+			}
+			if obfsPwd == "" {
+				obfsPwd = strField(obfsMap, "password", "")
+			}
+		}
+		if obfsType != "" {
+			q.Set("obfs", obfsType)
+			if obfsPwd != "" {
+				q.Set("obfs-password", obfsPwd)
+			}
+		}
+		if mport := strField(settings, "hopPorts", ""); mport != "" {
+			q.Set("mport", mport)
+		}
+		u := url.URL{
+			Scheme:   "hysteria2",
+			User:     url.User(pwd),
+			Host:     fmt.Sprintf("%s:%d", host, ib.Port),
+			Path:     "/",
+			RawQuery: q.Encode(),
+			Fragment: remark,
+		}
+		return u.String()
+
+	case proto.ProtocolTUIC:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		q := url.Values{}
+		q.Set("congestion_control", strField(settings, "congestionControl", strField(settings, "congestion_control", "bbr")))
+		q.Set("udp_relay_mode", strField(settings, "udpRelayMode", strField(settings, "udp_relay_mode", "native")))
+		alpn := tlsFirstALPN(stream)
+		if alpn == "" {
+			alpn = "h3"
+		}
+		q.Set("alpn", alpn)
+		if sni := tlsSNI(stream); sni != "" {
+			q.Set("sni", sni)
+		}
+		if tlsInsecure(stream) {
+			q.Set("allow_insecure", "1")
+		}
+		u := url.URL{
+			Scheme:   "tuic",
+			User:     url.UserPassword(cl.UUID, pwd),
+			Host:     fmt.Sprintf("%s:%d", host, ib.Port),
+			Path:     "/",
+			RawQuery: q.Encode(),
+			Fragment: remark,
+		}
+		return u.String()
+
+	case proto.ProtocolAnyTLS:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		q := url.Values{}
+		if sni := tlsSNI(stream); sni != "" {
+			q.Set("sni", sni)
+		}
+		if tlsInsecure(stream) {
+			q.Set("insecure", "1")
+		}
+		u := url.URL{
+			Scheme:   "anytls",
+			User:     url.User(pwd),
+			Host:     fmt.Sprintf("%s:%d", host, ib.Port),
+			Path:     "/",
+			RawQuery: q.Encode(),
+			Fragment: remark,
+		}
+		return u.String()
+
+	case proto.ProtocolNaive:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		u := url.URL{
+			Scheme:   "naive+https",
+			User:     url.UserPassword(cl.Email, pwd),
+			Host:     fmt.Sprintf("%s:%d", host, ib.Port),
+			Fragment: remark,
+		}
+		return u.String()
+
 	case proto.ProtocolShadowsocks:
 		method := strField(settings, "method", "chacha20-ietf-poly1305")
 		pwd := cl.Password
 		if pwd == "" {
 			pwd = cl.UUID
+		}
+		pluginQuery := ""
+		if strings.EqualFold(security, "shadowtls") {
+			stMap := shadowtlsMap(settings, stream)
+			stHost := strField(stMap, "handshakeServer", strField(stMap, "server", "gateway.icloud.com"))
+			pluginVal := fmt.Sprintf("shadow-tls;host=%s;password=%s;version=3", stHost, pwd)
+			q := url.Values{}
+			q.Set("plugin", pluginVal)
+			pluginQuery = "?" + q.Encode()
 		}
 		if strings.HasPrefix(method, "2022-blake3-") {
 			serverKey := strField(settings, "password", "")
@@ -258,10 +374,13 @@ func buildShareLink(ib model.Inbound, cl model.Client, host, flow, remark string
 			} else {
 				pwd = serverKey + ":" + crypto.Shadowsocks2022UserKey(method, pwd)
 			}
-			return fmt.Sprintf("ss://%s:%s@%s:%d#%s", url.QueryEscape(method), url.QueryEscape(pwd), host, ib.Port, url.PathEscape(remark))
+			return fmt.Sprintf("ss://%s:%s@%s:%d%s#%s", url.QueryEscape(method), url.QueryEscape(pwd), host, ib.Port, pluginQuery, url.PathEscape(remark))
+		}
+		if serverPwd := strField(settings, "password", ""); serverPwd != "" && ib.CoreType == proto.CoreSingbox {
+			pwd = serverPwd
 		}
 		cred := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + pwd))
-		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, host, ib.Port, url.PathEscape(remark))
+		return fmt.Sprintf("ss://%s@%s:%d%s#%s", cred, host, ib.Port, pluginQuery, url.PathEscape(remark))
 	}
 	return ""
 }
@@ -297,6 +416,15 @@ func applyStreamQuery(q url.Values, network, security string, stream map[string]
 			}
 			if m := strField(xMap, "mode", ""); m != "" {
 				q.Set("mode", m)
+			}
+		}
+	case "httpupgrade":
+		if huMap, ok := stream["httpupgradeSettings"].(map[string]any); ok {
+			if p := strField(huMap, "path", ""); p != "" {
+				q.Set("path", p)
+			}
+			if h := strField(huMap, "host", ""); h != "" {
+				q.Set("host", h)
 			}
 		}
 	}
@@ -347,4 +475,47 @@ func strField(m map[string]any, key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func tlsSNI(stream map[string]any) string {
+	if tlsMap, ok := stream["tlsSettings"].(map[string]any); ok {
+		return strField(tlsMap, "serverName", strField(tlsMap, "server_name", ""))
+	}
+	return ""
+}
+
+func tlsInsecure(stream map[string]any) bool {
+	if tlsMap, ok := stream["tlsSettings"].(map[string]any); ok {
+		if v, ok := tlsMap["insecure"].(bool); ok && v {
+			return true
+		}
+		if v, ok := tlsMap["selfSigned"].(bool); ok && v {
+			return true
+		}
+		if v, ok := tlsMap["self_signed"].(bool); ok && v {
+			return true
+		}
+	}
+	return false
+}
+
+func tlsFirstALPN(stream map[string]any) string {
+	if tlsMap, ok := stream["tlsSettings"].(map[string]any); ok {
+		if list, ok := tlsMap["alpn"].([]any); ok && len(list) > 0 {
+			if s, ok := list[0].(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func shadowtlsMap(settings, stream map[string]any) map[string]any {
+	if stMap, ok := stream["shadowtlsSettings"].(map[string]any); ok && stMap != nil {
+		return stMap
+	}
+	if stMap, ok := settings["shadowtls"].(map[string]any); ok && stMap != nil {
+		return stMap
+	}
+	return nil
 }

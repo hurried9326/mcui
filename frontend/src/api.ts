@@ -1,6 +1,16 @@
 export type CoreType = 'xray' | 'sing-box' | 'mita' | (string & {});
 export type CoreState = 'uninstalled' | 'installing' | 'stopped' | 'running' | 'error';
-export type ProtocolType = 'vless' | 'vmess' | 'trojan' | 'shadowsocks' | (string & {});
+export type ProtocolType =
+  | 'vless'
+  | 'vmess'
+  | 'trojan'
+  | 'shadowsocks'
+  | 'hysteria2'
+  | 'tuic'
+  | 'anytls'
+  | 'naive'
+  | 'mieru'
+  | (string & {});
 export type ConnectIPFamily = 'ipv4' | 'ipv6';
 
 export interface User {

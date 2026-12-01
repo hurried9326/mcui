@@ -116,12 +116,104 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		appendClashTransportAndSecurity(&lines, "sni", network, security, stream)
 		return strings.Join(lines, "\n")
 
-	case proto.ProtocolShadowsocks:
-		method := strField(settings, "method", "chacha20-ietf-poly1305")
+	case proto.ProtocolHysteria2:
 		pwd := cl.Password
 		if pwd == "" {
 			pwd = cl.UUID
 		}
+		lines = append(lines, "- name: "+yamlString(remark))
+		addKV(1, "type", "hysteria2")
+		addKV(1, "server", yamlString(server))
+		addKV(1, "port", strconv.Itoa(ib.Port))
+		if hopPorts := strField(settings, "hopPorts", ""); hopPorts != "" {
+			addKV(1, "ports", yamlQuoted(hopPorts))
+		}
+		addKV(1, "password", yamlQuoted(pwd))
+		if up := intField(settings, "upMbps", "up_mbps"); up > 0 {
+			addKV(1, "up", yamlQuoted(fmt.Sprintf("%d Mbps", up)))
+		}
+		if down := intField(settings, "downMbps", "down_mbps"); down > 0 {
+			addKV(1, "down", yamlQuoted(fmt.Sprintf("%d Mbps", down)))
+		}
+		obfsType := strField(settings, "obfsType", "")
+		obfsPwd := strField(settings, "obfsPassword", "")
+		if obfsMap, ok := settings["obfs"].(map[string]any); ok {
+			if obfsType == "" {
+				obfsType = strField(obfsMap, "type", "")
+			}
+			if obfsPwd == "" {
+				obfsPwd = strField(obfsMap, "password", "")
+			}
+		}
+		if obfsType != "" {
+			addKV(1, "obfs", yamlString(obfsType))
+			if obfsPwd != "" {
+				addKV(1, "obfs-password", yamlQuoted(obfsPwd))
+			}
+		}
+		if sni := tlsSNI(stream); sni != "" {
+			addKV(1, "sni", yamlString(sni))
+		}
+		if tlsInsecure(stream) {
+			addKV(1, "skip-cert-verify", "true")
+		}
+		lines = append(lines, "  alpn:", "    - h3")
+		return strings.Join(lines, "\n")
+
+	case proto.ProtocolTUIC:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		lines = append(lines, "- name: "+yamlString(remark))
+		addKV(1, "type", "tuic")
+		addKV(1, "server", yamlString(server))
+		addKV(1, "port", strconv.Itoa(ib.Port))
+		addKV(1, "uuid", yamlString(cl.UUID))
+		addKV(1, "password", yamlQuoted(pwd))
+		if sni := tlsSNI(stream); sni != "" {
+			addKV(1, "sni", yamlString(sni))
+		}
+		cc := strField(settings, "congestionControl", strField(settings, "congestion_control", "bbr"))
+		addKV(1, "congestion-controller", yamlString(cc))
+		mode := strField(settings, "udpRelayMode", strField(settings, "udp_relay_mode", "native"))
+		addKV(1, "udp-relay-mode", yamlString(mode))
+		if boolField(settings, "zeroRttHandshake", "zero_rtt_handshake") {
+			addKV(1, "reduce-rtt", "true")
+		}
+		if tlsInsecure(stream) {
+			addKV(1, "skip-cert-verify", "true")
+		}
+		lines = append(lines, "  alpn:", "    - h3")
+		return strings.Join(lines, "\n")
+
+	case proto.ProtocolAnyTLS:
+		pwd := cl.Password
+		if pwd == "" {
+			pwd = cl.UUID
+		}
+		lines = append(lines, "- name: "+yamlString(remark))
+		addKV(1, "type", "anytls")
+		addKV(1, "server", yamlString(server))
+		addKV(1, "port", strconv.Itoa(ib.Port))
+		addKV(1, "password", yamlQuoted(pwd))
+		addKV(1, "client-fingerprint", "chrome")
+		addKV(1, "udp", "true")
+		if sni := tlsSNI(stream); sni != "" {
+			addKV(1, "sni", yamlString(sni))
+		}
+		if tlsInsecure(stream) {
+			addKV(1, "skip-cert-verify", "true")
+		}
+		return strings.Join(lines, "\n")
+
+	case proto.ProtocolShadowsocks:
+		method := strField(settings, "method", "chacha20-ietf-poly1305")
+		rawPwd := cl.Password
+		if rawPwd == "" {
+			rawPwd = cl.UUID
+		}
+		pwd := rawPwd
 		if strings.HasPrefix(method, "2022-blake3-") {
 			serverKey := strField(settings, "password", "")
 			if serverKey == "" {
@@ -130,8 +222,10 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 			if method == "2022-blake3-chacha20-poly1305" {
 				pwd = serverKey
 			} else {
-				pwd = serverKey + ":" + crypto.Shadowsocks2022UserKey(method, pwd)
+				pwd = serverKey + ":" + crypto.Shadowsocks2022UserKey(method, rawPwd)
 			}
+		} else if serverPwd := strField(settings, "password", ""); serverPwd != "" && ib.CoreType == proto.CoreSingbox {
+			pwd = serverPwd
 		}
 		lines = append(lines, "- name: "+yamlString(remark))
 		addKV(1, "type", "ss")
@@ -140,11 +234,104 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		addKV(1, "cipher", yamlString(method))
 		addKV(1, "password", yamlQuoted(pwd))
 		addKV(1, "udp", "true")
-		addKV(1, "udp-over-tcp", "true")
+		if security == "shadowtls" {
+			stMap := shadowtlsMap(settings, stream)
+			stHost := strField(stMap, "handshakeServer", strField(stMap, "server", "gateway.icloud.com"))
+			addKV(1, "plugin", "shadow-tls")
+			lines = append(lines, "  plugin-opts:")
+			addKV(2, "host", yamlString(stHost))
+			addKV(2, "password", yamlQuoted(rawPwd))
+			addKV(2, "version", "3")
+		} else {
+			addKV(1, "udp-over-tcp", "true")
+		}
 		return strings.Join(lines, "\n")
 	}
 
 	return ""
+}
+
+// BuildClashYAML renders a complete Mihomo / Clash YAML profile from a SubscriptionBundle,
+// safely omitting nodes unsupported by Clash or excluded via skipProtocols.
+func BuildClashYAML(bundle *SubscriptionBundle, skipProtocols map[string]bool) string {
+	var proxyBlocks []string
+	var proxyNames []string
+	for _, item := range bundle.LinkItems {
+		if item.ClashConfig == "" {
+			continue
+		}
+		if skipProtocols[strings.ToLower(string(item.Protocol))] {
+			continue
+		}
+		firstLine, _, _ := strings.Cut(item.ClashConfig, "\n")
+		name := strings.TrimSpace(strings.TrimPrefix(firstLine, "- name:"))
+		proxyNames = append(proxyNames, name)
+		for _, line := range strings.Split(item.ClashConfig, "\n") {
+			proxyBlocks = append(proxyBlocks, "  "+line)
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("mixed-port: 7890\n")
+	b.WriteString("allow-lan: false\n")
+	b.WriteString("mode: rule\n")
+	b.WriteString("log-level: info\n")
+	b.WriteString("proxies:\n")
+	if len(proxyBlocks) > 0 {
+		b.WriteString(strings.Join(proxyBlocks, "\n"))
+		b.WriteByte('\n')
+	}
+	b.WriteString("proxy-groups:\n")
+	b.WriteString("  - name: Proxy\n")
+	b.WriteString("    type: select\n")
+	b.WriteString("    proxies:\n")
+	if len(proxyNames) > 0 {
+		b.WriteString("      - Auto\n")
+		for _, n := range proxyNames {
+			b.WriteString("      - " + n + "\n")
+		}
+	}
+	b.WriteString("      - DIRECT\n")
+	if len(proxyNames) > 0 {
+		b.WriteString("  - name: Auto\n")
+		b.WriteString("    type: url-test\n")
+		b.WriteString("    url: https://www.gstatic.com/generate_204\n")
+		b.WriteString("    interval: 300\n")
+		b.WriteString("    proxies:\n")
+		for _, n := range proxyNames {
+			b.WriteString("      - " + n + "\n")
+		}
+	}
+	b.WriteString("rules:\n")
+	b.WriteString("  - MATCH,Proxy\n")
+	return b.String()
+}
+
+func intField(m map[string]any, keys ...string) int {
+	if m == nil {
+		return 0
+	}
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		}
+	}
+	return 0
+}
+
+func boolField(m map[string]any, keys ...string) bool {
+	if m == nil {
+		return false
+	}
+	for _, k := range keys {
+		if v, ok := m[k].(bool); ok {
+			return v
+		}
+	}
+	return false
 }
 
 func isClashTransportSupported(network string) bool {
