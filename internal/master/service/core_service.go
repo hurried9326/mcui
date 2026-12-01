@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,13 +21,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases?per_page=25"
+const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases"
 
-const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=25"
+const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases"
 
-const singboxReleasesAPI = "https://api.github.com/repos/SagerNet/sing-box/releases?per_page=25"
+const singboxReleasesAPI = "https://api.github.com/repos/SagerNet/sing-box/releases"
 
 const singboxMinVersion = "v1.12.0"
+
+const maxCoreReleasesBytes = 32 << 20
 
 type CoreService struct {
 	db                *gorm.DB
@@ -109,6 +112,15 @@ func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.
 	}
 	s.mu.Unlock()
 
+	versions, err := s.fetchAvailableVersions(ctx, coreType, releasesURL)
+	if err != nil && !forceRefresh && len(cachedVersions) > 0 {
+		log.Printf("core %s releases: serving cached versions after refresh failed: %v", coreType, err)
+		return append([]string(nil), cachedVersions...), nil
+	}
+	return versions, err
+}
+
+func (s *CoreService) fetchAvailableVersions(ctx context.Context, coreType proto.CoreType, releasesURL string) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
 	if err != nil {
 		return nil, err
@@ -125,9 +137,12 @@ func (s *CoreService) ListAvailableVersions(ctx context.Context, coreType proto.
 		return nil, fmt.Errorf("github releases HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCoreReleasesBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) > maxCoreReleasesBytes {
+		return nil, fmt.Errorf("github releases response exceeds %d bytes", maxCoreReleasesBytes)
 	}
 	var releases []githubRelease
 	if err := json.Unmarshal(raw, &releases); err != nil {
