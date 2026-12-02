@@ -73,6 +73,21 @@ export interface AgentUpdateSettings {
   checkError?: string;
 }
 
+export interface ManagedCertificate {
+  id: string;
+  domains: string[];
+  challenge: 'dns-01' | 'http-01';
+  directory: string;
+  email?: string;
+  nodeIds: number[];
+  nodePaths: Record<string, { certificateFile: string; privateKeyFile: string }>;
+  status: string;
+  lastError?: string;
+  notAfter: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface NodeWithEnroll {
   node: NodeItem;
   enrollToken: string;

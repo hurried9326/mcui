@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -55,6 +56,7 @@ func main() {
 	wsHub := hub.New()
 	srv, err := server.New(gdb, tunnels, wsHub, server.Config{
 		BinDir:         *binDir,
+		DataDir:        filepath.Dir(*dbPath),
 		TrustedProxies: []string{*trustedProxies},
 	})
 	if err != nil {

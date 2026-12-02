@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -218,8 +219,9 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	}
 
 	apiSrv := api.NewServer(c.cores, c.TriggerImmediateReport, api.SelfUpdateConfig{
-		MasterClient: binaryClient,
-		OnRestart:    c.RequestRestart,
+		MasterClient:   binaryClient,
+		OnRestart:      c.RequestRestart,
+		CertificateDir: filepath.Join(c.cfg.DataDir, "certificates"),
 	})
 	httpSrv := &http.Server{
 		Handler:           apiSrv.Handler(),

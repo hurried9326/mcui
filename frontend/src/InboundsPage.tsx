@@ -37,6 +37,7 @@ import {
   type ConnectIPFamily,
   type CoreType,
   type InboundItem,
+  type ManagedCertificate,
   type NodeCore,
   type NodeItem,
   type ProtocolType,
@@ -94,6 +95,7 @@ interface InboundFormValues {
   tlsServerName?: string;
   tlsCertFile?: string;
   tlsKeyFile?: string;
+  tlsManagedCertificateId?: string;
   tlsInsecure?: boolean;
   tlsSelfSigned?: boolean;
   hy2UpMbps?: number;
@@ -359,6 +361,10 @@ function buildStructuredPayloads(
     }
   }
 
+  if (sec === 'tls' && v.tlsManagedCertificateId) {
+    (streamSettings.tlsSettings as Record<string, unknown>).managedCertificateId = v.tlsManagedCertificateId;
+  }
+
   return { settings, streamSettings };
 }
 
@@ -427,6 +433,7 @@ function extractFormFieldsFromPayloads(
     tlsServerName: tls.serverName ?? tls.server_name,
     tlsCertFile: cert.certificateFile ?? tls.certificatePath ?? tls.certificate_path,
     tlsKeyFile: cert.keyFile ?? tls.keyPath ?? tls.key_path,
+    tlsManagedCertificateId: tls.managedCertificateId,
     tlsInsecure: Boolean(tls.insecure),
     tlsSelfSigned: Boolean(tls.selfSigned ?? tls.self_signed),
     realityDest: r.dest,
@@ -490,6 +497,11 @@ export default function InboundsPage() {
   const { data: nodes = [] } = useQuery({
     queryKey: ['nodes'],
     queryFn: () => apiRequest<NodeItem[]>('/api/nodes'),
+  });
+
+  const { data: managedCertificates = [] } = useQuery({
+    queryKey: ['certificates'],
+    queryFn: () => apiRequest<ManagedCertificate[]>('/api/certificates'),
   });
 
   const { data: inbounds = [], isLoading } = useQuery({
@@ -858,6 +870,15 @@ export default function InboundsPage() {
     mutationFn: async (v: InboundFormValues) => {
       const resolvedCore = v.coreType || activeCoreType;
       const meta = getCoreDescriptor(resolvedCore);
+      if (v.tlsManagedCertificateId) {
+        const managed = managedCertificates.find((certificate) => certificate.id === v.tlsManagedCertificateId);
+        if (!managed || managed.status !== 'active' || !managed.nodePaths[String(v.nodeId)]) {
+          throw new Error('所选 ACME 证书尚未有效下发到当前节点');
+        }
+        if (resolvedCore === 'sing-box' && v.tlsSelfSigned) {
+          throw new Error('托管证书与 sing-box 自签证书不能同时启用');
+        }
+      }
       let settings: Record<string, unknown>;
       let streamSettings: Record<string, unknown>;
 
@@ -1878,6 +1899,22 @@ export default function InboundsPage() {
                 <Card size="small" title="TLS 证书配置 (节点本地路径)">
                   <Form.Item name="tlsServerName" label="SNI 域名">
                     <Input placeholder="node.example.com" />
+                  </Form.Item>
+                  <Form.Item
+                    name="tlsManagedCertificateId"
+                    label="ACME 托管证书"
+                    extra="先在“证书管理”申请并下发到当前节点；续期后 Agent 会自动重启关联内核加载新证书。"
+                  >
+                    <Select
+                      allowClear
+                      placeholder="选择已下发到当前节点的证书，或留空手动填写路径"
+                      options={managedCertificates
+                        .filter((certificate) => Boolean(certificate.nodePaths[String(watchedNodeId)]) && certificate.status === 'active')
+                        .map((certificate) => ({
+                          value: certificate.id,
+                          label: `${certificate.domains.join(', ')} · 到期 ${new Date(certificate.notAfter).toLocaleDateString()}`,
+                        }))}
+                    />
                   </Form.Item>
                   {activeCoreType === 'sing-box' && (
                     <div className="mcui-form-grid-2">

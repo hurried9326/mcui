@@ -200,6 +200,31 @@ func TestRenderConfigIncludesEndpointsAndSeparateRuleSets(t *testing.T) {
 	}
 }
 
+func TestRenderConfigResolvesManagedCertificate(t *testing.T) {
+	root := t.TempDir()
+	id := "b14e85ef-70b6-42ec-89ab-a96ee7366542"
+	dir := filepath.Join(root, id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fullchain.pem", "privkey.pem"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("test"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := proto.DesiredCoreSpec{Inbounds: []proto.InboundSpec{{
+		Tag: "hy2", Protocol: proto.ProtocolHysteria2, Port: 443,
+		StreamSettings: json.RawMessage(`{"network":"udp","security":"tls","tlsSettings":{"managedCertificateId":"b14e85ef-70b6-42ec-89ab-a96ee7366542"}}`),
+	}}}
+	raw, _, err := RenderConfig(spec, RenderOptions{ManagedCertDir: root})
+	if err != nil {
+		t.Fatalf("RenderConfig: %v", err)
+	}
+	if !strings.Contains(string(raw), id) || !strings.Contains(string(raw), "fullchain.pem") || !strings.Contains(string(raw), "privkey.pem") {
+		t.Fatalf("managed certificate paths not rendered: %s", raw)
+	}
+}
+
 func TestSkipEmptySingleUserSS2022AndShadowTLS(t *testing.T) {
 	spec := proto.DesiredCoreSpec{
 		CoreType: proto.CoreSingbox,

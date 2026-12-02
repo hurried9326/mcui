@@ -37,6 +37,7 @@ func Open(dbPath string) (*gorm.DB, error) {
 		&model.Setting{},
 		&model.NodeXrayConfig{},
 		&model.NodeSingboxConfig{},
+		&model.ManagedCertificate{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate sqlite: %w", err)
 	}

@@ -24,6 +24,7 @@ import {
   MenuOutlined,
   MenuUnfoldOutlined,
   MoonOutlined,
+  SafetyCertificateOutlined,
   SettingOutlined,
   SunOutlined,
   TeamOutlined,
@@ -39,6 +40,7 @@ import XrayRoutingPage from './XrayRoutingPage';
 import SingboxRoutingPage from './SingboxRoutingPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
+import CertificatesPage from './CertificatesPage';
 
 interface NavRouteMeta {
   key: string;
@@ -92,6 +94,13 @@ const NAV_ROUTES: NavRouteMeta[] = [
     icon: <TeamOutlined />,
   },
   {
+    key: '/certificates',
+    path: '/certificates',
+    label: '证书管理',
+    subtitle: 'ACME 集中申请、自动续期与节点证书下发',
+    icon: <SafetyCertificateOutlined />,
+  },
+  {
     key: '/settings',
     path: '/settings',
     label: '系统设置',
@@ -113,6 +122,7 @@ function resolveNavKey(pathname: string): string {
   if (pathname.startsWith('/routing')) return '/routing';
   if (pathname.startsWith('/singbox-routing')) return '/singbox-routing';
   if (pathname.startsWith('/clients')) return '/clients';
+  if (pathname.startsWith('/certificates')) return '/certificates';
   if (pathname.startsWith('/settings')) return '/settings';
   return '';
 }
@@ -483,6 +493,7 @@ export default function App() {
                 <Route path="/routing" element={<XrayRoutingPage />} />
                 <Route path="/singbox-routing" element={<SingboxRoutingPage />} />
                 <Route path="/clients" element={<ClientsPage />} />
+                <Route path="/certificates" element={<CertificatesPage />} />
                 <Route
                   path="/settings"
                   element={

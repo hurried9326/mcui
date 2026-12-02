@@ -306,6 +306,12 @@ func (m *Manager) TriggerAgentUpdate(ctx context.Context, nodeID uint, req proto
 	return m.doJSON(ctx, nodeID, http.MethodPost, "/v1/agent/update", req, nil)
 }
 
+func (m *Manager) DeployCertificate(ctx context.Context, nodeID uint, req proto.DeployCertificateRequest) (proto.DeployCertificateResponse, error) {
+	var out proto.DeployCertificateResponse
+	err := m.doJSON(ctx, nodeID, http.MethodPut, "/v1/certificates/"+url.PathEscape(req.ID), req, &out)
+	return out, err
+}
+
 func (m *Manager) CoreAction(ctx context.Context, nodeID uint, coreType proto.CoreType, action string) (proto.CoreStatus, error) {
 	var out proto.CoreStatus
 	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/cores/action", proto.CoreActionRequest{CoreType: coreType, Action: action}, &out)

@@ -10,6 +10,7 @@
   - [Xray-core 路由与出站配置](#xray-core-路由与出站配置)
   - [sing-box 协议参数](#sing-box-协议参数)
   - [Mieru (mita) 协议参数](#mieru-mita-协议参数)
+- [证书管理与 ACME](#证书管理与-acme)
 - [订阅格式与 Clash 兼容](#订阅格式与-clash-兼容)
 - [Agent 部署与命令行参数](#agent-部署与命令行参数)
   - [install-agent.sh 脚本行为](#install-agentsh-脚本行为)
@@ -111,6 +112,15 @@
     - 官方 `SagerNet/sing-box` 预编译二进制默认仅包含 `with_clash_api`（不含 `with_v2ray_api`），此时 Agent 自动切换至 `experimental.clash_api`（通过 WebSocket + HTTP `/connections` 追踪各入站连接增量），避免在官方发行版下触发 `sing-box check` 失败。
 - **自定义 sing-box 发行包**：节点内核卡片可填写 GitHub `owner/repository`、压缩包文件名和 SHA-256。Master 从该仓库的对应 Release 获取压缩包，在 Master 侧校验 SHA-256，再经在线 Agent 的 Yamux 隧道传输。节点无需访问 GitHub。省略自定义仓库时使用官方发布源。自定义包需包含名为 `sing-box` 的可执行文件，且版本不低于 `1.12.0`；GitHub Release 未提供 `digest` 时需手动填写 64 位 SHA-256。安装状态会显示内核是否含 `with_v2ray_api`。
 - **节点级 sing-box 配置**：侧边栏的 **sing-box 路由** 独立管理 `endpoints`、`outbounds`、`route`、`dns` 和 `rule_set`。规则集在编辑器中单独填写，保存时合并进 `route.rule_set`。默认路由识别并拒绝 BT 流量和私有目标 IP，其他流量交给 `direct`。WARP WireGuard endpoint、链式出站、远程 SRS URL 等由 sing-box 原生配置支持。保存后 Agent 使用该节点当前内核执行 `sing-box check`，校验成功再应用。
+
+---
+
+## 证书管理与 ACME
+
+- **集中申请与下发**：侧边栏 **证书管理** 支持 Let’s Encrypt 生产与 staging 环境；DNS-01 当前通过 Cloudflare API Token 创建 TXT 记录，支持通配符域名。HTTP-01 可用于普通域名，要求公网 80 端口可达，并由反向代理将 `/.well-known/acme-challenge/` 转发至 Master。Master 应能访问 ACME 服务；DNS-01 还需能查询公网 DNS。
+- **自动续期**：Master 每 6 小时检查证书，并在到期前 30 天开始续期。DNS Token 与 ACME 账户密钥、证书私钥保存在数据库目录下的 `acme/<certificate-id>/`，以仅所有者可读写的文件保存；SQLite 只存域名、状态、过期时间、节点和下发路径等元数据。备份/迁移 Master 时须一并保留该 `acme/` 目录。Cloudflare Token 需要 Zone Read 与 DNS Edit 权限。
+- **Yamux 下发与入站引用**：证书和私钥经现有 Yamux 隧道推送到 Agent 的 `<agent dataDir>/certificates/<certificate-id>/`。Agent 原子替换证书文件、将私钥权限设为 `0600`，并重启正在运行的 Xray / sing-box。入站 TLS 表单选择已下发到当前节点的证书后，保存 `managedCertificateId`；Agent 渲染时将其解析为节点本地 `fullchain.pem` / `privkey.pem` 路径，后续自动续期无需逐个修改入站。
+- **运维注意**：HTTP-01 需要反向代理保留 ACME challenge 路径，且续期验证时 Master 需公网可达。删除证书会删除 Master 上的私钥与记录，但不会主动删除节点文件，避免破坏仍引用它的入站；节点文件可在确认无入站引用后人工清理。ACME 申请与续期会受 CA 速率限制，首次配置建议先使用 staging 验证 DNS/反代链路。
 
 ---
 

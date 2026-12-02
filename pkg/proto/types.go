@@ -87,6 +87,18 @@ type AgentUpdateRequest struct {
 	SHA256  string `json:"sha256"`
 }
 
+type DeployCertificateRequest struct {
+	ID             string `json:"id"`
+	CertificatePEM string `json:"certificatePem"`
+	PrivateKeyPEM  string `json:"privateKeyPem"`
+}
+
+type DeployCertificateResponse struct {
+	CertificateFile string   `json:"certificateFile"`
+	PrivateKeyFile  string   `json:"privateKeyFile"`
+	Warnings        []string `json:"warnings,omitempty"`
+}
+
 // InstallCoreRequest instructs the Agent to download, verify, and install a proxy core.
 type InstallCoreRequest struct {
 	CoreType    CoreType `json:"coreType"`

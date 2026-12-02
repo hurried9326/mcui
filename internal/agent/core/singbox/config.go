@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +26,15 @@ import (
 )
 
 type RenderOptions struct {
-	APIPort     int
-	UseV2RayAPI bool
-	UseClashAPI bool
-	ClashSecret string
-	CertDir     string
+	APIPort        int
+	UseV2RayAPI    bool
+	UseClashAPI    bool
+	ClashSecret    string
+	CertDir        string
+	ManagedCertDir string
 }
+
+var managedCertIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 type FullConfig struct {
 	Log          map[string]any   `json:"log"`
@@ -52,7 +56,7 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 		if skipInbound(ib) {
 			continue
 		}
-		entries, err := renderInbound(ib, opts.CertDir)
+		entries, err := renderInbound(ib, opts.CertDir, opts.ManagedCertDir)
 		if err != nil {
 			return nil, "", fmt.Errorf("inbound %q: %w", ib.Tag, err)
 		}
@@ -258,7 +262,7 @@ func renderRoute(raw json.RawMessage) (map[string]any, error) {
 	return route, nil
 }
 
-func renderInbound(ib proto.InboundSpec, certDir string) ([]map[string]any, error) {
+func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[string]any, error) {
 	listen := strings.TrimSpace(ib.Listen)
 	if listen == "" {
 		listen = "0.0.0.0"
@@ -276,6 +280,9 @@ func renderInbound(ib proto.InboundSpec, certDir string) ([]map[string]any, erro
 		if err := json.Unmarshal(ib.StreamSettings, &stream); err != nil {
 			return nil, fmt.Errorf("invalid streamSettings JSON: %w", err)
 		}
+	}
+	if err := resolveManagedCertificate(stream, managedCertDir); err != nil {
+		return nil, err
 	}
 
 	network := strings.ToLower(strField(stream, "network", "tcp"))
@@ -587,6 +594,32 @@ func renderInbound(ib proto.InboundSpec, certDir string) ([]map[string]any, erro
 	default:
 		return nil, fmt.Errorf("unsupported sing-box protocol %q", ib.Protocol)
 	}
+}
+
+func resolveManagedCertificate(stream map[string]any, certDir string) error {
+	tlsSettings, _ := stream["tlsSettings"].(map[string]any)
+	if tlsSettings == nil {
+		return nil
+	}
+	id := strings.TrimSpace(strField(tlsSettings, "managedCertificateId", ""))
+	if id == "" {
+		return nil
+	}
+	if !managedCertIDRE.MatchString(id) || certDir == "" {
+		return fmt.Errorf("invalid or unavailable managed certificate %q", id)
+	}
+	certPath := filepath.Join(certDir, id, "fullchain.pem")
+	keyPath := filepath.Join(certDir, id, "privkey.pem")
+	if _, err := os.Stat(certPath); err != nil {
+		return fmt.Errorf("managed certificate %q is missing on this node", id)
+	}
+	if _, err := os.Stat(keyPath); err != nil {
+		return fmt.Errorf("managed certificate private key %q is missing on this node", id)
+	}
+	delete(tlsSettings, "managedCertificateId")
+	tlsSettings["certificatePath"] = certPath
+	tlsSettings["keyPath"] = keyPath
+	return nil
 }
 
 func renderTransport(network string, stream map[string]any) map[string]any {

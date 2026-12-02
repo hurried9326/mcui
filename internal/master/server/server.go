@@ -36,6 +36,7 @@ const sessionCookieName = "mcui_session"
 
 type Config struct {
 	BinDir         string
+	DataDir        string
 	TrustedProxies []string
 }
 
@@ -49,6 +50,7 @@ type Server struct {
 	singboxCfgSvc  *service.SingboxConfigService
 	reconcileSvc   *service.ReconcileService
 	agentUpdateSvc *service.AgentUpdateService
+	acmeSvc        *service.ACMEService
 	subSvc         *sub.Service
 	tunnels        *tunnel.Manager
 	wsHub          *hub.Hub
@@ -86,6 +88,14 @@ func New(
 	xrayCfgSvc := service.NewXrayConfigService(gdb, reconcileSvc)
 	singboxCfgSvc := service.NewSingboxConfigService(gdb, reconcileSvc)
 	subSvc := sub.NewService(gdb)
+	acmeDataDir := cfg.DataDir
+	if strings.TrimSpace(acmeDataDir) == "" {
+		acmeDataDir = cfg.BinDir
+	}
+	acmeSvc, err := service.NewACMEService(gdb, tunnels, acmeDataDir)
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		authSvc:        authSvc,
@@ -97,6 +107,7 @@ func New(
 		singboxCfgSvc:  singboxCfgSvc,
 		reconcileSvc:   reconcileSvc,
 		agentUpdateSvc: agentUpdateSvc,
+		acmeSvc:        acmeSvc,
 		subSvc:         subSvc,
 		tunnels:        tunnels,
 		wsHub:          wsHub,
@@ -177,6 +188,19 @@ func (s *Server) AgentUpdateService() *service.AgentUpdateService { return s.age
 
 func (s *Server) StartBackgroundLoop(ctx context.Context) {
 	s.agentUpdateSvc.TriggerBackgroundRefresh()
+	go s.acmeSvc.RenewDue(ctx)
+	renewTicker := time.NewTicker(6 * time.Hour)
+	go func() {
+		defer renewTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-renewTicker.C:
+				s.acmeSvc.RenewDue(ctx)
+			}
+		}
+	}()
 	ticker := time.NewTicker(10 * time.Second)
 	go func() {
 		defer ticker.Stop()
@@ -204,6 +228,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agent/enroll", s.handleAgentEnroll)
 	mux.HandleFunc("GET /api/agent/tunnel", s.handleAgentTunnel)
 	mux.HandleFunc("GET /sub/{subId}", s.handleSubscription)
+	mux.HandleFunc("GET /.well-known/acme-challenge/{token}", s.handleACMEHTTPChallenge)
 
 	// Public Auth endpoints
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
@@ -214,6 +239,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/password", s.requireAdmin(s.handleChangePassword))
 	mux.HandleFunc("GET /api/settings/agent-update", s.requireAdmin(s.handleGetAgentUpdateSettings))
 	mux.HandleFunc("PUT /api/settings/agent-update", s.requireAdmin(s.handleUpdateAgentUpdateSettings))
+	mux.HandleFunc("GET /api/certificates", s.requireAdmin(s.handleListManagedCertificates))
+	mux.HandleFunc("POST /api/certificates", s.requireAdmin(s.handleCreateManagedCertificate))
+	mux.HandleFunc("POST /api/certificates/{id}/renew", s.requireAdmin(s.handleRenewManagedCertificate))
+	mux.HandleFunc("POST /api/certificates/{id}/deploy", s.requireAdmin(s.handleDeployManagedCertificate))
+	mux.HandleFunc("DELETE /api/certificates/{id}", s.requireAdmin(s.handleDeleteManagedCertificate))
 	mux.HandleFunc("GET /api/ws", s.requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *model.User) {
 		if s.wsHub != nil {
 			s.wsHub.ServeWS(w, r)

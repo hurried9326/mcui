@@ -411,7 +411,8 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		d.apiPort = port
 	}
 
-	rawCfg, hash, err := RenderConfig(spec, d.apiPort)
+	managedCertDir := filepath.Join(filepath.Dir(filepath.Dir(d.baseDir)), "certificates")
+	rawCfg, hash, err := RenderConfigWithCertificateDir(spec, d.apiPort, managedCertDir)
 	if err != nil {
 		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, nil, err)
 	}

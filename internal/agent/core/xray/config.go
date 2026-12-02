@@ -5,11 +5,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/hurried9326/mcui/pkg/crypto"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
+
+var managedCertificateIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 type FullConfig struct {
 	Log              map[string]any   `json:"log"`
@@ -27,6 +32,10 @@ type FullConfig struct {
 }
 
 func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, error) {
+	return RenderConfigWithCertificateDir(spec, apiPort, "")
+}
+
+func RenderConfigWithCertificateDir(spec proto.DesiredCoreSpec, apiPort int, managedCertDir string) ([]byte, string, error) {
 	inbounds := make([]map[string]any, 0, len(spec.Inbounds)+1)
 
 	inbounds = append(inbounds, map[string]any{
@@ -43,7 +52,7 @@ func RenderConfig(spec proto.DesiredCoreSpec, apiPort int) ([]byte, string, erro
 		if skipEmptySS2022Inbound(ib) {
 			continue
 		}
-		entry, err := renderInbound(ib)
+		entry, err := renderInbound(ib, managedCertDir)
 		if err != nil {
 			return nil, "", fmt.Errorf("inbound %q: %w", ib.Tag, err)
 		}
@@ -257,7 +266,11 @@ func renderRouting(raw json.RawMessage) (map[string]any, error) {
 	return routing, nil
 }
 
-func renderInbound(ib proto.InboundSpec) (map[string]any, error) {
+func renderInbound(ib proto.InboundSpec, managedCertDirs ...string) (map[string]any, error) {
+	managedCertDir := ""
+	if len(managedCertDirs) > 0 {
+		managedCertDir = managedCertDirs[0]
+	}
 	listen := ib.Listen
 	if listen == "" {
 		listen = "0.0.0.0"
@@ -363,6 +376,9 @@ func renderInbound(ib proto.InboundSpec) (map[string]any, error) {
 	if len(ib.StreamSettings) > 0 {
 		var stream map[string]any
 		if err := json.Unmarshal(ib.StreamSettings, &stream); err == nil && len(stream) > 0 {
+			if err := resolveManagedCertificate(stream, managedCertDir); err != nil {
+				return nil, err
+			}
 			out["streamSettings"] = stream
 		}
 	}
@@ -379,4 +395,30 @@ func renderInbound(ib proto.InboundSpec) (map[string]any, error) {
 	}
 
 	return out, nil
+}
+
+func resolveManagedCertificate(stream map[string]any, certDir string) error {
+	tlsSettings, _ := stream["tlsSettings"].(map[string]any)
+	if tlsSettings == nil {
+		return nil
+	}
+	id, _ := tlsSettings["managedCertificateId"].(string)
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	if !managedCertificateIDRE.MatchString(id) || certDir == "" {
+		return fmt.Errorf("invalid or unavailable managed certificate %q", id)
+	}
+	certPath := filepath.Join(certDir, id, "fullchain.pem")
+	keyPath := filepath.Join(certDir, id, "privkey.pem")
+	if _, err := os.Stat(certPath); err != nil {
+		return fmt.Errorf("managed certificate %q is missing on this node", id)
+	}
+	if _, err := os.Stat(keyPath); err != nil {
+		return fmt.Errorf("managed certificate private key %q is missing on this node", id)
+	}
+	delete(tlsSettings, "managedCertificateId")
+	tlsSettings["certificates"] = []any{map[string]any{"certificateFile": certPath, "keyFile": keyPath}}
+	return nil
 }

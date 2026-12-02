@@ -27,19 +27,21 @@ import (
 const maxSelfUpdateBytes = 128 << 20
 
 type SelfUpdateConfig struct {
-	MasterClient *http.Client
-	OnRestart    func()
-	ExecPath     string
-	BinaryURL    string
+	MasterClient   *http.Client
+	OnRestart      func()
+	ExecPath       string
+	BinaryURL      string
+	CertificateDir string
 }
 
 type Server struct {
-	cores      *core.Manager
-	portHops   *portHopManager
-	onChanged  func()
-	selfUpdate SelfUpdateConfig
-	updateMu   sync.Mutex
-	updating   bool
+	cores         *core.Manager
+	portHops      *portHopManager
+	onChanged     func()
+	selfUpdate    SelfUpdateConfig
+	updateMu      sync.Mutex
+	certificateMu sync.Mutex
+	updating      bool
 }
 
 func NewServer(cores *core.Manager, onChanged func(), selfUpdate ...SelfUpdateConfig) *Server {
@@ -61,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/state/apply", s.handleApplyState)
 	mux.HandleFunc("GET /v1/cores/logs", s.handleCoreLogs)
 	mux.HandleFunc("POST /v1/agent/update", s.handleSelfUpdate)
+	mux.HandleFunc("PUT /v1/certificates/{id}", s.handleDeployCertificate)
 	return mux
 }
 

@@ -543,11 +543,12 @@ func (d *Driver) Restart(_ context.Context) error {
 
 func (d *Driver) renderOptsLocked() RenderOptions {
 	return RenderOptions{
-		APIPort:     d.apiPort,
-		UseV2RayAPI: d.hasV2RayAPI,
-		UseClashAPI: !d.hasV2RayAPI && d.hasClashAPI,
-		ClashSecret: d.clashSecret,
-		CertDir:     d.certDir(),
+		APIPort:        d.apiPort,
+		UseV2RayAPI:    d.hasV2RayAPI,
+		UseClashAPI:    !d.hasV2RayAPI && d.hasClashAPI,
+		ClashSecret:    d.clashSecret,
+		CertDir:        d.certDir(),
+		ManagedCertDir: filepath.Join(filepath.Dir(filepath.Dir(d.baseDir)), "certificates"),
 	}
 }
 
@@ -717,7 +718,7 @@ func safeCredentialRollbackForSpec(old []byte, spec proto.DesiredCoreSpec) bool 
 		if skipInbound(ib) {
 			continue
 		}
-		entries, err := renderInbound(ib, "")
+		entries, err := renderInbound(ib, "", "")
 		if err != nil {
 			return false
 		}
