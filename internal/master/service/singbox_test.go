@@ -51,6 +51,33 @@ func TestSingboxReleaseCatalogAndAssetDigest(t *testing.T) {
 	}
 }
 
+func TestSingboxCatalogsUseSeparateSources(t *testing.T) {
+	s := NewCoreService(nil, nil)
+	s.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != singboxReleasesAPI {
+			t.Fatalf("unexpected default source: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[{"tag_name":"v1.13.0"}]`)), Header: make(http.Header)}, nil
+	})}
+	s.officialSingbox.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://api.github.com/repos/SagerNet/sing-box/releases" {
+			t.Fatalf("unexpected official source: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[{"tag_name":"v1.14.0"}]`)), Header: make(http.Header)}, nil
+	})}
+	defaultVersions, err := s.ListAvailableVersions(context.Background(), proto.CoreSingbox, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	officialVersions, err := s.ListOfficialSingboxVersions(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultVersions[0] != "v1.13.0" || officialVersions[0] != "v1.14.0" {
+		t.Fatalf("unexpected catalogs: %v, %v", defaultVersions, officialVersions)
+	}
+}
+
 func TestSingboxInboundValidation(t *testing.T) {
 	validCases := []InboundInput{
 		{NodeID: 1, CoreType: proto.CoreSingbox, Protocol: proto.ProtocolHysteria2, Port: 443, StreamSettings: json.RawMessage(`{"network":"udp","security":"tls"}`)},

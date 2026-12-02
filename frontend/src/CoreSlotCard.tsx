@@ -54,21 +54,24 @@ export default function CoreSlotCard({
   const [customRepository, setCustomRepository] = useState('');
   const [customAsset, setCustomAsset] = useState('');
   const [customSHA256, setCustomSHA256] = useState('');
+  const [singboxSource, setSingboxSource] = useState<'default' | 'official' | 'custom'>('default');
+  const versionsURL = `/api/cores/${encodeURIComponent(slot.coreType)}/versions${slot.coreType === 'sing-box' && singboxSource === 'official' ? '?source=official' : ''}`;
 
   const {
     data: versions = [],
     isFetching: loadingVers,
+    isError: versionsError,
   } = useQuery({
-    queryKey: ['core-versions', slot.coreType],
-    queryFn: () => apiRequest<string[]>(`/api/cores/${encodeURIComponent(slot.coreType)}/versions`),
+    queryKey: ['core-versions', slot.coreType, singboxSource],
+    queryFn: () => apiRequest<string[]>(versionsURL),
     staleTime: 300_000,
     retry: 1,
   });
 
   const refreshVersions = async () => {
     try {
-      const fresh = await apiRequest<string[]>(`/api/cores/${encodeURIComponent(slot.coreType)}/versions?refresh=1`);
-      qc.setQueryData(['core-versions', slot.coreType], fresh);
+      const fresh = await apiRequest<string[]>(`${versionsURL}${versionsURL.includes('?') ? '&' : '?'}refresh=1`);
+      qc.setQueryData(['core-versions', slot.coreType, singboxSource], fresh);
       message.success(`${meta.name} 版本列表已刷新`);
     } catch (e) {
       message.error(e instanceof Error ? e.message : `刷新 ${meta.name} 版本失败`);
@@ -82,11 +85,11 @@ export default function CoreSlotCard({
         body: JSON.stringify({
           coreType: slot.coreType,
           version: values.version,
-          ...(slot.coreType === 'sing-box' && customRepository.trim()
+          ...(slot.coreType === 'sing-box' && (singboxSource === 'official' || (singboxSource === 'custom' && customRepository.trim()))
             ? {
-                customRepository: customRepository.trim(),
-                ...(customAsset.trim() ? { customAsset: customAsset.trim() } : {}),
-                ...(customSHA256.trim() ? { customSha256: customSHA256.trim() } : {}),
+                customRepository: singboxSource === 'official' ? 'SagerNet/sing-box' : customRepository.trim(),
+                ...(singboxSource === 'custom' && customAsset.trim() ? { customAsset: customAsset.trim() } : {}),
+                ...(singboxSource === 'custom' && customSHA256.trim() ? { customSha256: customSHA256.trim() } : {}),
               }
             : {}),
         }),
@@ -207,13 +210,17 @@ export default function CoreSlotCard({
 
         {slot.coreType === 'sing-box' && (
           <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              自定义 GitHub 仓库可用于带 with_v2ray_api 的构建。发布包由 Master 校验后经 Yamux 下发。
-            </Typography.Text>
-            <Space wrap style={{ width: '100%' }}>
+            <Select value={singboxSource} onChange={(value) => { setSingboxSource(value); setSelectedVer(''); }} options={[
+              { value: 'default', label: '默认源（支持用户流量统计）' },
+              { value: 'official', label: '官方源' },
+              { value: 'custom', label: '自定义 GitHub 仓库' },
+            ]} />
+            {singboxSource === 'official' && <Alert type="warning" showIcon title="官方版仅能粗略统计入站流量，无法按用户准确计量或执行流量配额" />}
+            {singboxSource !== 'custom' && versionsError && <Alert type="warning" showIcon title="无法获取所选安装源的版本列表" description="请检查该仓库是否已发布二进制包，或选择其他安装源。" />}
+            {singboxSource === 'custom' && <Space wrap style={{ width: '100%' }}>
               <Input
                 style={{ minWidth: 220, flex: 1 }}
-                placeholder="仓库 owner/repo，默认官方仓库"
+                placeholder="仓库 owner/repo"
                 value={customRepository}
                 onChange={(event) => setCustomRepository(event.target.value)}
               />
@@ -229,27 +236,32 @@ export default function CoreSlotCard({
                 value={customSHA256}
                 onChange={(event) => setCustomSHA256(event.target.value)}
               />
-            </Space>
+            </Space>}
           </Space>
         )}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <Space size={8} wrap style={{ flex: 1, minWidth: 230 }}>
-            <Select
+            {slot.coreType === 'sing-box' && singboxSource === 'custom' ? <Input
+              style={{ minWidth: 200, flex: 1 }}
+              placeholder="输入仓库的版本标签"
+              value={selectedVer}
+              onChange={(event) => setSelectedVer(event.target.value)}
+            /> : <Select
               style={{ minWidth: 200, flex: 1 }}
               loading={loadingVers}
               placeholder={`选择 ${meta.name} 版本 (默认最新)`}
               value={targetVersion || undefined}
               onChange={setSelectedVer}
               options={versions.map((v) => ({ label: v, value: v }))}
-            />
+            />}
             <Tooltip title={`刷新 ${meta.name} 版本目录`}>
               <Button icon={<SyncOutlined spin={loadingVers} />} onClick={refreshVersions} />
             </Tooltip>
             <Button
               type="primary"
               icon={<CloudDownloadOutlined />}
-              disabled={!nodeOnline || slot.state === 'installing'}
+              disabled={!nodeOnline || slot.state === 'installing' || (slot.coreType === 'sing-box' && singboxSource === 'custom' && (!customRepository.trim() || !selectedVer.trim()))}
               loading={installMutation.isPending}
               onClick={() => installMutation.mutate({ version: targetVersion || 'latest' })}
             >

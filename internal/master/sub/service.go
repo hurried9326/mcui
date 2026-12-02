@@ -43,7 +43,7 @@ type SubscriptionBundle struct {
 	SingboxItems []map[string]any `json:"-"`
 }
 
-func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
+func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionBundle, error) {
 	var cl model.Client
 	if err := s.db.Where("sub_id = ?", strings.TrimSpace(subID)).First(&cl).Error; err != nil {
 		return nil, err
@@ -89,6 +89,13 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		nodeMap[n.ID] = n
 	}
 
+	remarkCounts := make(map[string]int)
+	for _, ib := range inbounds {
+		if _, ok := nodeMap[ib.NodeID]; ok {
+			remarkCounts[ib.Remark]++
+		}
+	}
+	usedNames := map[string]bool{"proxy": true, "auto": true, "direct": true}
 	for _, ib := range inbounds {
 		node, ok := nodeMap[ib.NodeID]
 		if !ok {
@@ -110,6 +117,15 @@ func (s *Service) BuildBySubID(subID string) (*SubscriptionBundle, error) {
 		if family == "ipv6" {
 			remark = fmt.Sprintf("[IPv6] %s-%s-%s", node.Name, ib.Remark, cl.Email)
 		}
+		if len(appendNode) > 0 && appendNode[0] && remarkCounts[ib.Remark] > 1 {
+			remark += " - " + node.Name
+		}
+		base := remark
+		for suffix := 0; usedNames[remark] || usedNames[remark+" (ShadowTLS)"]; suffix++ {
+			remark = fmt.Sprintf("%s [%d-%d]", base, ib.ID, suffix)
+		}
+		usedNames[remark] = true
+		usedNames[remark+" (ShadowTLS)"] = true
 		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
 			clashCfg := buildClashConfig(ib, cl, host, flow, remark)
 			bundle.Links = append(bundle.Links, uri)

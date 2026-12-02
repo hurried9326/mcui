@@ -100,7 +100,7 @@ sing-box 提供出站、路由规则、默认目标的可视化管理。端点�
 
 ### sing-box 协议参数
 
-- **最低版本要求**：`sing-box >= 1.12.0`（推荐 `1.13+` / `1.14+`），Master 在拉取 `SagerNet/sing-box` Releases 时自动过滤低版本并基于 GitHub Release Asset `digest`（`sha256`）完成校验。
+- **最低版本要求**：`sing-box >= 1.12.0`（推荐 `1.13+` / `1.14+`）。默认从 `hurried9326/singbox_v2ray_api` 获取版本与安装包，包名为 `sing-box-<版本>-linux-<架构>.tar.gz`。可选 `SagerNet/sing-box` 官方源或自定义仓库。Master 使用 GitHub Release Asset 的 SHA-256 校验安装包。
 - **支持协议与特性**：
   - **Hysteria 2 (`hysteria2`)**：支持多用户 `users`、`up_mbps` / `down_mbps`（留空则由内核默认 BBR 控制）、`ignore_client_bandwidth`、Salamander 混淆（`obfs`）与可选 `hopPorts`（订阅链接与 Clash 配置自动附带 `mport` / `ports`）。可在入站中打开 Agent 防火墙托管，Linux Agent 会用 nftables 或 iptables 将端口段转发到监听端口，关闭或删除托管后清理 MCUI 规则链。
   - **TUIC v5 (`tuic`)**：支持多用户 `UUID + Password`、拥塞控制（`bbr` / `cubic` / `new_reno`）、`zero_rtt_handshake`、心跳间隔与 `udp_relay_mode`（`native` / `quic`）。
@@ -118,7 +118,7 @@ sing-box 提供出站、路由规则、默认目标的可视化管理。端点�
   - 安装或启动时，Agent 通过 `sing-box version` 检测编译标签 `Tags:`：
     - 若包含 `with_v2ray_api`，自动启用 `experimental.v2ray_api` 并通过 HTTP/2 gRPC `StatsService/QueryStats`（`reset=true`）拉取精确的每用户（`UserTraffic`）与每入站（`InboundTraffic`）流量增量；
     - 官方 `SagerNet/sing-box` 预编译二进制默认仅包含 `with_clash_api`（不含 `with_v2ray_api`），此时 Agent 自动切换至 `experimental.clash_api`（通过 WebSocket + HTTP `/connections` 追踪各入站连接增量），避免在官方发行版下触发 `sing-box check` 失败。
-- **自定义 sing-box 发行包**：节点内核卡片可填写 GitHub `owner/repository`、压缩包文件名和 SHA-256。Master 从该仓库的对应 Release 获取压缩包，在 Master 侧校验 SHA-256，再经在线 Agent 的 Yamux 隧道传输。节点无需访问 GitHub。省略自定义仓库时使用官方发布源。自定义包需包含名为 `sing-box` 的可执行文件，且版本不低于 `1.12.0`；GitHub Release 未提供 `digest` 时需手动填写 64 位 SHA-256。安装状态会显示内核是否含 `with_v2ray_api`。
+- **自定义 sing-box 发行包**：节点内核卡片可填写 GitHub `owner/repository`、压缩包文件名和 SHA-256。Master 校验压缩包后经 Yamux 隧道传输。包需包含名为 `sing-box` 的可执行文件，且版本不低于 `1.12.0`；GitHub Release 未提供 `digest` 时需手动填写 64 位 SHA-256。官方版通过连接快照粗略统计入站流量，短连接和采样间关闭的连接可能漏计，无法按用户统计或执行流量配额。
 - **节点级 sing-box 配置**：侧边栏的 **sing-box 路由** 独立管理 `endpoints`、`outbounds`、`route`、`dns` 和 `rule_set`。规则集在编辑器中单独填写，保存时合并进 `route.rule_set`。默认路由识别并拒绝 BT 流量和私有目标 IP，其他流量交给 `direct`。WARP WireGuard endpoint、链式出站、远程 SRS URL 等由 sing-box 原生配置支持。保存后 Agent 使用该节点当前内核执行 `sing-box check`，校验成功再应用。
 
 ---
@@ -295,7 +295,9 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 - 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。
 - 登录按可信客户端来源 IP 与 `(IP + 用户名)` 分别限制每分钟最多 10 次失败尝试（登录成功立即清零对应计数，反代场景下需确保直连代理位于 `-trusted-proxies` / `MCUI_TRUSTED_PROXIES` 内并由代理传入真实客户端 IP）；不存在的用户名同样执行 bcrypt 比对。
 - REST 内核安装只接受官方版本选择（严格校验语义版本号格式，拒绝路径穿越字符），并拒绝外部覆盖 `archiveUrl` 或 `sha256`；所有内核安装都必须校验 SHA-256，Xray 与 Mita 下载上限均为 256 MiB。
-- **内核版本目录**：Master 对 Xray、sing-box 和 Mita 统一请求官方 GitHub Releases 的第一页（GitHub 默认每页最多 30 条，包含预发布版本），只展示其中符合条件的稳定版本；sing-box 还要求版本 `>= v1.12.0`。列表响应上限为 32 MiB，超出时返回明确错误。成功结果在内存中缓存 15 分钟；普通查询在缓存过期且上游获取失败时使用上次成功的列表并记录日志，手动刷新则直接报告失败。重启 Master 后缓存清空，首次请求仍依赖 GitHub 可用。
+- **内核版本目录**：Master 请求所选安装源的 GitHub Releases 第一页，只展示符合条件的稳定版本；sing-box 还要求版本 `>= v1.12.0`。列表响应上限为 32 MiB，成功结果在内存中缓存 15 分钟；普通查询在缓存过期且上游获取失败时使用上次成功的列表，手动刷新直接报告失败。重启 Master 后缓存清空。
+
+- **订阅重名入站**：客户端订阅详情可选择给重名入站添加节点名后缀。对应订阅地址带 `node_suffix=1`，各订阅格式均支持；名称仍冲突时追加入站 ID，确保配置中的名称唯一。
 - 登出时服务端同步递增 `SessionEpoch` 吊销当前会话；`/sub/{subId}` 与 `/install-agent.sh` 响应均禁止缓存。
 - 客户到期每 10 秒扫描一次，停用到期客户并标记关联节点待同步，无需依赖客户流量上报。管理员停止内核后，普通遥测不会将其自动启动；后续配置变更或节点重连仍按期望配置对账。
 - 安装脚本响应禁止缓存，Host 必须为合法主机名/IP 与可选端口。`--master` 仅接受 HTTP(S) 源地址（不含路径、查询或凭据），注册令牌须为 40 位十六进制，避免写入非法 JSON。

@@ -127,4 +127,21 @@ func TestBuildBySubID_IncludesNodeMetadata(t *testing.T) {
 			t.Fatalf("second ClashConfig missing %q:\n%s", want, bundle.LinkItems[1].ClashConfig)
 		}
 	}
+	if err := gdb.Model(&ibB).Updates(map[string]any{"remark": ibA.Remark, "connect_ip_family": "ipv4"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, withNode := range []bool{false, true} {
+		bundle, err := svc.BuildBySubID("sub-alice", withNode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, _ := url.Parse(bundle.Links[0])
+		second, _ := url.Parse(bundle.Links[1])
+		if first.Fragment == second.Fragment {
+			t.Fatal("duplicate subscription names")
+		}
+		if withNode && (!strings.Contains(first.Fragment, nodeA.Name) || !strings.Contains(second.Fragment, nodeB.Name)) {
+			t.Fatalf("missing node suffix: %q, %q", first.Fragment, second.Fragment)
+		}
+	}
 }

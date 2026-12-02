@@ -29,7 +29,9 @@ const mitaReleasesAPI = "https://api.github.com/repos/enfein/mieru/releases"
 
 const xrayReleasesAPI = "https://api.github.com/repos/XTLS/Xray-core/releases"
 
-const singboxReleasesAPI = "https://api.github.com/repos/SagerNet/sing-box/releases"
+const singboxDefaultRepository = "hurried9326/singbox_v2ray_api"
+const singboxOfficialRepository = "SagerNet/sing-box"
+const singboxReleasesAPI = "https://api.github.com/repos/hurried9326/singbox_v2ray_api/releases"
 
 const singboxMinVersion = "v1.12.0"
 
@@ -56,6 +58,7 @@ type CoreService struct {
 	singboxAssets     map[string]map[string]githubReleaseAsset
 	archiveURLForTest string
 	sha256ForTest     string
+	officialSingbox   *CoreService
 }
 
 func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
@@ -66,9 +69,14 @@ func NewCoreService(gdb *gorm.DB, tunnels *tunnel.Manager) *CoreService {
 		releasesURL:      xrayReleasesAPI,
 		mitaURL:          mitaReleasesAPI,
 		singboxURL:       singboxReleasesAPI,
-		singboxTagURLFmt: "https://api.github.com/repos/SagerNet/sing-box/releases/tags/%s",
+		singboxTagURLFmt: "https://api.github.com/repos/hurried9326/singbox_v2ray_api/releases/tags/%s",
 		singboxAssets:    make(map[string]map[string]githubReleaseAsset),
+		officialSingbox:  &CoreService{httpClient: &http.Client{Timeout: 20 * time.Second}, singboxURL: "https://api.github.com/repos/SagerNet/sing-box/releases", singboxTagURLFmt: "https://api.github.com/repos/SagerNet/sing-box/releases/tags/%s", singboxAssets: make(map[string]map[string]githubReleaseAsset)},
 	}
+}
+
+func (s *CoreService) ListOfficialSingboxVersions(ctx context.Context, forceRefresh bool) ([]string, error) {
+	return s.officialSingbox.ListAvailableVersions(ctx, proto.CoreSingbox, forceRefresh)
 }
 
 func (s *CoreService) SetReleasesURLForTest(url string) {
@@ -483,7 +491,13 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	}
 
 	if version == "" || version == "latest" {
-		vers, err := s.ListAvailableVersions(ctx, in.CoreType, false)
+		var vers []string
+		var err error
+		if in.CoreType == proto.CoreSingbox && strings.EqualFold(strings.TrimSpace(in.CustomRepository), singboxOfficialRepository) {
+			vers, err = s.ListOfficialSingboxVersions(ctx, false)
+		} else {
+			vers, err = s.ListAvailableVersions(ctx, in.CoreType, false)
+		}
 		if err != nil {
 			return proto.CoreStatus{}, err
 		}
@@ -525,7 +539,7 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			}
 			repository := strings.TrimSpace(in.CustomRepository)
 			if repository == "" {
-				repository = "SagerNet/sing-box"
+				repository = singboxDefaultRepository
 			}
 			if !githubRepositoryPattern.MatchString(repository) || strings.Contains(repository, "..") {
 				return proto.CoreStatus{}, errors.New("custom repository must be a GitHub owner/repository")
@@ -537,7 +551,7 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 				return proto.CoreStatus{}, errors.New("sing-box asset must be a .tar.gz filename")
 			}
 			var asset githubReleaseAsset
-			if repository == "SagerNet/sing-box" {
+			if strings.EqualFold(repository, singboxDefaultRepository) {
 				asset, err = s.resolveSingboxAsset(ctx, version, assetName)
 			} else {
 				asset, err = s.resolveSingboxAssetFromRepository(ctx, repository, version, assetName)
@@ -547,7 +561,7 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			}
 			archiveURL = strings.TrimSpace(asset.BrowserDownloadURL)
 			if archiveURL == "" {
-				archiveURL = fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/%s", version, assetName)
+				archiveURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repository, version, assetName)
 			}
 			digest := strings.TrimSpace(in.CustomSHA256)
 			if digest == "" {

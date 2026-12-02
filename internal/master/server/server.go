@@ -713,7 +713,13 @@ func (s *Server) handleUpdateNodeSingboxConfig(w http.ResponseWriter, r *http.Re
 func (s *Server) handleListCoreVersions(w http.ResponseWriter, r *http.Request, _ *model.User) {
 	ct := proto.CoreType(r.PathValue("coreType"))
 	refresh := r.URL.Query().Get("refresh") == "1"
-	vers, err := s.coreSvc.ListAvailableVersions(r.Context(), ct, refresh)
+	var vers []string
+	var err error
+	if ct == proto.CoreSingbox && r.URL.Query().Get("source") == "official" {
+		vers, err = s.coreSvc.ListOfficialSingboxVersions(r.Context(), refresh)
+	} else {
+		vers, err = s.coreSvc.ListAvailableVersions(r.Context(), ct, refresh)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
@@ -1023,7 +1029,7 @@ func (s *Server) handleGetClientLinks(w http.ResponseWriter, r *http.Request, _ 
 
 func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 	subID := r.PathValue("subId")
-	bundle, err := s.subSvc.BuildBySubID(subID)
+	bundle, err := s.subSvc.BuildBySubID(subID, r.URL.Query().Get("node_suffix") == "1")
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -78,6 +78,7 @@ export default function ClientsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClientItem | null>(null);
   const [subModal, setSubModal] = useState<SubscriptionBundle | null>(null);
+  const [appendNodeSuffix, setAppendNodeSuffix] = useState(false);
   const [nodeFormats, setNodeFormats] = useState<Record<string, 'link' | 'clash'>>({});
   const [form] = Form.useForm<ClientFormValues>();
 
@@ -559,14 +560,15 @@ export default function ClientsPage() {
       >
         {subModal && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+            <Space><Switch checked={appendNodeSuffix} onChange={setAppendNodeSuffix} />重名入站添加节点名后缀</Space>
             <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid var(--mcui-border)' }}>
-                <QRCodeSVG value={subscriptionURL(subModal.client.subId)} size={136} />
+                <QRCodeSVG value={`${subscriptionURL(subModal.client.subId)}${appendNodeSuffix ? '?node_suffix=1' : ''}`} size={136} />
               </div>
               <div style={{ flex: 1, minWidth: 240 }}>
                 <Typography.Text strong>聚合订阅地址 (自适应全部已绑节点):</Typography.Text>
                 <div className="code-box mono" style={{ marginTop: 6, marginBottom: 8 }}>
-                  {subscriptionURL(subModal.client.subId)}
+                  {subscriptionURL(subModal.client.subId)}{appendNodeSuffix ? '?node_suffix=1' : ''}
                 </div>
                 <Space size={8} wrap>
                   <Button
@@ -575,7 +577,7 @@ export default function ClientsPage() {
                     icon={<CopyOutlined />}
                     onClick={async () => {
                       try {
-                        await copyToClipboard(subscriptionURL(subModal.client.subId));
+                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}${appendNodeSuffix ? '?node_suffix=1' : ''}`);
                         message.success('订阅链接已复制');
                       } catch (e) {
                         message.error(e instanceof Error ? e.message : '复制失败');
@@ -589,7 +591,7 @@ export default function ClientsPage() {
                     icon={<CopyOutlined />}
                     onClick={async () => {
                       try {
-                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=clash`);
+                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=clash${appendNodeSuffix ? '&node_suffix=1' : ''}`);
                         message.success('Clash (Mihomo) 订阅地址已复制');
                       } catch (e) {
                         message.error(e instanceof Error ? e.message : '复制失败');
@@ -603,7 +605,7 @@ export default function ClientsPage() {
                     icon={<CopyOutlined />}
                     onClick={async () => {
                       try {
-                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=singbox`);
+                        await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=singbox${appendNodeSuffix ? '&node_suffix=1' : ''}`);
                         message.success('sing-box 订阅地址已复制');
                       } catch (e) {
                         message.error(e instanceof Error ? e.message : '复制失败');
