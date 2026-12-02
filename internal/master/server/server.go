@@ -266,6 +266,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/nodes/{id}/xray-config", s.requireAdmin(s.handleResetNodeXrayConfig))
 	mux.HandleFunc("GET /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleGetNodeSingboxConfig))
 	mux.HandleFunc("PUT /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleUpdateNodeSingboxConfig))
+	mux.HandleFunc("DELETE /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleResetNodeSingboxConfig))
 
 	mux.HandleFunc("GET /api/cores/{coreType}/versions", s.requireAdmin(s.handleListCoreVersions))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/install", s.requireAdmin(s.handleInstallNodeCore))
@@ -703,6 +704,19 @@ func (s *Server) handleUpdateNodeSingboxConfig(w http.ResponseWriter, r *http.Re
 		return
 	}
 	cfg, err := s.singboxCfgSvc.UpdateNodeConfig(r.Context(), id, in)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleResetNodeSingboxConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	cfg, err := s.singboxCfgSvc.ResetNodeConfig(r.Context(), id)
 	if err != nil {
 		writeGormErr(w, err)
 		return

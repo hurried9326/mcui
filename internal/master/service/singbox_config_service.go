@@ -97,6 +97,23 @@ func (s *SingboxConfigService) UpdateNodeConfig(ctx context.Context, nodeID uint
 	}, nil
 }
 
+func (s *SingboxConfigService) ResetNodeConfig(ctx context.Context, nodeID uint) (*SingboxConfigView, error) {
+	var node model.Node
+	if err := s.db.Select("id", "name").First(&node, nodeID).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.Where("node_id = ?", nodeID).Delete(&model.NodeSingboxConfig{}).Error; err != nil {
+		return nil, err
+	}
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{nodeID})
+	cfg := defaultSingboxConfig()
+	return &SingboxConfigView{
+		NodeID: node.ID, NodeName: node.Name, IsDefault: true,
+		Endpoints: cfg.Endpoints, Outbounds: cfg.Outbounds, Route: cfg.Route, DNS: cfg.DNS, RuleSet: cfg.RuleSet,
+		SyncStatus: syncResult.SyncStatus, SyncErrors: syncResult.SyncErrors,
+	}, nil
+}
+
 type normalizedSingboxConfig struct {
 	Endpoints string
 	Outbounds string

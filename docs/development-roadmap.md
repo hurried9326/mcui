@@ -78,8 +78,7 @@ flowchart TD
     - **概览仪表盘**（`/overview`）：动态汇总节点与多内核部署状态。
     - **节点与内核插槽管理**（`/nodes`、`/nodes/:id`）：搜索与在线状态过滤、详情抽屉 URL 同步，基于节点上报插槽列表动态渲染 `CoreSlotCard`（支持多内核独立版本目录查询/刷新、安装、启停、重启、日志查看、Xray 路由跳转与卸载）。
     - **入站管理**（`/inbounds`）：支持按节点与内核类型筛选（同步 `?node=`、`?core=` 参数）；新建/编辑入站采用「节点 → 已装内核 → 协议与传输」级联编排，基于 `cores.ts` 内核能力注册表动态切换字段，并提供「可视化表单 / JSON 配置」双模式以平滑适配后续接入的新内核。
-    - **Xray 路由与出站**（`/routing`）：按节点管理 Xray `outbounds`（支持添加出站弹窗内分享链接秒转表单/JSON、批量 Base64 订阅导入、面板节点导入、Hysteria2/WireGuard/Multi-hop `dialerProxy`）、`RoutingBasic` 基础分流与规则启停、`Balancers`（含自动 `_bl_` 回环与 `Observatory`/`BurstObservatory` 联动）、`DNS` / `FakeDNS` 与多分区高级 JSON 编排。
-    - **sing-box 节点路由**（`/routing?core=sing-box`）：在统一入口管理 `endpoints`、`outbounds`、`route`、`dns` 与远程 SRS 规则集；默认拒绝 BT 与私有目标 IP。
+    - **多内核路由与出站**（`/routing`）：统一采用「先选节点 → 再选内核」级联编排。Xray 支持 `outbounds`（分享链接秒转表单/JSON、批量 Base64 订阅导入、面板节点导入、Hysteria2/WireGuard/Multi-hop `dialerProxy`）、`RoutingBasic` 基础分流与规则启停、`Balancers`（含自动 `_bl_` 回环与 `Observatory`/`BurstObservatory` 联动）、`DNS`/`FakeDNS` 与多分区高级 JSON 编排；sing-box（`?core=sing-box`）已同步对齐 4 标签页编排，支持分享链接解析/批量及跨节点导入、`detour` 链式代理、`endpoints`、路由预设与 SRS 规则集可视化、`urltest`/`selector` 出站组测速、DNS 预设、分区高级 JSON 及一键恢复默认（`DELETE /api/nodes/{id}/singbox-config`）。
     - **证书管理**（`/certificates`）：Let’s Encrypt HTTP-01 / Cloudflare DNS-01 申请、自动续期、节点选择与 Yamux 下发；Xray / sing-box TLS 入站引用托管证书 ID。
     - **全局客户与多节点入站绑定**（`/clients`）：支持跨节点、跨内核入站分组搜索与标签展示，单节点直连链接弹窗同步标识所属节点与内核，并支持按节点切换「分享链接 / Clash 配置」展示与复制。
     - **系统设置**（`/settings`）：面板外观与主题切换（明暗模式、经典扁平 / 精致微立体、配色方案）、Agent 更新检测配置、管理员凭据修改与会话吊销。

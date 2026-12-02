@@ -1,33 +1,240 @@
-import { Card, Select, Space, Typography } from 'antd';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Button, Card, Empty, Select, Space, Spin, Tag, Typography } from 'antd';
+import { ClusterOutlined } from '@ant-design/icons';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { apiRequest, type CoreType, type NodeItem } from './api';
+import { getCoreDescriptor, getInstalledCores } from './cores';
 import XrayRoutingPage from './XrayRoutingPage';
 import SingboxRoutingPage from './SingboxRoutingPage';
 
-// Add Core editors here when their routing or outbound configuration is supported.
-const editors = {
-  xray: { label: 'Xray', component: XrayRoutingPage },
-  'sing-box': { label: 'sing-box', component: SingboxRoutingPage },
-};
+export type RoutingCoreType = 'xray' | 'sing-box';
+
+export interface RoutingEditorProps {
+  nodeId: number;
+  nodes: NodeItem[];
+  nodesLoading: boolean;
+  selectors: ReactNode;
+  onDirtyChange: (dirty: boolean) => void;
+}
+
+interface NodeSelectOption {
+  value: number;
+  label: string;
+  searchText: string;
+  online: boolean;
+  host?: string;
+  installedCores: CoreType[];
+}
+
+const SUPPORTED_CORES: RoutingCoreType[] = ['xray', 'sing-box'];
 
 export default function RoutingPage() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const core = params.get('core') === 'sing-box' ? 'sing-box' : 'xray';
-  const Editor = editors[core].component;
-  return (
-    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Card size="small">
-        <Space wrap>
-          <Typography.Text>代理内核</Typography.Text>
-          <Select value={core} style={{ minWidth: 180 }} options={Object.entries(editors).map(([value, editor]) => ({ value, label: editor.label }))}
-            onChange={(value) => {
-              if (!window.confirm('切换内核会关闭当前编辑页面，请确认已保存需要保留的修改。')) return;
-              const next = new URLSearchParams(params);
-              next.set('core', value);
-              setParams(next);
-            }} />
-        </Space>
+  const [dirty, setDirty] = useState(false);
+
+  const { data: nodes = [], isLoading: nodesLoading } = useQuery({
+    queryKey: ['nodes'],
+    queryFn: () => apiRequest<NodeItem[]>('/api/nodes'),
+  });
+
+  const requestedNodeId = useMemo(() => {
+    const raw = Number(params.get('node') || '0');
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }, [params]);
+
+  const selectedNodeId = useMemo(() => {
+    if (requestedNodeId > 0 && nodes.some((n) => n.id === requestedNodeId)) {
+      return requestedNodeId;
+    }
+    const preferredNode = nodes.find((n) =>
+      n.cores?.some((c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed),
+    );
+    return preferredNode?.id ?? nodes[0]?.id ?? 0;
+  }, [nodes, requestedNodeId]);
+
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId) ?? null,
+    [nodes, selectedNodeId],
+  );
+
+  const coreParam = params.get('core');
+  const selectedCore: RoutingCoreType = useMemo(() => {
+    if (coreParam === 'sing-box' || coreParam === 'xray') {
+      return coreParam;
+    }
+    const installed = selectedNode?.cores?.find(
+      (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
+    );
+    return installed?.coreType === 'sing-box' ? 'sing-box' : 'xray';
+  }, [coreParam, selectedNode]);
+
+  const handleSelectNode = (nextNodeId: number) => {
+    if (!nextNodeId || nextNodeId === selectedNodeId) return;
+    if (dirty && !window.confirm('当前配置有未保存的修改，确认切换节点？')) return;
+
+    const targetNode = nodes.find((n) => n.id === nextNodeId);
+    const hasCurrentCore = targetNode?.cores?.some(
+      (c) => c.coreType === selectedCore && c.installed,
+    );
+    let nextCore: RoutingCoreType = selectedCore;
+    if (!hasCurrentCore && targetNode) {
+      const fallback = targetNode.cores?.find(
+        (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
+      );
+      if (fallback && (fallback.coreType === 'xray' || fallback.coreType === 'sing-box')) {
+        nextCore = fallback.coreType;
+      }
+    }
+
+    setDirty(false);
+    const next = new URLSearchParams(params);
+    next.set('node', String(nextNodeId));
+    next.set('core', nextCore);
+    setParams(next);
+  };
+
+  const handleSelectCore = (nextCore: RoutingCoreType) => {
+    if (nextCore === selectedCore) return;
+    if (dirty && !window.confirm('当前配置有未保存的修改，确认切换内核？')) return;
+    setDirty(false);
+    const next = new URLSearchParams(params);
+    if (selectedNodeId > 0) next.set('node', String(selectedNodeId));
+    next.set('core', nextCore);
+    setParams(next);
+  };
+
+  const nodeOptions: NodeSelectOption[] = useMemo(
+    () =>
+      nodes.map((n) => ({
+        value: n.id,
+        label: n.name,
+        searchText: `${n.name} ${n.publicHost || ''} ${n.publicIpv4 || ''}`.toLowerCase(),
+        online: n.online,
+        host: n.publicHost || n.publicIpv4,
+        installedCores: getInstalledCores(n).map((c) => c.coreType),
+      })),
+    [nodes],
+  );
+
+  const coreOptions = useMemo(
+    () =>
+      SUPPORTED_CORES.map((ct) => {
+        const desc = getCoreDescriptor(ct);
+        const slot = selectedNode?.cores?.find((c) => c.coreType === ct);
+        return {
+          value: ct,
+          label: slot?.installed
+            ? `${desc.name} (${slot.installedVersion || '已安装'})`
+            : `${desc.name} (未安装)`,
+          installed: Boolean(slot?.installed),
+          version: slot?.installedVersion || '',
+          desc,
+        };
+      }),
+    [selectedNode],
+  );
+
+  const selectors = (
+    <>
+      <Select<number, NodeSelectOption>
+        showSearch
+        loading={nodesLoading}
+        value={selectedNodeId || undefined}
+        onChange={(v) => handleSelectNode(Number(v))}
+        suffixIcon={<ClusterOutlined />}
+        placeholder="选择目标节点"
+        style={{ minWidth: 220 }}
+        filterOption={(input, option) =>
+          (option?.searchText ?? '').includes(input.trim().toLowerCase())
+        }
+        options={nodeOptions}
+        optionRender={(opt) => {
+          const d = opt.data;
+          return (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <Space size={8} style={{ minWidth: 0 }}>
+                <span className={`mcui-dot ${d.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
+                <span style={{ fontWeight: 500 }}>{d.label}</span>
+              </Space>
+              <Space size={4}>
+                {d.installedCores.length > 0 ? (
+                  d.installedCores.map((ct) => {
+                    const desc = getCoreDescriptor(ct);
+                    return (
+                      <Tag key={ct} color={desc.tagColor} style={{ marginInlineEnd: 0 }}>
+                        {desc.name}
+                      </Tag>
+                    );
+                  })
+                ) : (
+                  <Tag style={{ marginInlineEnd: 0 }}>未装内核</Tag>
+                )}
+              </Space>
+            </div>
+          );
+        }}
+      />
+      <Select
+        value={selectedCore}
+        onChange={(v) => handleSelectCore(v as RoutingCoreType)}
+        style={{ minWidth: 170 }}
+        options={coreOptions}
+        optionRender={(opt) => {
+          const d = opt.data;
+          return (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <Typography.Text strong={d.installed}>{d.desc.name}</Typography.Text>
+              <Tag color={d.installed ? d.desc.tagColor : 'default'} style={{ marginInlineEnd: 0 }}>
+                {d.installed ? d.version || '已安装' : '未安装'}
+              </Tag>
+            </div>
+          );
+        }}
+      />
+    </>
+  );
+
+  if (nodesLoading && nodes.length === 0) {
+    return (
+      <Card className="mcui-card">
+        <div style={{ textAlign: 'center', padding: 48 }}>
+          <Spin />
+        </div>
       </Card>
-      <Editor key={core} />
-    </Space>
+    );
+  }
+
+  if (!nodesLoading && nodes.length === 0) {
+    return (
+      <Card className="mcui-card">
+        <Empty description="暂无纳管节点，请先前往节点管理添加服务器">
+          <Button type="primary" onClick={() => navigate('/nodes')}>
+            前往节点管理
+          </Button>
+        </Empty>
+      </Card>
+    );
+  }
+
+  return selectedCore === 'sing-box' ? (
+    <SingboxRoutingPage
+      key={`sing-box-${selectedNodeId}`}
+      nodeId={selectedNodeId}
+      nodes={nodes}
+      nodesLoading={nodesLoading}
+      selectors={selectors}
+      onDirtyChange={setDirty}
+    />
+  ) : (
+    <XrayRoutingPage
+      key={`xray-${selectedNodeId}`}
+      nodeId={selectedNodeId}
+      nodes={nodes}
+      nodesLoading={nodesLoading}
+      selectors={selectors}
+      onDirtyChange={setDirty}
+    />
   );
 }

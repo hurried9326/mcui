@@ -38,19 +38,18 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   apiRequest,
   copyToClipboard,
   type ClientItem,
   type ConfigSyncResult,
   type InboundItem,
-  type NodeItem,
   type NodeXrayConfigView,
   type ShareLinkItem,
   type SubscriptionBundle,
   type XrayOutbound,
 } from './api';
+import type { RoutingEditorProps } from './RoutingPage';
 import BalancersSection from './xray/BalancersSection';
 import DnsSection from './xray/DnsSection';
 import { makeUniqueTag, summarizeOutbound } from './xray/outboundAdapter';
@@ -75,15 +74,6 @@ type JsonSectionKey =
   | 'observatory'
   | 'burstObservatory'
   | 'reverse';
-
-interface NodeRoutingOption {
-  value: number;
-  label: string;
-  searchText: string;
-  online: boolean;
-  xrayInstalled: boolean;
-  xrayVersion: string;
-}
 
 const JSON_SECTION_OPTIONS: { value: JsonSectionKey; label: string }[] = [
   { value: 'all', label: '完整配置模板 (Template)' },
@@ -216,10 +206,13 @@ function applySectionJson(
   return next;
 }
 
-export default function XrayRoutingPage() {
+export default function XrayRoutingPage({
+  nodeId: selectedNodeId,
+  nodes,
+  selectors,
+  onDirtyChange,
+}: RoutingEditorProps) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
 
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const [activeTab, setActiveTab] = useState<'outbounds' | 'routing' | 'balancers' | 'dns'>(
@@ -230,6 +223,10 @@ export default function XrayRoutingPage() {
     routing: { domainStrategy: 'AsIs', rules: [] },
   });
   const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   // Advanced JSON view state
   const [jsonSection, setJsonSection] = useState<JsonSectionKey>('all');
@@ -257,11 +254,6 @@ export default function XrayRoutingPage() {
   );
   const [selectedLinkKeys, setSelectedLinkKeys] = useState<string[]>([]);
 
-  const { data: nodes = [], isLoading: nodesLoading } = useQuery({
-    queryKey: ['nodes'],
-    queryFn: () => apiRequest<NodeItem[]>('/api/nodes'),
-  });
-
   const { data: inbounds = [] } = useQuery({
     queryKey: ['inbounds'],
     queryFn: () => apiRequest<InboundItem[]>('/api/inbounds'),
@@ -271,19 +263,6 @@ export default function XrayRoutingPage() {
     queryKey: ['clients'],
     queryFn: () => apiRequest<ClientItem[]>('/api/clients'),
   });
-
-  const requestedNodeId = useMemo(() => {
-    const raw = Number(searchParams.get('node') || '0');
-    return Number.isInteger(raw) && raw > 0 ? raw : 0;
-  }, [searchParams]);
-
-  const selectedNodeId = useMemo(() => {
-    if (requestedNodeId > 0 && nodes.some((n) => n.id === requestedNodeId)) {
-      return requestedNodeId;
-    }
-    const xrayNode = nodes.find((n) => n.cores?.some((c) => c.coreType === 'xray' && c.installed));
-    return xrayNode?.id ?? nodes[0]?.id ?? 0;
-  }, [nodes, requestedNodeId]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -346,14 +325,6 @@ export default function XrayRoutingPage() {
     });
     setDirty(true);
   }, []);
-
-  const handleSelectNode = (nodeId: number) => {
-    if (dirty && nodeId !== selectedNodeId && !window.confirm('当前配置有未保存的修改，确认切换节点？')) return;
-    const next = new URLSearchParams(searchParams);
-    if (nodeId > 0) next.set('node', String(nodeId));
-    else next.delete('node');
-    setSearchParams(next);
-  };
 
   const handleViewModeChange = (nextMode: 'visual' | 'json') => {
     if (nextMode === viewMode) return;
@@ -725,42 +696,7 @@ export default function XrayRoutingPage() {
         </div>
 
         <div className="mcui-filter-bar">
-          <Select<number, NodeRoutingOption>
-            showSearch
-            loading={nodesLoading}
-            value={selectedNodeId || undefined}
-            onChange={(v) => handleSelectNode(Number(v))}
-            placeholder="选择节点"
-            style={{ minWidth: 230 }}
-            filterOption={(input, option) =>
-              (option?.searchText ?? '').toLowerCase().includes(input.trim().toLowerCase())
-            }
-            options={nodes.map((n) => {
-              const xray = n.cores?.find((c) => c.coreType === 'xray');
-              return {
-                value: n.id,
-                label: n.name,
-                searchText: `${n.name} ${n.publicHost || ''} ${n.publicIpv4 || ''}`.toLowerCase(),
-                online: n.online,
-                xrayInstalled: Boolean(xray?.installed),
-                xrayVersion: xray?.installedVersion || '',
-              };
-            })}
-            optionRender={(opt) => {
-              const d = opt.data;
-              return (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <Space size={8}>
-                    <span className={`mcui-dot ${d.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
-                    <span>{d.label}</span>
-                  </Space>
-                  <Tag color={d.xrayInstalled ? 'geekblue' : 'default'} style={{ marginInlineEnd: 0 }}>
-                    {d.xrayInstalled ? d.xrayVersion || 'Xray' : '未装 Xray'}
-                  </Tag>
-                </div>
-              );
-            }}
-          />
+          {selectors}
 
           <Segmented
             value={viewMode}
@@ -797,15 +733,6 @@ export default function XrayRoutingPage() {
         </div>
       </div>
 
-      {!nodesLoading && nodes.length === 0 ? (
-        <Card className="mcui-card">
-          <Empty description="暂无纳管节点，请先前往节点管理添加服务器">
-            <Button type="primary" onClick={() => navigate('/nodes')}>
-              前往节点管理
-            </Button>
-          </Empty>
-        </Card>
-      ) : (
         <Spin spinning={configLoading}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {selectedNode && (!selectedNode.online || !selectedNodeXraySlot?.installed) && (
@@ -1001,7 +928,6 @@ export default function XrayRoutingPage() {
             )}
           </Space>
         </Spin>
-      )}
 
       {/* Outbound Add/Edit Modal (with Share Link -> JSON/Form Parser inside!) */}
       <OutboundModal
