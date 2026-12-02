@@ -130,6 +130,7 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 ## 证书管理与 ACME
 
 - **集中申请与下发**：侧边栏 **证书管理** 支持 Let’s Encrypt 生产与 staging 环境；DNS-01 当前通过 Cloudflare API Token 创建 TXT 记录，支持通配符域名。HTTP-01 可用于普通域名，要求公网 80 端口可达，并由反向代理将 `/.well-known/acme-challenge/` 转发至 Master。Master 应能访问 ACME 服务；DNS-01 还需能查询公网 DNS。
+- **签发流程与故障恢复**：域名授权完成后，Master 向订单的 finalize 地址提交证书签名请求，取得证书后再执行节点下发。若旧版本显示 `POST-as-GET requests must have an empty payload`，更新 Master 后可对原证书记录点击「立即续期」重新申请，签发成功后会下发到已配置节点。
 - **自动续期**：Master 每 6 小时检查证书，并在到期前 30 天开始续期。DNS Token 与 ACME 账户密钥、证书私钥保存在数据库目录下的 `acme/<certificate-id>/`，以仅所有者可读写的文件保存；SQLite 只存域名、状态、过期时间、节点和下发路径等元数据。备份/迁移 Master 时须一并保留该 `acme/` 目录。Cloudflare Token 需要 Zone Read 与 DNS Edit 权限。
 - **Yamux 下发与入站引用**：证书和私钥经现有 Yamux 隧道推送到 Agent 的 `<agent dataDir>/certificates/<certificate-id>/`。Agent 原子替换证书文件、将私钥权限设为 `0600`，并重启正在运行的 Xray / sing-box。入站 TLS 表单选择已下发到当前节点的证书后，保存 `managedCertificateId`；Agent 渲染时将其解析为节点本地 `fullchain.pem` / `privkey.pem` 路径，后续自动续期无需逐个修改入站。
 - **运维注意**：HTTP-01 需要反向代理保留 ACME challenge 路径，且续期验证时 Master 需公网可达。删除证书会删除 Master 上的私钥与记录，但不会主动删除节点文件，避免破坏仍引用它的入站；节点文件可在确认无入站引用后人工清理。ACME 申请与续期会受 CA 速率限制，首次配置建议先使用 staging 验证 DNS/反代链路。

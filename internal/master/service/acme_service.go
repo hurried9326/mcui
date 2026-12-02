@@ -325,7 +325,7 @@ func (s *ACMEService) obtainAndStore(ctx context.Context, row *model.ManagedCert
 	if err != nil {
 		return err
 	}
-	der, _, err := client.CreateOrderCert(ctx, readyOrder.URI, csr, true)
+	der, _, err := client.CreateCertFromOrder(ctx, readyOrder, csr, true)
 	if err != nil {
 		return fmt.Errorf("download issued certificate: %w", err)
 	}
