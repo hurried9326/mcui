@@ -84,7 +84,7 @@ export default function RoutingPage() {
         (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
       );
       if (fallback && (fallback.coreType === 'xray' || fallback.coreType === 'sing-box')) {
-        nextCore = fallback.coreType;
+        nextCore = fallback.coreType === 'sing-box' ? 'sing-box' : 'xray';
       }
     }
 
