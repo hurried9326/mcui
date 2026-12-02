@@ -647,8 +647,7 @@ func (s *CoreService) resolveSingboxAssetFromRepository(ctx context.Context, rep
 }
 
 func (s *CoreService) downloadVerifiedArchive(ctx context.Context, archiveURL, expectedSHA256 string) (string, error) {
-	parsed, err := url.Parse(archiveURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" {
+	if !isAllowedSingboxArchiveURL(archiveURL, s.archiveURLForTest) {
 		return "", errors.New("sing-box release asset URL must use https://github.com")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
@@ -692,6 +691,16 @@ func (s *CoreService) downloadVerifiedArchive(ctx context.Context, archiveURL, e
 		return "", copyErr
 	}
 	return path, nil
+}
+
+func isAllowedSingboxArchiveURL(archiveURL, testOverride string) bool {
+	archiveURL = strings.TrimSpace(archiveURL)
+	testOverride = strings.TrimSpace(testOverride)
+	if testOverride != "" && archiveURL == testOverride {
+		return true
+	}
+	parsed, err := url.Parse(archiveURL)
+	return err == nil && parsed.Scheme == "https" && parsed.Host == "github.com" && parsed.User == nil
 }
 
 func (s *CoreService) recordInstallState(nodeID uint, coreType proto.CoreType, version string) {
