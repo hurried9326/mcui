@@ -72,7 +72,7 @@ flowchart TD
 - **复杂度**：⭐⭐⭐⭐
 - **依赖**：Phase 5（REST API 与 WebSocket 事件流）
 - **核心交付**：
-  - 对标 `3x-ui` 最新技术栈（React 19 + Ant Design 6 + React Router + Vite + TanStack Query + TypeScript），支持亮/暗色主题切换、中文语言包与自适应桌面/移动端导航布局。
+  - 对标 `3x-ui` 最新技术栈（React 19 + Ant Design 6 + React Router + Vite + TanStack Query + TypeScript），支持主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与多套配色方案，配置保存在浏览器本地）、中文语言包与自适应桌面/移动端导航布局。
   - **路径化 SPA 路由**：拆分独立视图路由（`/overview`、`/nodes`、`/nodes/:id`、`/inbounds`、`/routing`、`/clients`、`/settings`、`/login`），配合后端 `spaHandler` 保障浏览器前进/后退、刷新直达与资源缓存策略。
   - **核心视图与多节点 / 多内核体验**：
     - **概览仪表盘**（`/overview`）：动态汇总节点与多内核部署状态。
@@ -82,4 +82,4 @@ flowchart TD
     - **sing-box 节点路由**（`/routing?core=sing-box`）：在统一入口管理 `endpoints`、`outbounds`、`route`、`dns` 与远程 SRS 规则集；默认拒绝 BT 与私有目标 IP。
     - **证书管理**（`/certificates`）：Let’s Encrypt HTTP-01 / Cloudflare DNS-01 申请、自动续期、节点选择与 Yamux 下发；Xray / sing-box TLS 入站引用托管证书 ID。
     - **全局客户与多节点入站绑定**（`/clients`）：支持跨节点、跨内核入站分组搜索与标签展示，单节点直连链接弹窗同步标识所属节点与内核，并支持按节点切换「分享链接 / Clash 配置」展示与复制。
-    - **系统设置**（`/settings`）：管理员凭据修改与会话吊销。
+    - **系统设置**（`/settings`）：面板外观与主题切换（明暗模式、经典扁平 / 精致微立体、配色方案）、Agent 更新检测配置、管理员凭据修改与会话吊销。

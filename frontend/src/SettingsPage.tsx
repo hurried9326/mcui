@@ -1,15 +1,39 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Form, Input, Space, Switch, Tag, Typography, message } from 'antd';
-import { CloudDownloadOutlined, SafetyCertificateOutlined, SyncOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Descriptions, Form, Input, Segmented, Space, Switch, Tag, Typography, message } from 'antd';
+import {
+  BgColorsOutlined,
+  CheckOutlined,
+  CloudDownloadOutlined,
+  DesktopOutlined,
+  MoonOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  SunOutlined,
+  SyncOutlined,
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type AgentUpdateSettings, type User } from './api';
+import {
+  DEFAULT_THEME_CONFIG,
+  THEME_PALETTES,
+  type ThemeConfig,
+  type ThemeMode,
+  type ThemeStyle,
+} from './theme';
 
 interface SettingsPageProps {
   user: User;
+  themeConfig: ThemeConfig;
+  onChangeTheme: (next: ThemeConfig) => void;
   onPasswordChanged: () => void;
 }
 
-export default function SettingsPage({ user, onPasswordChanged }: SettingsPageProps) {
+const STYLE_OPTIONS: Array<{ id: ThemeStyle; title: string; description: string }> = [
+  { id: 'flat', title: '经典扁平', description: '干净克制、低视觉干扰的现代扁平风格' },
+  { id: '3d', title: '精致微立体', description: '高光描边与柔和景深，卡片与控件更具层次触感' },
+];
+
+export default function SettingsPage({ user, themeConfig, onChangeTheme, onPasswordChanged }: SettingsPageProps) {
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -68,18 +92,163 @@ export default function SettingsPage({ user, onPasswordChanged }: SettingsPagePr
     }
   };
 
+  const isDefaultTheme =
+    themeConfig.mode === DEFAULT_THEME_CONFIG.mode &&
+    themeConfig.style === DEFAULT_THEME_CONFIG.style &&
+    themeConfig.palette === DEFAULT_THEME_CONFIG.palette;
+
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 620 }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 680 }}>
       <div className="mcui-page-header">
         <div>
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            面板安全设置
+            系统与外观设置
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            管理主控面板登录账号与密码，修改后所有旧会话将立即失效
+            自定义面板主题外观（仅保存在当前浏览器本地），管理 Agent 更新策略与管理员凭据
           </Typography.Text>
         </div>
       </div>
+
+      <Card
+        className="mcui-card"
+        size="small"
+        title={
+          <Space size={8}>
+            <BgColorsOutlined />
+            <span>外观与主题</span>
+          </Space>
+        }
+        extra={
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            disabled={isDefaultTheme}
+            onClick={() => {
+              onChangeTheme({ ...DEFAULT_THEME_CONFIG });
+              message.success('已恢复默认外观');
+            }}
+          >
+            恢复默认
+          </Button>
+        }
+      >
+        <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <Typography.Text strong>明暗模式</Typography.Text>
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                  支持浅色、深色或自动跟随操作系统外观切换
+                </Typography.Text>
+              </div>
+            </div>
+            <Segmented<ThemeMode>
+              value={themeConfig.mode}
+              onChange={(mode) => onChangeTheme({ ...themeConfig, mode })}
+              options={[
+                { label: '浅色', value: 'light', icon: <SunOutlined /> },
+                { label: '深色', value: 'dark', icon: <MoonOutlined /> },
+                { label: '跟随系统', value: 'system', icon: <DesktopOutlined /> },
+              ]}
+            />
+          </div>
+
+          <div>
+            <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+              视觉风格
+            </Typography.Text>
+            <div className="mcui-theme-style-grid">
+              {STYLE_OPTIONS.map((opt) => {
+                const active = themeConfig.style === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`mcui-theme-style-option ${active ? 'is-active' : ''}`}
+                    onClick={() => onChangeTheme({ ...themeConfig, style: opt.id })}
+                  >
+                    <div className="mcui-theme-preview">
+                      <div className={`mcui-theme-preview-card ${opt.id === '3d' ? 'is-3d' : ''}`}>
+                        <span
+                          style={{
+                            width: 10,
+                            height: 10,
+                            borderRadius: 3,
+                            background: 'var(--mcui-accent-gradient)',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span
+                          style={{
+                            flex: 1,
+                            height: 6,
+                            borderRadius: 3,
+                            background: 'var(--mcui-border-strong)',
+                            opacity: 0.55,
+                          }}
+                        />
+                      </div>
+                      <span className={`mcui-theme-preview-btn ${opt.id === '3d' ? 'is-3d' : ''}`} />
+                    </div>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <Typography.Text strong style={{ fontSize: 13.5 }}>
+                          {opt.title}
+                        </Typography.Text>
+                        {active && (
+                          <Tag color="processing" style={{ marginInlineEnd: 0 }}>
+                            当前使用
+                          </Tag>
+                        )}
+                      </div>
+                      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
+                        {opt.description}
+                      </Typography.Text>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+              配色方案
+            </Typography.Text>
+            <div className="mcui-palette-grid">
+              {THEME_PALETTES.map((p) => {
+                const active = themeConfig.palette === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`mcui-palette-option ${active ? 'is-active' : ''}`}
+                    onClick={() => onChangeTheme({ ...themeConfig, palette: p.id })}
+                  >
+                    <span className="mcui-palette-swatch" style={{ background: p.gradient }}>
+                      {active && <CheckOutlined />}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <Typography.Text strong style={{ fontSize: 13, display: 'block', lineHeight: 1.25 }}>
+                        {p.name}
+                      </Typography.Text>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontSize: 11.5, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                      >
+                        {p.description}
+                      </Typography.Text>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Space>
+      </Card>
 
       <Card className="mcui-card" size="small" title="当前管理员信息">
         <Descriptions size="small" column={2}>

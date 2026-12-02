@@ -11,7 +11,6 @@ import {
   Spin,
   Tooltip,
   Typography,
-  theme,
 } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import {
@@ -40,6 +39,15 @@ import RoutingPage from './RoutingPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
 import CertificatesPage from './CertificatesPage';
+import {
+  applyThemeToDocument,
+  buildAntdTheme,
+  getSystemPrefersDark,
+  loadThemeConfig,
+  resolveIsDark,
+  saveThemeConfig,
+  type ThemeConfig,
+} from './theme';
 
 interface NavRouteMeta {
   key: string;
@@ -96,7 +104,7 @@ const NAV_ROUTES: NavRouteMeta[] = [
     key: '/settings',
     path: '/settings',
     label: '系统设置',
-    subtitle: '管理员凭据与面板安全控制',
+    subtitle: '外观主题、管理员凭据与面板安全控制',
     icon: <SettingOutlined />,
   },
 ];
@@ -138,11 +146,9 @@ export default function App() {
   const screens = Grid.useBreakpoint();
   const isMobile = screens.md === false;
 
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    const saved = localStorage.getItem('mcui-theme');
-    if (saved) return saved === 'dark';
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  });
+  const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => loadThemeConfig());
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
+  const isDark = resolveIsDark(themeConfig.mode, systemPrefersDark);
   const [siderCollapsed, setSiderCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -157,9 +163,23 @@ export default function App() {
   );
 
   useEffect(() => {
-    localStorage.setItem('mcui-theme', isDark ? 'dark' : 'light');
-    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-  }, [isDark]);
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    applyThemeToDocument(themeConfig, isDark);
+    saveThemeConfig(themeConfig, isDark);
+  }, [themeConfig, isDark]);
+
+  const toggleDarkMode = () => {
+    setThemeConfig((prev) => ({ ...prev, mode: isDark ? 'light' : 'dark' }));
+  };
+
+  const antdTheme = useMemo(() => buildAntdTheme(themeConfig, isDark), [themeConfig, isDark]);
 
   useEffect(() => {
     if (!user) {
@@ -302,7 +322,7 @@ export default function App() {
           width: 30,
           height: 30,
           borderRadius: 8,
-          background: 'linear-gradient(135deg, #2563eb, #0ea5e9)',
+          background: 'var(--mcui-accent-gradient)',
           color: '#fff',
           fontWeight: 700,
           fontSize: 15,
@@ -310,7 +330,7 @@ export default function App() {
           alignItems: 'center',
           justifyContent: 'center',
           flexShrink: 0,
-          boxShadow: '0 4px 12px -4px rgba(37, 99, 235, 0.55)',
+          boxShadow: '0 4px 12px -4px var(--mcui-accent-shadow)',
         }}
       >
         M
@@ -356,27 +376,7 @@ export default function App() {
       input={{ autoComplete: 'off' }}
       textArea={{ autoComplete: 'off' }}
       select={{ autoComplete: 'off' }}
-      theme={{
-        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
-        token: {
-          colorPrimary: isDark ? '#3b82f6' : '#2563eb',
-          borderRadius: 8,
-          colorBgLayout: isDark ? '#0b0f17' : '#f4f6fa',
-          colorBgContainer: isDark ? '#111827' : '#ffffff',
-          colorBgElevated: isDark ? '#161f31' : '#ffffff',
-          colorBorderSecondary: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
-          fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC', sans-serif",
-        },
-        components: {
-          Card: {
-            borderRadiusLG: 12,
-          },
-          Table: {
-            cellPaddingBlockSM: 10,
-            cellPaddingInlineSM: 12,
-          },
-        },
-      }}
+      theme={antdTheme}
     >
       {booting ? (
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -389,7 +389,7 @@ export default function App() {
             element={
               <LoginView
                 isDark={isDark}
-                onToggleTheme={() => setIsDark((d) => !d)}
+                onToggleTheme={toggleDarkMode}
                 onSuccess={(u) => {
                   setUser(u);
                   navigate(loginRedirectTarget, { replace: true });
@@ -469,7 +469,7 @@ export default function App() {
                   <Button
                     type="text"
                     icon={isDark ? <SunOutlined /> : <MoonOutlined />}
-                    onClick={() => setIsDark((d) => !d)}
+                    onClick={toggleDarkMode}
                   />
                 </Tooltip>
                 <Typography.Text style={{ fontSize: 13 }} strong>
@@ -498,6 +498,8 @@ export default function App() {
                   element={
                     <SettingsPage
                       user={user}
+                      themeConfig={themeConfig}
+                      onChangeTheme={setThemeConfig}
                       onPasswordChanged={() => {
                         setUser(null);
                         qc.clear();

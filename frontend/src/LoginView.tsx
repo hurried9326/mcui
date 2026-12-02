@@ -36,9 +36,7 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
         justifyContent: 'center',
         padding: 24,
         position: 'relative',
-        background: isDark
-          ? 'radial-gradient(circle at 50% 0%, #17233b 0%, #0b0f17 65%)'
-          : 'radial-gradient(circle at 50% 0%, #e8f0fe 0%, #f4f6fa 68%)',
+        background: 'radial-gradient(circle at 50% 0%, var(--mcui-login-glow) 0%, var(--mcui-bg) 68%)',
       }}
     >
       <div style={{ position: 'absolute', top: 20, right: 20 }}>
@@ -73,8 +71,8 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
               fontWeight: 700,
               fontSize: 19,
               color: '#fff',
-              background: 'linear-gradient(135deg, #2563eb, #0ea5e9)',
-              boxShadow: '0 8px 18px -6px rgba(37, 99, 235, 0.55)',
+              background: 'var(--mcui-accent-gradient)',
+              boxShadow: '0 8px 18px -6px var(--mcui-accent-shadow)',
               marginBottom: 14,
             }}
           >
