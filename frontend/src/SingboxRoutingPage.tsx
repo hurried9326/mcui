@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Input, Select, Space, Spin, Typography, message } from 'antd';
+import { Alert, Button, Card, Input, Segmented, Select, Space, Spin, Typography, message } from 'antd';
+import SingboxVisual from './SingboxVisual';
+import { useSearchParams } from 'react-router-dom';
 import { SaveOutlined, SyncOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type NodeItem, type NodeSingboxConfigView } from './api';
@@ -12,10 +14,12 @@ function formatJSON(value: unknown): string {
 
 export default function SingboxRoutingPage() {
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialNodeId = Number(new URLSearchParams(window.location.search).get('node'));
   const [selectedNodeId, setSelectedNodeId] = useState<number | undefined>(
     Number.isInteger(initialNodeId) && initialNodeId > 0 ? initialNodeId : undefined,
   );
+  const [view, setView] = useState<'visual' | 'json'>('visual');
   const [endpoints, setEndpoints] = useState('[]');
   const [outbounds, setOutbounds] = useState('[]');
   const [route, setRoute] = useState('{}');
@@ -67,10 +71,13 @@ export default function SingboxRoutingPage() {
     onSuccess: (saved) => {
       qc.setQueryData(['singbox-config', selectedNodeId], saved);
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success(saved.syncStatus === 'pending' ? '配置已保存，节点离线时会在重连后下发' : '配置已下发并通过节点预检');
+      if (saved.syncStatus === 'pending') message.warning(`配置已保存，暂未生效${saved.syncErrors?.length ? `：${saved.syncErrors.join('；')}` : '，等待节点下发'}`);
+      else message.success('配置已下发');
     },
     onError: (error: Error) => message.error(error.message),
   });
+
+  const dirty = !!configQuery.data && (endpoints !== formatJSON(configQuery.data.endpoints) || outbounds !== formatJSON(configQuery.data.outbounds) || route !== formatJSON(configQuery.data.route) || dns !== formatJSON(configQuery.data.dns) || ruleSet !== formatJSON(configQuery.data.ruleSet));
 
   const sections = [
     { key: 'endpoints', title: '端点', hint: 'WireGuard endpoint 可承载 WARP 等隧道。将端点 tag 用作路由目标。', value: endpoints, set: setEndpoints, rows: 10 },
@@ -93,10 +100,17 @@ export default function SingboxRoutingPage() {
               style={{ minWidth: 230 }}
               placeholder="选择 sing-box 节点"
               value={selectedNodeId}
-              onChange={setSelectedNodeId}
+              onChange={(nodeId) => {
+                if (dirty && !window.confirm('当前配置有未保存的修改，确认切换节点？')) return;
+                setSelectedNodeId(nodeId);
+                const next = new URLSearchParams(searchParams);
+                next.set('node', String(nodeId));
+                setSearchParams(next);
+              }}
               options={eligibleNodes.map((node) => ({ label: node.name, value: node.id }))}
             />
-            <Button icon={<SyncOutlined spin={configQuery.isFetching} />} disabled={!selectedNodeId} onClick={() => configQuery.refetch()}>
+            <Segmented value={view} onChange={(value) => setView(value as 'visual' | 'json')} options={[{ label: '可视化', value: 'visual' }, { label: '高级 JSON', value: 'json' }]} />
+            <Button icon={<SyncOutlined spin={configQuery.isFetching} />} disabled={!selectedNodeId} onClick={() => { if (!dirty || window.confirm('当前配置有未保存的修改，确认重载？')) void configQuery.refetch(); }}>
               重载
             </Button>
             <Button type="primary" icon={<SaveOutlined />} disabled={!selectedNodeId} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
@@ -112,6 +126,8 @@ export default function SingboxRoutingPage() {
         <Card><div style={{ textAlign: 'center', padding: 36 }}><Spin /></div></Card>
       ) : configQuery.isError ? (
         <Alert type="error" showIcon title="读取 sing-box 配置失败" description={(configQuery.error as Error).message} />
+      ) : view === 'visual' ? (
+        <SingboxVisual outbounds={outbounds} setOutbounds={setOutbounds} route={route} setRoute={setRoute} endpoints={endpoints} ruleSet={ruleSet} />
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 480px), 1fr))', gap: 16 }}>
           {sections.map((section) => (

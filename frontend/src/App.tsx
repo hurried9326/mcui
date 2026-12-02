@@ -36,8 +36,7 @@ import LoginView from './LoginView';
 import OverviewPage from './OverviewPage';
 import NodesPage from './NodesPage';
 import InboundsPage from './InboundsPage';
-import XrayRoutingPage from './XrayRoutingPage';
-import SingboxRoutingPage from './SingboxRoutingPage';
+import RoutingPage from './RoutingPage';
 import ClientsPage from './ClientsPage';
 import SettingsPage from './SettingsPage';
 import CertificatesPage from './CertificatesPage';
@@ -76,14 +75,7 @@ const NAV_ROUTES: NavRouteMeta[] = [
     key: '/routing',
     path: '/routing',
     label: '路由与出站',
-    subtitle: '按节点编排 Xray 出站链路与分流路由规则',
-    icon: <BranchesOutlined />,
-  },
-  {
-    key: '/singbox-routing',
-    path: '/singbox-routing',
-    label: 'sing-box 路由',
-    subtitle: '按节点配置 sing-box 出站、DNS 与 SRS 规则集',
+    subtitle: '按节点和内核管理出站与分流规则',
     icon: <BranchesOutlined />,
   },
   {
@@ -115,12 +107,19 @@ function safeRedirectTarget(raw: string | null): string {
   return raw;
 }
 
+function LegacySingboxRouting() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  params.set('core', 'sing-box');
+  return <Navigate to={`/routing?${params.toString()}`} replace />;
+}
+
 function resolveNavKey(pathname: string): string {
   if (pathname === '/' || pathname.startsWith('/overview')) return '/overview';
   if (pathname.startsWith('/nodes')) return '/nodes';
   if (pathname.startsWith('/inbounds')) return '/inbounds';
   if (pathname.startsWith('/routing')) return '/routing';
-  if (pathname.startsWith('/singbox-routing')) return '/singbox-routing';
+  if (pathname.startsWith('/singbox-routing')) return '/routing';
   if (pathname.startsWith('/clients')) return '/clients';
   if (pathname.startsWith('/certificates')) return '/certificates';
   if (pathname.startsWith('/settings')) return '/settings';
@@ -490,8 +489,8 @@ export default function App() {
                 <Route path="/nodes" element={<NodesPage />} />
                 <Route path="/nodes/:nodeId" element={<NodesPage />} />
                 <Route path="/inbounds" element={<InboundsPage />} />
-                <Route path="/routing" element={<XrayRoutingPage />} />
-                <Route path="/singbox-routing" element={<SingboxRoutingPage />} />
+                <Route path="/routing" element={<RoutingPage />} />
+                <Route path="/singbox-routing" element={<LegacySingboxRouting />} />
                 <Route path="/clients" element={<ClientsPage />} />
                 <Route path="/certificates" element={<CertificatesPage />} />
                 <Route

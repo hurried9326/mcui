@@ -348,6 +348,7 @@ export default function XrayRoutingPage() {
   }, []);
 
   const handleSelectNode = (nodeId: number) => {
+    if (dirty && nodeId !== selectedNodeId && !window.confirm('当前配置有未保存的修改，确认切换节点？')) return;
     const next = new URLSearchParams(searchParams);
     if (nodeId > 0) next.set('node', String(nodeId));
     else next.delete('node');
@@ -429,7 +430,28 @@ export default function XrayRoutingPage() {
   const balancers = template.routing?.balancers || [];
   const existingOutboundTags = useMemo(() => outbounds.map((o) => o.tag), [outbounds]);
 
+  const outboundReferences = (tag: string) => {
+    const refs: string[] = [];
+    (template.routing?.rules || []).forEach((rule, i) => {
+      if (rule.outboundTag === tag) refs.push(`路由规则 ${i + 1}`);
+    });
+    (template.routing?.balancers || []).forEach((balancer) => {
+      if (balancer.fallbackTag === tag) refs.push(`均衡器 ${balancer.tag} 的回退目标`);
+      if (balancer.selector?.some((selector) => tag.startsWith(selector))) refs.push(`均衡器 ${balancer.tag} 的选择器`);
+    });
+    template.outbounds.forEach((outbound) => {
+      const sockopt = outbound.streamSettings?.sockopt as { dialerProxy?: string } | undefined;
+      if (sockopt?.dialerProxy === tag) refs.push(`出站 ${outbound.tag} 的链式代理`);
+    });
+    return refs;
+  };
+
   const handleSaveOutbound = (nextOb: XrayOutbound) => {
+    const previousTag = editingObIdx === null ? undefined : template.outbounds[editingObIdx]?.tag;
+    if (previousTag && previousTag !== nextOb.tag) {
+      const refs = outboundReferences(previousTag);
+      if (refs.length && !window.confirm(`修改标签会影响以下引用，确认继续？\n${refs.join('\n')}`)) return;
+    }
     mutateTemplate((draft) => {
       if (outboundModalMode === 'add' || editingObIdx === null) {
         draft.outbounds.push(nextOb);
@@ -668,6 +690,8 @@ export default function XrayRoutingPage() {
           </Button>
           <Popconfirm
             title={`确认删除出站 "${row.tag}"？`}
+            description={outboundReferences(row.tag).length ? `请先处理引用：${outboundReferences(row.tag).join('、')}` : row.__idx === 0 ? `默认出站将变为 ${outbounds[1]?.tag || '无'}` : undefined}
+            okButtonProps={{ disabled: outboundReferences(row.tag).length > 0 }}
             onConfirm={() => {
               mutateTemplate((draft) => {
                 draft.outbounds.splice(row.__idx, 1);
@@ -748,7 +772,7 @@ export default function XrayRoutingPage() {
           />
 
           <Tooltip title="从服务端重新加载">
-            <Button icon={<ReloadOutlined />} onClick={() => refetchConfig()} disabled={!selectedNodeId} />
+            <Button icon={<ReloadOutlined />} onClick={() => { if (!dirty || window.confirm('当前配置有未保存的修改，确认重载？')) void refetchConfig(); }} disabled={!selectedNodeId} />
           </Tooltip>
 
           <Popconfirm

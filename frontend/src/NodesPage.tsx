@@ -647,7 +647,7 @@ export default function NodesPage() {
                       }
                       onOpenSingboxRouting={
                         slot.coreType === 'sing-box'
-                          ? () => navigate(`/singbox-routing?node=${activeNode.id}`)
+                          ? () => navigate(`/routing?node=${activeNode.id}&core=sing-box`)
                           : undefined
                       }
                     />

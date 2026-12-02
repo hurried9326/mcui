@@ -97,7 +97,7 @@
    - **sing-box**（`>= 1.12.0`）：支持 `Hysteria 2`（含 Salamander 混淆与端口跳跃说明）、`TUIC v5`、`AnyTLS`、`VLESS`（含 `REALITY` / Vision）、`Shadowsocks 2022`（可选 `ShadowTLS v3`）、`Trojan`、`VMess` 与 `NaiveProxy`，支持节点自动生成自签证书用于快速测试。
    - **Mieru (`mita`)**：支持 `TCP` / `UDP` 与端口范围，内置 `IPLC / 专线性能`、`普通公网`、`强化伪装` 与 `高级自定义` 预设。
    - 关于密钥生成规则、SS 2022 单/多用户差异、Mieru 实例级共享与流量统计限制、Clash 导出兼容范围等细节，请查阅 **[技术参考文档 · 入站协议与参数](docs/technical-reference.md#入站协议与参数)**。
-   - 如需为节点配置分流规则、WARP 出站或跨节点链式代理，可前往 **「路由与出站」**（`/routing`）或节点详情抽屉的 Xray 插槽「路由」入口，详情参见 **[技术参考文档 · Xray-core 路由与出站配置](docs/technical-reference.md#xray-core-路由与出站配置)**。
+   - 如需为节点配置分流规则、WARP 出站或跨节点链式代理，可前往 **「路由与出站」**（`/routing`）选择 Xray 或 sing-box，或从节点详情的对应内核插槽进入，详情参见 **[技术参考文档 · 多内核路由与出站入口](docs/technical-reference.md#多内核路由与出站入口)**。
 4. **创建客户端与分发订阅**：在 **「客户端」**（`/clients`）创建账号并跨节点、跨内核绑定入站，一键复制聚合订阅链接（`/sub/{subId}`，支持 `?format=raw` / `?format=clash` / `?format=singbox`）或二维码；单节点分享弹窗以入站名称前置展示，并支持一键切换标准分享链接与 Clash（Mihomo）`proxies` YAML 配置。管理员凭据可在 **「系统设置」**（`/settings`）中修改。
 
 ## 源码构建与测试

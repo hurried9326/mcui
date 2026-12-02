@@ -66,6 +66,14 @@
   - **SS 2022 AES**（`2022-blake3-aes-128-gcm` / `2022-blake3-aes-256-gcm`）：多用户模式会基于客户密码派生各自的 PSK，并在订阅中组合 `<serverKey>:<userKey>`。请为客户设置高强度密码。
   - **SS 2022 ChaCha20**（`2022-blake3-chacha20-poly1305`）：Xray 上游仅支持**共享密钥单用户模式**，所有绑定客户共享同一入站密钥，无法单独撤销某客户或统计其独立流量；当入站没有绑定任何启用客户时，该入站不会启动。如需独立客户控制请选择 SS 2022 AES。
 
+### 多内核路由与出站入口
+
+侧边栏「路由与出站」按 Core 选择 Xray 或 sing-box，再选择节点进行配置。节点内核卡片可直接进入对应配置，旧 sing-box 路由链接会跳转到统一入口。各 Core 的配置和下发状态独立，切换前请保存草稿。
+
+sing-box 提供出站、路由规则、默认目标的可视化管理。端点、DNS、规则集和更多协议字段可在高级 JSON 中编辑，已有高级字段会随表单编辑保留。删除出站前检查相关引用，修改已被引用的出站标签前需先处理引用。Xray 删除出站时检查引用，改名时提示影响并更新已有联动字段。
+
+新增支持路由或出站管理的 Core 时，应将其编辑器接入统一入口，按该 Core 的配置能力实现对应界面、保存下发、引用提示和文档。
+
 ### Xray-core 路由与出站配置
 
 每个节点的 Xray-core 实例可独立配置 `outbounds`、`routing` 及可选的 `dns`、`fakedns`、`observatory`、`burstObservatory`、`reverse`（数据持久化于 Master `node_xray_configs` 表，通过 `GET/PUT/DELETE /api/nodes/{id}/xray-config` 管理，并在对账时随 `DesiredCoreSpec` 下发至 Agent）。
