@@ -349,13 +349,14 @@ function buildStructuredPayloads(
         spiderX: v.realitySpiderX || '/',
       };
     } else if (sec === 'tls') {
+      const useSelfSigned = coreMeta.type === 'sing-box' && Boolean(v.tlsSelfSigned);
       streamSettings.tlsSettings = {
         serverName: v.tlsServerName || '',
         ...(v.tlsInsecure ? { insecure: true } : {}),
-        ...(v.tlsSelfSigned ? { selfSigned: true } : {}),
+        ...(useSelfSigned ? { selfSigned: true } : {}),
         certificates:
-          v.tlsCertFile && v.tlsKeyFile
-            ? [{ certificateFile: v.tlsCertFile, keyFile: v.tlsKeyFile }]
+          !useSelfSigned && !v.tlsManagedCertificateId && v.tlsCertFile?.trim() && v.tlsKeyFile?.trim()
+            ? [{ certificateFile: v.tlsCertFile.trim(), keyFile: v.tlsKeyFile.trim() }]
             : [],
       };
     }
@@ -471,6 +472,8 @@ export default function InboundsPage() {
   const hy2ManageHopPorts = Form.useWatch('hy2ManageHopPorts', form);
   const ssShadowtlsEnabled = Form.useWatch('ssShadowtlsEnabled', form);
   const tlsSelfSigned = Form.useWatch('tlsSelfSigned', form);
+  const tlsManagedCertificateId = Form.useWatch('tlsManagedCertificateId', form);
+  const inboundEnabled = Form.useWatch('enable', form);
 
   const filterNode = useMemo(() => {
     const raw = Number(searchParams.get('node') || '0');
@@ -1896,8 +1899,24 @@ export default function InboundsPage() {
               )}
 
               {protocol !== 'shadowsocks' && (security === 'tls' || ['hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol)) && (
-                <Card size="small" title="TLS 证书配置 (节点本地路径)">
-                  <Form.Item name="tlsServerName" label="SNI 域名">
+                <Card size="small" title="TLS 证书配置 (ACME 托管或节点本地路径)">
+                  {activeCoreType === 'sing-box' && (
+                    <Alert
+                      type="info"
+                      showIcon
+                      style={{ marginBottom: 16 }}
+                      title="启用 TLS 入站需要证书和私钥"
+                      description={
+                        <>
+                          {protocol === 'hysteria2' && 'Hysteria 2 的 QUIC 连接使用 TLS 加密，必须配置证书。'}
+                          请填写目标节点上可供内核读取的证书和私钥路径；使用可信证书时，SNI 域名应与证书匹配。
+                          也可以开启自动生成自签证书，在没有域名或证书时快速测试。
+                          自签证书会保存在目标节点，生成的订阅会自动跳过证书校验，无法验证服务器身份；正式使用建议配置可信证书。
+                        </>
+                      }
+                    />
+                  )}
+                  <Form.Item name="tlsServerName" label="SNI 域名" extra="使用可信证书时，填写证书对应的域名">
                     <Input placeholder="node.example.com" />
                   </Form.Item>
                   <Form.Item
@@ -1921,17 +1940,30 @@ export default function InboundsPage() {
                       <Form.Item name="tlsSelfSigned" label="自动生成自签证书 (无域名测试)" valuePropName="checked">
                         <Switch />
                       </Form.Item>
-                      <Form.Item name="tlsInsecure" label="订阅标记跳过证书校验 (insecure)" valuePropName="checked">
+                      <Form.Item
+                        name="tlsInsecure"
+                        label="订阅标记跳过证书校验 (insecure)"
+                        valuePropName="checked"
+                        extra="跳过校验无法验证服务器身份；自签证书的订阅始终跳过校验"
+                      >
                         <Switch />
                       </Form.Item>
                     </div>
                   )}
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="tlsCertFile" label="证书路径 (fullchain.pem)">
-                      <Input placeholder="/etc/ssl/certs/node.pem" disabled={activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)} />
+                    <Form.Item
+                      name="tlsCertFile"
+                      label="证书路径 (fullchain.pem)"
+                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: '请选择托管证书、填写节点路径，或开启自签证书' }] : []}
+                    >
+                      <Input placeholder="/etc/ssl/certs/node.pem" disabled={(activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)) || Boolean(tlsManagedCertificateId)} />
                     </Form.Item>
-                    <Form.Item name="tlsKeyFile" label="私钥路径 (privkey.key)">
-                      <Input placeholder="/etc/ssl/private/node.key" disabled={activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)} />
+                    <Form.Item
+                      name="tlsKeyFile"
+                      label="私钥路径 (privkey.key)"
+                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: '请选择托管证书、填写节点路径，或开启自签证书' }] : []}
+                    >
+                      <Input placeholder="/etc/ssl/private/node.key" disabled={(activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)) || Boolean(tlsManagedCertificateId)} />
                     </Form.Item>
                   </div>
                 </Card>
