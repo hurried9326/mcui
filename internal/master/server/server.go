@@ -1069,7 +1069,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
+	switch subscriptionFormat(r) {
 	case "raw":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(strings.Join(bundle.Links, "\n")))
@@ -1087,6 +1087,31 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(bundle.RawB64))
+	}
+}
+
+func subscriptionFormat(r *http.Request) string {
+	if format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))); format != "" {
+		return format
+	}
+
+	userAgent := strings.ToLower(r.UserAgent())
+	switch {
+	case strings.Contains(userAgent, "sing-box"),
+		strings.Contains(userAgent, "singbox"),
+		strings.Contains(userAgent, "hiddify"),
+		strings.Contains(userAgent, "sfm"):
+		return "singbox"
+	case strings.Contains(userAgent, "clash"),
+		strings.Contains(userAgent, "mihomo"),
+		strings.Contains(userAgent, "meta"),
+		strings.Contains(userAgent, "flclash"),
+		strings.Contains(userAgent, "stash"),
+		strings.Contains(userAgent, "verge"),
+		strings.Contains(userAgent, "nekobox"):
+		return "clash"
+	default:
+		return ""
 	}
 }
 

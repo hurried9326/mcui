@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -168,21 +169,49 @@ esac
 	})
 
 	for _, tc := range []struct {
-		query string
-		want  string
+		query       string
+		userAgent   string
+		contentType string
+		want        string
+		base64Body  bool
 	}{
-		{"?format=raw", "anytls://"},
-		{"?format=clash", "type: anytls"},
-		{"?format=singbox", `"type": "anytls"`},
+		{"?format=raw", "", "text/plain", "anytls://", false},
+		{"?format=clash", "", "text/yaml", "type: anytls", false},
+		{"?format=singbox", "", "application/json", `"type": "anytls"`, false},
+		{"", "FlClash/0.9.3", "text/yaml", "mixed-port: 7890", false},
+		{"", "mihomo/1.19.33", "text/yaml", "mixed-port: 7890", false},
+		{"", "sing-box/1.12.0", "application/json", `"type": "anytls"`, false},
+		{"", "Hiddify/2.0", "application/json", `"type": "anytls"`, false},
+		{"?format=raw", "FlClash/0.9.3", "text/plain", "anytls://", false},
+		{"?format=clash", "sing-box/1.12.0", "text/yaml", "type: anytls", false},
+		{"", "Mozilla/5.0", "text/plain", "anytls://", true},
 	} {
-		resp, err := http.Get(ts.URL + "/sub/sb-test" + tc.query)
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/sub/sb-test"+tc.query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.userAgent != "" {
+			req.Header.Set("User-Agent", tc.userAgent)
+		}
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if !strings.Contains(string(raw), tc.want) {
-			t.Fatalf("GET /sub/sb-test%s missing %q:\n%s", tc.query, tc.want, string(raw))
+		body := string(raw)
+		if tc.base64Body {
+			decoded, err := base64.StdEncoding.DecodeString(body)
+			if err != nil {
+				t.Fatalf("GET /sub/sb-test%s returned invalid default subscription encoding: %v", tc.query, err)
+			}
+			body = string(decoded)
+		}
+		if contentType := resp.Header.Get("Content-Type"); !strings.HasPrefix(contentType, tc.contentType) {
+			t.Fatalf("GET /sub/sb-test%s with User-Agent %q returned Content-Type %q, want prefix %q", tc.query, tc.userAgent, contentType, tc.contentType)
+		}
+		if !strings.Contains(body, tc.want) {
+			t.Fatalf("GET /sub/sb-test%s with User-Agent %q missing %q:\n%s", tc.query, tc.userAgent, tc.want, body)
 		}
 	}
 

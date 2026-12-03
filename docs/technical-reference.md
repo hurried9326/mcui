@@ -167,6 +167,7 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
     - `?format=clash`（或 `mihomo`）：完整 Clash / Mihomo YAML 配置文件（自动跳过不兼容节点）；
     - `?format=singbox`（或 `sing-box`）：`sing-box >= 1.12.0` 客户端 JSON 模板（含 `selector`、`urltest`、节点出站与基础分流规则）；
     - `?skip=tuic,anytls`（或 `?exclude=...`）：按协议名过滤掉旧客户端不支持的节点。
+  - 未提供 `format` 参数时会根据 `User-Agent` 自动选择格式：Clash、Mihomo、FlClash、Clash Verge、Stash 等客户端返回 Clash YAML；sing-box、Hiddify、SFM 返回 sing-box JSON；无法识别的客户端继续返回默认 Base64 URI 订阅。显式 `?format=` 参数优先于请求头。
   - 各入站按「默认连接 IP」使用节点公网 IPv4 或 IPv6；IPv6 的 URI 名称（`#` 后的备注）会以 `[IPv6] <节点名>` 开头。
   - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
   - SubID 是路径段；面板会对其进行 URL 编码，因此自定义值中的 `?`、`#` 等字符仍会作为 ID 一部分发送。
