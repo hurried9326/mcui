@@ -406,6 +406,7 @@ func appendClashTransportAndSecurity(lines *[]string, sniKey, network, security 
 				if sid != "" {
 					addKV(2, "short-id", yamlQuoted(sid))
 				}
+				addKV(2, "support-x25519mlkem768", "true")
 			}
 		}
 	}

@@ -75,11 +75,18 @@ func TestExtendedProtocolLinks(t *testing.T) {
 		"client-fingerprint: firefox",
 		"public-key: 'pub+key='",
 		"short-id: '0123'",
+		"support-x25519mlkem768: true",
 		"grpc-service-name: gun",
 	} {
 		if !strings.Contains(vlessClash, want) {
 			t.Fatalf("VLESS Clash config missing %q:\n%s", want, vlessClash)
 		}
+	}
+	clashSubscription := BuildClashYAML(&SubscriptionBundle{
+		LinkItems: []ShareLinkItem{{Protocol: proto.ProtocolVLESS, ClashConfig: vlessClash}},
+	}, nil)
+	if !strings.Contains(clashSubscription, "support-x25519mlkem768: true") {
+		t.Fatalf("Clash subscription missing REALITY ML-KEM option:\n%s", clashSubscription)
 	}
 
 	vmessWS := model.Inbound{

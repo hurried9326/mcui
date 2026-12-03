@@ -181,6 +181,8 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
     - `Trojan`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
     - `Shadowsocks`（含传统 AEAD、SS 2022 与 ShadowTLS v3 `plugin: shadow-tls`；默认启用 `udp: true`）
     - `Mieru`（`type: mieru`，支持 `TCP` / `UDP` 与 `port-range`；默认启用 `udp: true`，并透传 `multiplexing`、`handshake-mode`、`traffic-pattern`）
+  - VLESS + REALITY 的单节点 YAML 与 `?format=clash` 聚合订阅都会在 `reality-opts` 中设置 `support-x25519mlkem768: true`，以兼容要求 X25519MLKEM768 密钥交换的新版 Xray。客户端 Mihomo 内核需支持该选项，并使用带有相应密钥交换能力的指纹（例如 `chrome`）。
+  - Xray `v26.7.11` 至 `v26.9.8` 在未设置 `minClientVer` 时会默认拒绝 Mihomo 的 `1.8.2` 客户端版本标记。上述 ML-KEM 选项不能绕过此版本限制；遇到该组合时需升级服务端或调整服务端的 `minClientVer`。
   - **以下情况不支持 Clash 配置导出**（前端按钮将禁用并提示）：
     - `NaiveProxy`（`naive`）；
     - 使用 `xhttp` 传输层；
