@@ -105,6 +105,7 @@ issue_cert() {
   chmod 600 "$CONFIG/tls/privkey.pem"
   chmod 644 "$CONFIG/tls/fullchain.pem"
   "$ACME/acme.sh" --install-cert --home "$ACME" -d "$host" --fullchain-file "$CONFIG/tls/fullchain.pem" --key-file "$CONFIG/tls/privkey.pem" --reloadcmd 'if systemctl is-active --quiet mcui-master.service; then systemctl restart mcui-master.service; fi'
+  printf '%s\n' "$host" > "$CONFIG/acme-domain"
   cat > /etc/systemd/system/mcui-acme-renew.service <<EOF
 [Unit]
 Description=Renew MCUI panel certificate
@@ -225,7 +226,7 @@ install_master() {
 menu() {
   require_root
   [[ -f $CONFIG/master.env ]] || fail '未检测到安装，请使用 install 命令'
-  echo '1 状态  2 启动  3 停止  4 重启  5 日志  6 升级  7 修改端口  8 证书状态  9 检查证书续期'
+  echo '1 状态  2 启动  3 停止  4 重启  5 日志  6 升级  7 修改端口  8 证书状态  9 手动续期证书'
   ask '请选择: ' ''
   case $REPLY in
     1) systemctl status mcui-master --no-pager || true;;
@@ -234,7 +235,7 @@ menu() {
     6) upgrade;;
     7) change_port;;
     8) openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -subject -dates;;
-    9) systemctl start mcui-acme-renew.service; systemctl status mcui-acme-renew.service --no-pager || true;;
+    9) [[ -f $CONFIG/acme-domain ]] || fail '当前证书由用户或反向代理管理'; "$ACME/acme.sh" --renew --home "$ACME" -d "$(cat "$CONFIG/acme-domain")" --force;;
     *) fail '无效选项';;
   esac
 }
