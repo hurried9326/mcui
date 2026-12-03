@@ -24,6 +24,19 @@
   - **无 `systemd` / `OpenRC` 环境**（如容器或其它 init 系统）：安装脚本仍可下载二进制并生成 `/etc/mcui-agent/agent.json`，需自行托管启动。
   - **节点依赖**：需 `root` 权限及 `curl` 或 `wget`；通过 HTTPS 连接主控、探测公网 IP 或远程下发内核时需具备可用根证书（`ca-certificates`）。
 
+## 一键安装主控
+
+以 root 在使用 systemd 的 Linux amd64 或 arm64 服务器运行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hurried9326/mcui/master/scripts/install-master.sh -o /tmp/mcui-install.sh
+bash /tmp/mcui-install.sh install
+```
+
+向导支持自定义端口、自动签发域名或公网 IP 证书、使用已有证书或反向代理，并可选择安装本机 Agent。自动签发证书使用独立的 acme.sh 和 systemd 定时器续期。HTTP-01 要求公网 80 端口可达且本机 80 端口空闲，Cloudflare DNS-01 需要有 Zone Read 和 DNS Edit 权限的 API Token。IP 证书有效期约六天，请保持自动续期可用。面板端口需要在防火墙及云服务商安全组中放行。
+
+安装完成后运行 `mcui` 管理服务、升级、修改端口及检查证书。安装目录、维护方式和限制见 [技术参考文档](docs/technical-reference.md#主控一键安装)。
+
 ## Docker Compose 部署
 
 仓库根目录提供 Docker Compose 配置文件 **[`compose.yaml`](compose.yaml)**，默认拉取预构建多架构镜像 `ghcr.io/hurried9326/mcui:latest` 并挂载持久化数据卷 `mcui-data:/data`。

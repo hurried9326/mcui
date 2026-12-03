@@ -193,6 +193,16 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 ---
 
+## 主控一键安装
+
+使用 README 中的安装命令运行交互向导，或在 `install` 后指定 GitHub Release 版本。脚本下载最新稳定版 Master 和两种架构的 Agent，使用 Release 的 `SHA256SUMS` 校验。安装需要 root 和 systemd，支持 Linux amd64 / arm64，缺少依赖时通过系统包管理器安装。
+
+向导可设置面板端口和管理员凭据，账号与密码支持字母、数字和 `_ . @ -`，留空时随机生成。首次凭据显示在安装输出中。脚本创建 `mcui-master.service`，程序位于 `/opt/mcui`，配置位于 `/etc/mcui`，数据库位于 `/var/lib/mcui`。HTTPS 使用域名或公网 IP 自动签发时，独立的 acme.sh 数据存于 `/var/lib/mcui-acme`，由 `mcui-acme-renew.timer` 定期检查续期。续期成功后重启主控加载证书。Cloudflare Token 由 acme.sh 保存，备份时应保护该目录。
+
+HTTP-01 使用公网 80 端口验证，要求本机 80 端口空闲。DNS-01 可使用 Cloudflare，导入已有证书时脚本复制证书文件，后续更新需同步替换 `/etc/mcui/tls` 中的文件并重启主控。选择反向代理时主控仅监听回环地址，代理需支持 WebSocket。
+
+选择本机 Agent 时，脚本通过安装时的面板地址注册并安装，要求该地址从服务器本机也可访问。检测到已有 Agent 会保留配置。通过 `mcui` 菜单可查看服务和证书、重启、升级及更改端口。升级前将数据库备份到 `/var/lib/mcui/mcui.db.backup`。更改端口后需要同步修改现有反向代理及 Agent 的连接地址。初次安装完成后还可从面板安装代理内核。
+
 ## Agent 部署与命令行参数
 
 ### install-agent.sh 脚本行为
