@@ -1,5 +1,20 @@
 import { useMemo, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd';
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from 'antd';
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type ManagedCertificate, type NodeItem } from './api';
@@ -15,6 +30,19 @@ interface CreateValues {
 
 function formatDate(epochMs: number): string {
   return epochMs ? new Date(epochMs).toLocaleString() : '尚未签发';
+}
+
+function renderCertStatus(status: string): { label: string; color: string } {
+  switch (status) {
+    case 'active':
+      return { label: '有效', color: 'success' };
+    case 'error':
+      return { label: '异常', color: 'error' };
+    case 'pending':
+      return { label: '签发中', color: 'processing' };
+    default:
+      return { label: status || '未知', color: 'default' };
+  }
 }
 
 export default function CertificatesPage() {
@@ -82,55 +110,177 @@ export default function CertificatesPage() {
       title: '域名',
       dataIndex: 'domains',
       key: 'domains',
-      render: (domains: string[]) => <Space direction="vertical" size={2}>{domains.map((domain) => <Typography.Text key={domain}>{domain}</Typography.Text>)}</Space>,
+      width: 220,
+      render: (domains: string[]) => (
+        <Space orientation="vertical" size={2} style={{ maxWidth: 220 }}>
+          {domains.map((domain) => (
+            <Tooltip key={domain} title={domain}>
+              <Typography.Text className="mono mcui-ellipsis" strong>
+                {domain}
+              </Typography.Text>
+            </Tooltip>
+          ))}
+        </Space>
+      ),
     },
     {
       title: '状态 / 到期时间',
       key: 'status',
-      render: (_: unknown, item: ManagedCertificate) => (
-        <Space direction="vertical" size={2}>
-          <Tag color={item.status === 'active' ? 'green' : item.status === 'error' ? 'red' : 'blue'}>{item.status}</Tag>
-          <Typography.Text type="secondary">{formatDate(item.notAfter)}</Typography.Text>
-          {item.lastError && <Typography.Text type="danger">{item.lastError}</Typography.Text>}
-        </Space>
-      ),
-    },
-    { title: '验证方式', dataIndex: 'challenge', key: 'challenge', render: (value: string) => value.toUpperCase() },
-    {
-      title: '已下发节点',
-      key: 'nodes',
+      width: 230,
       render: (_: unknown, item: ManagedCertificate) => {
-        const paths = Object.keys(item.nodePaths ?? {});
-        return <Space wrap>{paths.map((nodeId) => <Tag key={nodeId}>{nodes.find((node) => String(node.id) === nodeId)?.name ?? `节点 ${nodeId}`}</Tag>)}</Space>;
+        const st = renderCertStatus(item.status);
+        return (
+          <Space orientation="vertical" size={2} style={{ maxWidth: 230 }}>
+            <Space size={6} wrap={false}>
+              <Tag color={st.color} style={{ marginInlineEnd: 0 }}>
+                {st.label}
+              </Tag>
+              <Typography.Text type="secondary" className="mono mcui-nowrap" style={{ fontSize: 12 }}>
+                {formatDate(item.notAfter)}
+              </Typography.Text>
+            </Space>
+            {item.lastError && (
+              <Tooltip title={item.lastError}>
+                <Typography.Text type="danger" className="mcui-ellipsis" style={{ fontSize: 12 }}>
+                  {item.lastError}
+                </Typography.Text>
+              </Tooltip>
+            )}
+          </Space>
+        );
       },
     },
     {
-      title: '操作', key: 'actions',
+      title: '验证方式',
+      dataIndex: 'challenge',
+      key: 'challenge',
+      width: 100,
+      render: (value: string) => <Tag style={{ marginInlineEnd: 0 }}>{value.toUpperCase()}</Tag>,
+    },
+    {
+      title: '已下发节点',
+      key: 'nodes',
+      width: 200,
+      render: (_: unknown, item: ManagedCertificate) => {
+        const paths = Object.keys(item.nodePaths ?? {});
+        if (paths.length === 0) {
+          return <Typography.Text type="secondary">尚未下发</Typography.Text>;
+        }
+        return (
+          <Space size={[4, 4]} wrap>
+            {paths.map((nodeId) => (
+              <Tag key={nodeId} style={{ marginInlineEnd: 0 }}>
+                {nodes.find((node) => String(node.id) === nodeId)?.name ?? `节点 ${nodeId}`}
+              </Tag>
+            ))}
+          </Space>
+        );
+      },
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 215,
+      align: 'right' as const,
       render: (_: unknown, item: ManagedCertificate) => (
-        <Space wrap>
-          <Button size="small" icon={<SendOutlined />} onClick={() => { setDeploying(item); setDeployNodeIds(item.nodeIds); }}>下发</Button>
-          <Button size="small" icon={<ReloadOutlined />} loading={renewMutation.isPending && renewMutation.variables === item.id} onClick={() => renewMutation.mutate(item.id)}>立即续期</Button>
-          <Popconfirm title="删除这张证书及 Master 上保存的密钥材料？" description="节点已部署的文件不会自动删除。" onConfirm={() => deleteMutation.mutate(item.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />} loading={deleteMutation.isPending && deleteMutation.variables === item.id}>删除</Button>
+        <div className="mcui-table-actions" style={{ gap: 6 }}>
+          <Button
+            size="small"
+            icon={<SendOutlined />}
+            onClick={() => {
+              setDeploying(item);
+              setDeployNodeIds(item.nodeIds);
+            }}
+          >
+            下发
+          </Button>
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={renewMutation.isPending && renewMutation.variables === item.id}
+            onClick={() => renewMutation.mutate(item.id)}
+          >
+            续期
+          </Button>
+          <Popconfirm
+            title="删除这张证书及 Master 上保存的密钥材料？"
+            description="节点已部署的文件不会自动删除。"
+            onConfirm={() => deleteMutation.mutate(item.id)}
+          >
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              loading={deleteMutation.isPending && deleteMutation.variables === item.id}
+            >
+              删除
+            </Button>
           </Popconfirm>
-        </Space>
+        </div>
       ),
     },
   ];
 
   return (
-    <Space direction="vertical" size={18} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+      <div className="mcui-page-header">
+        <div className="mcui-page-header-meta">
+          <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
+            ACME 证书管理
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+            集中签发、自动续期并通过加密隧道下发 TLS 证书至各代理节点
+          </Typography.Text>
+        </div>
+        <div className="mcui-filter-bar">
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              form.setFieldsValue({ challenge: 'dns-01', directory: 'production', nodeIds: [] });
+              setCreateOpen(true);
+            }}
+          >
+            申请证书
+          </Button>
+        </div>
+      </div>
+
       <Alert
         showIcon
         type="info"
-        message="ACME 证书集中签发、续期与节点下发"
-        description={<>DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit）；HTTP-01 要求域名的 80 端口可访问，并将 <code>/.well-known/acme-challenge/</code> 转发到 Master。证书私钥和 DNS Token 保存在 Master 数据目录的受限权限文件中，通过 Yamux 隧道传输；在入站 TLS 配置中选择已下发的证书即可。续期会提前 30 天尝试，并重启节点上正在运行的 Xray / sing-box 以加载新证书。</>}
+        title="ACME 证书集中签发、续期与节点下发说明"
+        description={
+          <>
+            DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit）；HTTP-01 要求域名的 80 端口可访问，并将{' '}
+            <code>/.well-known/acme-challenge/</code> 转发到 Master。证书私钥和 DNS Token 保存在 Master
+            数据目录的受限权限文件中，通过 Yamux 隧道传输；在入站 TLS 配置中选择已下发的证书即可。续期会提前 30
+            天尝试，并重启节点上正在运行的 Xray / sing-box 以加载新证书。
+          </>
+        }
       />
+
       <Card
-        title={<Space><SafetyCertificateOutlined />证书管理</Space>}
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => { form.setFieldsValue({ challenge: 'dns-01', directory: 'production', nodeIds: [] }); setCreateOpen(true); }}>申请证书</Button>}
+        className="mcui-card"
+        size="small"
+        title={
+          <Space size={8}>
+            <SafetyCertificateOutlined />
+            <span>托管证书列表</span>
+            <Tag>{certificates.length} 张</Tag>
+          </Space>
+        }
       >
-        <Table rowKey="id" loading={isLoading} dataSource={certificates} columns={columns} pagination={{ pageSize: 8 }} scroll={{ x: 900 }} />
+        <Table
+          rowKey="id"
+          size="small"
+          loading={isLoading}
+          dataSource={certificates}
+          columns={columns}
+          pagination={{ pageSize: 12, hideOnSinglePage: true }}
+          scroll={{ x: 960 }}
+          locale={{ emptyText: '暂无托管证书，点击右上角「申请证书」开始签发' }}
+        />
       </Card>
 
       <Modal

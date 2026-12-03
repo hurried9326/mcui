@@ -626,13 +626,24 @@ export default function XrayRoutingPage({
     },
     {
       title: '参数与链路摘要',
-      render: (_, row) => <Text className="mono" style={{ fontSize: 12 }}>{summarizeOutbound(row)}</Text>,
+      ellipsis: { showTitle: false },
+      render: (_, row) => {
+        const summary = summarizeOutbound(row);
+        return (
+          <Tooltip title={summary}>
+            <Text className="mono mcui-ellipsis" style={{ fontSize: 12 }}>
+              {summary}
+            </Text>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '操作',
-      width: 170,
+      width: 160,
+      align: 'right',
       render: (_, row) => (
-        <Space size={4}>
+        <div className="mcui-table-actions">
           <Button
             type="link"
             size="small"
@@ -671,7 +682,7 @@ export default function XrayRoutingPage({
           >
             <Button type="link" size="small" danger icon={<DeleteOutlined />} />
           </Popconfirm>
-        </Space>
+        </div>
       ),
     },
   ];
@@ -686,7 +697,7 @@ export default function XrayRoutingPage({
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             Xray 路由与出站编排 (3x-ui 模板)
           </Typography.Title>
@@ -708,7 +719,24 @@ export default function XrayRoutingPage({
           />
 
           <Tooltip title="从服务端重新加载">
-            <Button icon={<ReloadOutlined />} onClick={() => { if (!dirty || window.confirm('当前配置有未保存的修改，确认重载？')) void refetchConfig(); }} disabled={!selectedNodeId} />
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={() => {
+                if (!dirty) {
+                  void refetchConfig();
+                  return;
+                }
+                Modal.confirm({
+                  title: '确认重新加载配置？',
+                  content: '当前存在未保存的修改，重新加载将丢弃这些修改。',
+                  okText: '放弃修改并重载',
+                  cancelText: '取消',
+                  okButtonProps: { danger: true },
+                  onOk: () => void refetchConfig(),
+                });
+              }}
+              disabled={!selectedNodeId}
+            />
           </Tooltip>
 
           <Popconfirm
@@ -735,6 +763,36 @@ export default function XrayRoutingPage({
 
         <Spin spinning={configLoading}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {dirty && (
+              <div className="mcui-dirty-banner">
+                <Text strong style={{ fontSize: 13 }}>
+                  当前有未保存的 Xray 路由 / 出站修改，请记得保存并下发至节点
+                </Text>
+                <Space size={8}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      if (!configData) return;
+                      const next = templateFromConfig(configData);
+                      setTemplate(next);
+                      setAdvancedJsonText(serializeSection(next, jsonSection));
+                      setDirty(false);
+                    }}
+                  >
+                    放弃修改
+                  </Button>
+                  <Button
+                    size="small"
+                    type="primary"
+                    icon={<SaveOutlined />}
+                    loading={saveMutation.isPending}
+                    onClick={() => saveMutation.mutate()}
+                  >
+                    立即保存并下发
+                  </Button>
+                </Space>
+              </div>
+            )}
             {selectedNode && (!selectedNode.online || !selectedNodeXraySlot?.installed) && (
               <Alert
                 type="warning"
@@ -830,7 +888,7 @@ export default function XrayRoutingPage({
                           <Table
                             rowKey="__idx"
                             size="small"
-                            scroll={{ x: 760 }}
+                            scroll={{ x: 860 }}
                             columns={outboundColumns}
                             dataSource={outboundRows}
                             pagination={false}

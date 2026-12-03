@@ -59,7 +59,7 @@ export default function OverviewPage() {
   return (
     <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             集群运行总览
           </Typography.Title>
@@ -67,7 +67,7 @@ export default function OverviewPage() {
             汇总全部受控 Agent、代理内核实例与跨节点流量吞吐
           </Typography.Text>
         </div>
-        <Space size={8}>
+        <Space size={8} wrap>
           <Button icon={<ClusterOutlined />} onClick={() => navigate('/nodes')}>
             节点管理
           </Button>
@@ -80,17 +80,17 @@ export default function OverviewPage() {
       <div className="stat-grid">
         <Card className="mcui-kpi-card" size="small">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                 在线节点 / 总节点
               </Typography.Text>
-              <div className="mono" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
+              <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.onlineNodes ?? 0}
                 <Typography.Text type="secondary" style={{ fontSize: 14, fontWeight: 500, marginLeft: 4 }}>
                   / {stats?.totalNodes ?? 0}
                 </Typography.Text>
               </div>
-              <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
+              <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
                 零端口出站 WebSocket 隧道
               </Typography.Text>
             </div>
@@ -102,19 +102,21 @@ export default function OverviewPage() {
 
         <Card className="mcui-kpi-card" size="small">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                 运行中内核 / 已安装
               </Typography.Text>
-              <div className="mono" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
+              <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.runningCores ?? 0}
                 <Typography.Text type="secondary" style={{ fontSize: 14, fontWeight: 500, marginLeft: 4 }}>
                   / {stats?.installedCores ?? 0}
                 </Typography.Text>
               </div>
-              <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
-                {installedCoreSummary}
-              </Typography.Text>
+              <Tooltip title={installedCoreSummary}>
+                <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
+                  {installedCoreSummary}
+                </Typography.Text>
+              </Tooltip>
             </div>
             <div className="mcui-kpi-icon" style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#10b981' }}>
               <ThunderboltOutlined />
@@ -124,17 +126,17 @@ export default function OverviewPage() {
 
         <Card className="mcui-kpi-card" size="small">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                 入站配置 / 活跃客户
               </Typography.Text>
-              <div className="mono" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
+              <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.totalInbounds ?? 0}
                 <Typography.Text type="secondary" style={{ fontSize: 14, fontWeight: 500, marginLeft: 6 }}>
                   入站
                 </Typography.Text>
               </div>
-              <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
+              <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
                 活跃客户 {stats?.activeClients ?? 0} / {stats?.totalClients ?? 0}
               </Typography.Text>
             </div>
@@ -146,11 +148,11 @@ export default function OverviewPage() {
 
         <Card className="mcui-kpi-card" size="small">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-            <div style={{ minWidth: 0 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
                 全网实时吞吐
               </Typography.Text>
-              <div className="mono" style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.45, marginTop: 6 }}>
+              <div className="mono mcui-nowrap" style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.45, marginTop: 6 }}>
                 <div style={{ color: '#10b981' }}>
                   <ArrowUpOutlined /> {formatSpeed(stats?.netUpRate ?? 0)}
                 </div>
@@ -158,9 +160,11 @@ export default function OverviewPage() {
                   <ArrowDownOutlined /> {formatSpeed(stats?.netDownRate ?? 0)}
                 </div>
               </div>
-              <Typography.Text type="secondary" className="mono" style={{ fontSize: 11.5, marginTop: 2, display: 'block' }}>
-                累计 ↑{formatBytes(stats?.totalTrafficUp ?? 0)} / ↓{formatBytes(stats?.totalTrafficDn ?? 0)}
-              </Typography.Text>
+              <Tooltip title={`累计上行 ${formatBytes(stats?.totalTrafficUp ?? 0)} / 累计下行 ${formatBytes(stats?.totalTrafficDn ?? 0)}`}>
+                <Typography.Text type="secondary" className="mono mcui-ellipsis" style={{ fontSize: 11.5, marginTop: 2, display: 'block' }}>
+                  累计 ↑{formatBytes(stats?.totalTrafficUp ?? 0)} / ↓{formatBytes(stats?.totalTrafficDn ?? 0)}
+                </Typography.Text>
+              </Tooltip>
             </div>
             <div className="mcui-kpi-icon" style={{ background: 'rgba(14, 165, 233, 0.12)', color: '#0ea5e9' }}>
               <ArrowUpOutlined />
@@ -191,7 +195,7 @@ export default function OverviewPage() {
           loading={isLoading}
           pagination={{ pageSize: 12, hideOnSinglePage: true }}
           dataSource={nodes}
-          scroll={{ x: 760 }}
+          scroll={{ x: 960 }}
           onRow={(record) => ({
             onClick: () => navigate(`/nodes/${record.id}`),
             className: 'mcui-clickable-row',
@@ -201,42 +205,50 @@ export default function OverviewPage() {
             {
               title: '节点',
               key: 'name',
+              width: 240,
               render: (_, r) => (
-                <Space size={8} wrap>
-                  <span className={`mcui-dot ${r.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
-                  <span style={{ fontWeight: 600 }}>{r.name}</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span className={`mcui-dot ${r.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
+                    <Tooltip title={r.name}>
+                      <span className="mcui-ellipsis" style={{ fontWeight: 600 }}>
+                        {r.name}
+                      </span>
+                    </Tooltip>
+                    {r.configDirty && <Tag color="warning" style={{ marginInlineEnd: 0 }}>待同步</Tag>}
+                    {r.agentUpdateState === 'updating' ? (
+                      <Tag color="processing" style={{ marginInlineEnd: 0 }}>更新中</Tag>
+                    ) : r.agentUpdateAvailable ? (
+                      <Tooltip title={`Agent 可更新: ${r.agentVersion || '-'} → ${r.latestAgentVersion}`}>
+                        <Tag color="processing" style={{ marginInlineEnd: 0 }}>可更新</Tag>
+                      </Tooltip>
+                    ) : null}
+                  </div>
                   {(r.publicHost || r.publicIpv4) && (
-                    <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>
+                    <Typography.Text type="secondary" className="mono mcui-ellipsis" style={{ fontSize: 12, paddingLeft: 19 }}>
                       {r.publicHost || r.publicIpv4}
                     </Typography.Text>
                   )}
-                  {r.configDirty && <Tag color="warning">待同步</Tag>}
-                  {r.agentUpdateState === 'updating' ? (
-                    <Tag color="processing">Agent 更新中</Tag>
-                  ) : r.agentUpdateAvailable ? (
-                    <Tooltip title={`Agent 可更新: ${r.agentVersion || '-'} → ${r.latestAgentVersion}`}>
-                      <Tag color="processing">可更新</Tag>
-                    </Tooltip>
-                  ) : null}
-                </Space>
+                </div>
               ),
             },
             {
               title: '内核状态',
               key: 'cores',
+              width: 220,
               render: (_, r) => <NodeCoreSummary cores={r.cores} emptyText="未安装内核" maxInline={2} />,
             },
             {
               title: 'CPU / 内存',
               key: 'res',
-              width: 220,
+              width: 210,
               render: (_, r) => {
                 const cpuPct = Math.min(100, Math.round(r.cpuPercent));
                 const memPct = r.memTotal > 0 ? Math.min(100, Math.round((r.memUsed / r.memTotal) * 100)) : 0;
                 return (
                   <Space size={12} style={{ width: '100%' }}>
-                    <div style={{ width: 92 }}>
-                      <Typography.Text style={{ fontSize: 11 }} type="secondary">
+                    <div style={{ width: 88 }}>
+                      <Typography.Text style={{ fontSize: 11 }} className="mcui-nowrap" type="secondary">
                         CPU {r.cpuPercent.toFixed(0)}%
                       </Typography.Text>
                       <Progress
@@ -246,8 +258,8 @@ export default function OverviewPage() {
                         strokeColor={resourceStrokeColor(cpuPct, '#2563eb')}
                       />
                     </div>
-                    <div style={{ width: 92 }}>
-                      <Typography.Text style={{ fontSize: 11 }} type="secondary">
+                    <div style={{ width: 88 }}>
+                      <Typography.Text style={{ fontSize: 11 }} className="mcui-nowrap" type="secondary">
                         MEM {memPct}%
                       </Typography.Text>
                       <Progress
@@ -264,8 +276,9 @@ export default function OverviewPage() {
             {
               title: '实时速率',
               key: 'rate',
+              width: 190,
               render: (_, r) => (
-                <span className="mono" style={{ fontSize: 12.5 }}>
+                <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                   ↑ {formatSpeed(r.netUpRate)} / ↓ {formatSpeed(r.netDownRate)}
                 </span>
               ),
@@ -273,9 +286,9 @@ export default function OverviewPage() {
             {
               title: '在线时长',
               key: 'uptime',
-              width: 96,
+              width: 100,
               render: (_, r) => (
-                <span className="mono" style={{ fontSize: 12.5 }}>
+                <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                   {r.online ? formatUptime(r.uptime) : '离线'}
                 </span>
               ),
@@ -283,19 +296,17 @@ export default function OverviewPage() {
             {
               title: '快捷操作',
               key: 'actions',
-              width: 84,
+              width: 112,
               align: 'right',
               render: (_, r) => (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate(`/inbounds?node=${r.id}`);
-                  }}
-                >
-                  入站
-                </Button>
+                <div className="mcui-table-actions" onClick={(e) => e.stopPropagation()}>
+                  <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => navigate(`/nodes/${r.id}`)}>
+                    详情
+                  </Button>
+                  <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => navigate(`/inbounds?node=${r.id}`)}>
+                    入站
+                  </Button>
+                </div>
               ),
             },
           ]}

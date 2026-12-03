@@ -79,6 +79,36 @@ body,
   z-index: 20;
 }
 
+.mcui-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mcui-header-title-wrap {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.mcui-header-title,
+.mcui-header-subtitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcui-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .mcui-content {
   padding: 24px;
   max-width: 1380px;
@@ -91,14 +121,79 @@ body,
   justify-content: space-between;
   align-items: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 12px 16px;
+}
+
+.mcui-page-header-meta {
+  min-width: 0;
+  flex: 1 1 280px;
 }
 
 .mcui-filter-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+}
+
+.mcui-nowrap {
+  white-space: nowrap !important;
+}
+
+.mcui-ellipsis {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.mcui-table-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  white-space: nowrap !important;
+}
+
+.ant-table-wrapper .ant-tag {
+  white-space: nowrap;
+}
+
+.mcui-descriptions .ant-descriptions-item-label {
+  white-space: nowrap;
+}
+
+.mcui-descriptions .ant-descriptions-item-content {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.mcui-kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.mcui-kv-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mcui-kv-value {
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mcui-card {
@@ -111,7 +206,15 @@ body,
   border: 1px solid var(--mcui-border) !important;
   box-shadow: var(--mcui-shadow-sm);
   border-radius: 12px !important;
+  height: 100%;
   transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mcui-kpi-card .ant-card-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .mcui-kpi-card:hover {
@@ -148,6 +251,35 @@ body,
   transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
 }
 
+.mcui-node-card .ant-card-head-wrapper {
+  gap: 8px;
+}
+
+.mcui-node-card .ant-card-head-title {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mcui-node-card .ant-card-extra {
+  flex-shrink: 0;
+  margin-inline-start: 4px;
+}
+
+.mcui-node-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mcui-node-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
 .mcui-node-card:hover {
   border-color: var(--mcui-accent) !important;
   box-shadow: var(--mcui-shadow-md);
@@ -166,6 +298,8 @@ body,
   height: 26px;
   border-radius: 999px;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid var(--mcui-border);
   background: var(--mcui-surface-subtle);
   color: var(--mcui-text-secondary);
@@ -246,6 +380,7 @@ body,
   gap: 5px;
   font-size: 12px;
   line-height: 20px;
+  white-space: nowrap !important;
 }
 
 .mcui-core-emblem {
@@ -262,6 +397,38 @@ body,
   border-radius: 12px !important;
   background: var(--mcui-surface) !important;
   box-shadow: var(--mcui-shadow-sm);
+}
+
+.mcui-core-slot-card .ant-card-head {
+  padding-block: 8px;
+}
+
+.mcui-core-slot-card .ant-card-head-wrapper {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.mcui-core-slot-card .ant-card-head-title {
+  min-width: 200px;
+  flex: 1 1 240px;
+  padding-block: 2px;
+}
+
+.mcui-core-slot-card .ant-card-extra {
+  margin-inline-start: auto;
+  padding-block: 2px;
+}
+
+.mcui-dirty-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--mcui-accent-border);
+  background: var(--mcui-accent-soft);
 }
 
 .mcui-section-header {

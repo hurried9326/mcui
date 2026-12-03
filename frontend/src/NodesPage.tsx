@@ -187,7 +187,7 @@ export default function NodesPage() {
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             节点与内核管理
           </Typography.Title>
@@ -255,18 +255,28 @@ export default function NodesPage() {
                 hoverable
                 onClick={() => navigate(`/nodes/${n.id}`)}
                 title={
-                  <Space size={8}>
+                  <div className="mcui-node-card-title">
                     <span className={`mcui-dot ${n.online ? 'mcui-dot-online' : 'mcui-dot-offline'}`} />
-                    <span>{n.name}</span>
-                    {n.configDirty && <Tag color="warning">待同步</Tag>}
+                    <Tooltip title={n.name}>
+                      <span className="mcui-node-card-name">{n.name}</span>
+                    </Tooltip>
+                    {n.configDirty && (
+                      <Tag color="warning" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                        待同步
+                      </Tag>
+                    )}
                     {n.agentUpdateState === 'updating' ? (
-                      <Tag color="processing">Agent 更新中</Tag>
+                      <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                        更新中
+                      </Tag>
                     ) : n.agentUpdateAvailable ? (
                       <Tooltip title={`Agent 可更新: ${n.agentVersion || '-'} → ${n.latestAgentVersion}`}>
-                        <Tag color="processing">可更新</Tag>
+                        <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
+                          可更新
+                        </Tag>
                       </Tooltip>
                     ) : null}
-                  </Space>
+                  </div>
                 }
                 extra={
                   <Space size={2} onClick={(e) => e.stopPropagation()}>
@@ -329,17 +339,26 @@ export default function NodesPage() {
                 }
               >
                 <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
-                    <Typography.Text type="secondary">出口地址</Typography.Text>
-                    <span className="mono">{n.publicHost || n.publicIpv4 || '等待上报...'}</span>
+                  <div className="mcui-kv-row">
+                    <Typography.Text type="secondary" className="mcui-kv-label">
+                      出口地址
+                    </Typography.Text>
+                    <Tooltip title={n.publicHost || n.publicIpv4 || '等待上报'}>
+                      <span className="mono mcui-kv-value">{n.publicHost || n.publicIpv4 || '等待上报...'}</span>
+                    </Tooltip>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12.5, flexShrink: 0 }}>
+                  <div className="mcui-kv-row">
+                    <Typography.Text type="secondary" className="mcui-kv-label">
                       代理内核
                     </Typography.Text>
-                    <div style={{ textAlign: 'right' }}>
-                      <NodeCoreSummary cores={n.cores} emptyText="未安装内核 · 点击部署" maxInline={2} />
+                    <div style={{ textAlign: 'right', minWidth: 0 }}>
+                      <NodeCoreSummary
+                        cores={n.cores}
+                        emptyText="未安装 · 点击部署"
+                        maxInline={2}
+                        showStateText={false}
+                      />
                     </div>
                   </div>
 
@@ -365,15 +384,16 @@ export default function NodesPage() {
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
+                      gap: 8,
                       fontSize: 12,
                       paddingTop: 6,
                       borderTop: '1px solid var(--mcui-border)',
                       color: 'var(--mcui-text-secondary)',
                     }}
                   >
-                    <span>↑ {formatSpeed(n.netUpRate)}</span>
-                    <span>↓ {formatSpeed(n.netDownRate)}</span>
-                    <span>{n.online ? formatUptime(n.uptime) : '离线'}</span>
+                    <span className="mcui-nowrap">↑ {formatSpeed(n.netUpRate)}</span>
+                    <span className="mcui-nowrap">↓ {formatSpeed(n.netDownRate)}</span>
+                    <span className="mcui-nowrap">{n.online ? formatUptime(n.uptime) : '离线'}</span>
                   </div>
                 </Space>
               </Card>
@@ -506,7 +526,21 @@ export default function NodesPage() {
         onClose={() => navigate('/nodes')}
         extra={
           activeNode && (
-            <Space wrap>
+            <Space size={6} wrap>
+              <Button
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() => {
+                  setEditingNode(activeNode);
+                  editForm.setFieldsValue({
+                    name: activeNode.name,
+                    publicHost: activeNode.publicHost,
+                    remark: activeNode.remark,
+                  });
+                }}
+              >
+                编辑
+              </Button>
               <Button
                 size="small"
                 icon={<ApartmentOutlined />}
@@ -548,7 +582,7 @@ export default function NodesPage() {
           )
         ) : (
           <Space orientation="vertical" size={20} style={{ width: '100%' }}>
-            <Descriptions size="small" bordered column={2}>
+            <Descriptions className="mcui-descriptions" size="small" bordered column={{ xs: 1, sm: 2 }}>
               <Descriptions.Item label="主机名">{activeNode.hostname || '-'}</Descriptions.Item>
               <Descriptions.Item label="系统架构">
                 {activeNode.os ? `${activeNode.os} / ${activeNode.arch}` : '-'}

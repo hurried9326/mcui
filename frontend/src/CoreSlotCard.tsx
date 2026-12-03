@@ -135,29 +135,35 @@ export default function CoreSlotCard({
       className="mcui-core-slot-card"
       size="small"
       title={
-        <Space size={10}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <CoreSlotEmblem coreType={slot.coreType} size={30} />
-          <div style={{ lineHeight: 1.25 }}>
+          <div style={{ lineHeight: 1.25, minWidth: 0, flex: 1 }}>
             <Space size={6} wrap>
-              <Typography.Text strong>{meta.fullName}</Typography.Text>
+              <Typography.Text strong className="mcui-nowrap">
+                {meta.fullName}
+              </Typography.Text>
               {slot.installed && slot.installedVersion && (
                 <Tag className="mono" style={{ marginInlineEnd: 0 }}>
                   {slot.installedVersion}
                 </Tag>
               )}
               {slot.coreType === 'sing-box' && slot.v2rayApi && (
-                <Tag color="green" style={{ marginInlineEnd: 0 }}>按用户精确统计</Tag>
+                <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                  按用户统计
+                </Tag>
               )}
               <Tag color={stateMeta.tagColor} className="mcui-core-pill" style={{ marginInlineEnd: 0 }}>
                 <span className={`mcui-dot mcui-dot-sm ${stateMeta.dotClass}`} />
                 <span>{slot.state === 'installing' ? `安装中 ${slot.progressPct}%` : stateMeta.label}</span>
               </Tag>
             </Space>
-            <Typography.Text type="secondary" style={{ fontSize: 11.5, display: 'block' }}>
-              {meta.description}
-            </Typography.Text>
+            <Tooltip title={meta.description}>
+              <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 11.5, display: 'block', marginTop: 2 }}>
+                {meta.description}
+              </Typography.Text>
+            </Tooltip>
           </div>
-        </Space>
+        </div>
       }
       extra={
         slot.installed && (
@@ -240,36 +246,50 @@ export default function CoreSlotCard({
           </Space>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <Space size={8} wrap style={{ flex: 1, minWidth: 230 }}>
-            {slot.coreType === 'sing-box' && singboxSource === 'custom' ? <Input
-              style={{ minWidth: 200, flex: 1 }}
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          {slot.coreType === 'sing-box' && singboxSource === 'custom' ? (
+            <Input
+              style={{ minWidth: 190, flex: '1 1 200px' }}
               placeholder="输入仓库的版本标签"
               value={selectedVer}
               onChange={(event) => setSelectedVer(event.target.value)}
-            /> : <Select
-              style={{ minWidth: 200, flex: 1 }}
+            />
+          ) : (
+            <Select
+              style={{ minWidth: 190, flex: '1 1 200px' }}
               loading={loadingVers}
               placeholder={`选择 ${meta.name} 版本 (默认最新)`}
               value={targetVersion || undefined}
               onChange={setSelectedVer}
               options={versions.map((v) => ({ label: v, value: v }))}
-            />}
-            <Tooltip title={`刷新 ${meta.name} 版本目录`}>
-              <Button icon={<SyncOutlined spin={loadingVers} />} onClick={refreshVersions} />
-            </Tooltip>
-            <Button
-              type="primary"
-              icon={<CloudDownloadOutlined />}
-              disabled={!nodeOnline || slot.state === 'installing' || (slot.coreType === 'sing-box' && singboxSource === 'custom' && (!customRepository.trim() || !selectedVer.trim()))}
-              loading={installMutation.isPending}
-              onClick={() => installMutation.mutate({ version: targetVersion || 'latest' })}
-            >
-              {slot.installed ? '切换 / 升级' : `安装 ${meta.name}`}
-            </Button>
-          </Space>
+            />
+          )}
+          <Tooltip title={`刷新 ${meta.name} 版本目录`}>
+            <Button icon={<SyncOutlined spin={loadingVers} />} onClick={refreshVersions} />
+          </Tooltip>
+          <Button
+            type="primary"
+            icon={<CloudDownloadOutlined />}
+            disabled={!nodeOnline || slot.state === 'installing' || (slot.coreType === 'sing-box' && singboxSource === 'custom' && (!customRepository.trim() || !selectedVer.trim()))}
+            loading={installMutation.isPending}
+            onClick={() => installMutation.mutate({ version: targetVersion || 'latest' })}
+          >
+            {slot.installed ? '切换 / 升级' : `安装 ${meta.name}`}
+          </Button>
+        </div>
 
-          {slot.installed && (
+        {slot.installed && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+              paddingTop: 10,
+              borderTop: '1px solid var(--mcui-border)',
+            }}
+          >
             <Space size={6} wrap>
               {slot.state !== 'running' && (
                 <Tooltip title={stateMeta.awaitingConfig ? stateMeta.hint : undefined}>
@@ -308,22 +328,22 @@ export default function CoreSlotCard({
                   停止
                 </Button>
               )}
-              <Popconfirm
-                title={`确认卸载该节点上的 ${meta.fullName} 内核？(需先清空该内核下的入站)`}
-                onConfirm={() => uninstallMutation.mutate()}
-              >
-                <Button
-                  size="small"
-                  danger
-                  disabled={!nodeOnline || slot.state === 'installing'}
-                  loading={uninstallMutation.isPending}
-                >
-                  卸载
-                </Button>
-              </Popconfirm>
             </Space>
-          )}
-        </div>
+            <Popconfirm
+              title={`确认卸载该节点上的 ${meta.fullName} 内核？(需先清空该内核下的入站)`}
+              onConfirm={() => uninstallMutation.mutate()}
+            >
+              <Button
+                size="small"
+                danger
+                disabled={!nodeOnline || slot.state === 'installing'}
+                loading={uninstallMutation.isPending}
+              >
+                卸载内核
+              </Button>
+            </Popconfirm>
+          </div>
+        )}
       </Space>
     </Card>
   );

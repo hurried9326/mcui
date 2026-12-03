@@ -100,7 +100,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 680 }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             系统与外观设置
           </Typography.Title>
@@ -251,7 +251,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
       </Card>
 
       <Card className="mcui-card" size="small" title="当前管理员信息">
-        <Descriptions size="small" column={2}>
+        <Descriptions className="mcui-descriptions" size="small" column={{ xs: 1, sm: 2 }}>
           <Descriptions.Item label="账号 ID">#{user.id}</Descriptions.Item>
           <Descriptions.Item label="当前用户名">
             <Typography.Text strong>{user.username}</Typography.Text>
@@ -292,7 +292,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
               onChange={(checked) => toggleDevMutation.mutate(checked)}
             />
           </div>
-          <Descriptions size="small" column={2}>
+          <Descriptions className="mcui-descriptions" size="small" column={{ xs: 1, sm: 2 }}>
             <Descriptions.Item label="当前检测渠道">
               {agentUpdateSettings?.agentUpdateCheckDev ? (
                 <Tag color="warning">稳定版 + 开发版 (alpha)</Tag>

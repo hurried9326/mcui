@@ -7,7 +7,6 @@ import {
   Layout,
   Menu,
   Result,
-  Space,
   Spin,
   Tooltip,
   Typography,
@@ -430,9 +429,10 @@ export default function App() {
 
           <Layout style={{ background: 'var(--mcui-bg)', minWidth: 0 }}>
             <Layout.Header className="mcui-header">
-              <Space size={10} style={{ minWidth: 0 }}>
+              <div className="mcui-header-left">
                 <Button
                   type="text"
+                  style={{ flexShrink: 0 }}
                   icon={
                     isMobile ? (
                       <MenuOutlined />
@@ -444,19 +444,19 @@ export default function App() {
                   }
                   onClick={() => (isMobile ? setMobileMenuOpen(true) : setSiderCollapsed((c) => !c))}
                 />
-                <div style={{ lineHeight: 1.25, minWidth: 0 }}>
-                  <Typography.Text strong style={{ fontSize: 14.5, display: 'block' }}>
+                <div className="mcui-header-title-wrap">
+                  <Typography.Text strong className="mcui-header-title" style={{ fontSize: 14.5 }}>
                     {activeRouteMeta?.label ?? 'MCUI 控制面板'}
                   </Typography.Text>
                   {!isMobile && activeRouteMeta?.subtitle && (
-                    <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
+                    <Typography.Text type="secondary" className="mcui-header-subtitle" style={{ fontSize: 12 }}>
                       {activeRouteMeta.subtitle}
                     </Typography.Text>
                   )}
                 </div>
-              </Space>
+              </div>
 
-              <Space size={8}>
+              <div className="mcui-header-right">
                 {!isMobile && (
                   <Tooltip title={wsConnected ? 'WebSocket 实时状态推送已连接' : '实时通道重连中'}>
                     <span className="mcui-status-pill">
@@ -472,13 +472,18 @@ export default function App() {
                     onClick={toggleDarkMode}
                   />
                 </Tooltip>
-                <Typography.Text style={{ fontSize: 13 }} strong>
+                <Typography.Text
+                  strong
+                  className="mcui-ellipsis"
+                  style={{ fontSize: 13, maxWidth: isMobile ? 96 : 160 }}
+                  title={user.username}
+                >
                   {user.username}
                 </Typography.Text>
                 <Tooltip title="退出登录">
                   <Button type="text" icon={<LogoutOutlined />} onClick={handleLogout} />
                 </Tooltip>
-              </Space>
+              </div>
             </Layout.Header>
 
             <Layout.Content className="mcui-content">

@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Empty, Select, Space, Spin, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
 import { ClusterOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, type CoreType, type NodeItem } from './api';
@@ -72,37 +72,64 @@ export default function RoutingPage() {
 
   const handleSelectNode = (nextNodeId: number) => {
     if (!nextNodeId || nextNodeId === selectedNodeId) return;
-    if (dirty && !window.confirm('当前配置有未保存的修改，确认切换节点？')) return;
-
-    const targetNode = nodes.find((n) => n.id === nextNodeId);
-    const hasCurrentCore = targetNode?.cores?.some(
-      (c) => c.coreType === selectedCore && c.installed,
-    );
-    let nextCore: RoutingCoreType = selectedCore;
-    if (!hasCurrentCore && targetNode) {
-      const fallback = targetNode.cores?.find(
-        (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
+    const applySwitch = () => {
+      const targetNode = nodes.find((n) => n.id === nextNodeId);
+      const hasCurrentCore = targetNode?.cores?.some(
+        (c) => c.coreType === selectedCore && c.installed,
       );
-      if (fallback && (fallback.coreType === 'xray' || fallback.coreType === 'sing-box')) {
-        nextCore = fallback.coreType === 'sing-box' ? 'sing-box' : 'xray';
+      let nextCore: RoutingCoreType = selectedCore;
+      if (!hasCurrentCore && targetNode) {
+        const fallback = targetNode.cores?.find(
+          (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
+        );
+        if (fallback && (fallback.coreType === 'xray' || fallback.coreType === 'sing-box')) {
+          nextCore = fallback.coreType === 'sing-box' ? 'sing-box' : 'xray';
+        }
       }
-    }
 
-    setDirty(false);
-    const next = new URLSearchParams(params);
-    next.set('node', String(nextNodeId));
-    next.set('core', nextCore);
-    setParams(next);
+      setDirty(false);
+      const next = new URLSearchParams(params);
+      next.set('node', String(nextNodeId));
+      next.set('core', nextCore);
+      setParams(next);
+    };
+
+    if (dirty) {
+      Modal.confirm({
+        title: '存在未保存的路由修改',
+        content: '切换节点将丢弃当前未保存的修改，是否继续？',
+        okText: '放弃修改并切换',
+        cancelText: '继续编辑',
+        okButtonProps: { danger: true },
+        onOk: applySwitch,
+      });
+      return;
+    }
+    applySwitch();
   };
 
   const handleSelectCore = (nextCore: RoutingCoreType) => {
     if (nextCore === selectedCore) return;
-    if (dirty && !window.confirm('当前配置有未保存的修改，确认切换内核？')) return;
-    setDirty(false);
-    const next = new URLSearchParams(params);
-    if (selectedNodeId > 0) next.set('node', String(selectedNodeId));
-    next.set('core', nextCore);
-    setParams(next);
+    const applySwitch = () => {
+      setDirty(false);
+      const next = new URLSearchParams(params);
+      if (selectedNodeId > 0) next.set('node', String(selectedNodeId));
+      next.set('core', nextCore);
+      setParams(next);
+    };
+
+    if (dirty) {
+      Modal.confirm({
+        title: '存在未保存的路由修改',
+        content: '切换内核将丢弃当前未保存的修改，是否继续？',
+        okText: '放弃修改并切换',
+        cancelText: '继续编辑',
+        okButtonProps: { danger: true },
+        onOk: applySwitch,
+      });
+      return;
+    }
+    applySwitch();
   };
 
   const nodeOptions: NodeSelectOption[] = useMemo(

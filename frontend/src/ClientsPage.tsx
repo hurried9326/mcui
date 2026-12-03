@@ -257,7 +257,7 @@ export default function ClientsPage() {
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             全局客户与跨节点入站绑定
           </Typography.Title>
@@ -285,6 +285,16 @@ export default function ClientsPage() {
               { label: '已停用', value: 'disabled' },
             ]}
           />
+          {(keyword.trim().length > 0 || statusFilter !== 'all') && (
+            <Button
+              onClick={() => {
+                setKeyword('');
+                setStatusFilter('all');
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             新建客户端
           </Button>
@@ -297,24 +307,35 @@ export default function ClientsPage() {
           size="small"
           loading={isLoading}
           dataSource={filteredClients}
-          scroll={{ x: 860 }}
+          scroll={{ x: 1040 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
               title: '状态',
               width: 72,
-              render: (_, r) => <Tag color={r.enable ? 'success' : 'default'}>{r.enable ? '启用' : '停用'}</Tag>,
+              render: (_, r) => (
+                <Tag color={r.enable ? 'success' : 'default'} style={{ marginInlineEnd: 0 }}>
+                  {r.enable ? '启用' : '停用'}
+                </Tag>
+              ),
             },
             {
               title: '标识 (Email)',
               dataIndex: 'email',
+              width: 180,
               render: (v, r) => (
-                <div>
-                  <div style={{ fontWeight: 600 }}>{v}</div>
+                <div style={{ minWidth: 0 }}>
+                  <Tooltip title={v}>
+                    <div className="mcui-ellipsis" style={{ fontWeight: 600 }}>
+                      {v}
+                    </div>
+                  </Tooltip>
                   {r.comment && (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {r.comment}
-                    </Typography.Text>
+                    <Tooltip title={r.comment}>
+                      <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, display: 'block' }}>
+                        {r.comment}
+                      </Typography.Text>
+                    </Tooltip>
                   )}
                 </div>
               ),
@@ -322,6 +343,7 @@ export default function ClientsPage() {
             {
               title: '已绑定节点入站',
               key: 'inbounds',
+              width: 240,
               render: (_, r) => {
                 const ids = r.inboundIds ?? [];
                 if (!ids.length) {
@@ -343,7 +365,15 @@ export default function ClientsPage() {
                   <Space size={[4, 4]} wrap>
                     {visible.map((id) => (
                       <Tooltip key={id} title={formatTagDetail(id)}>
-                        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                        <Tag
+                          color="blue"
+                          style={{
+                            marginInlineEnd: 0,
+                            maxWidth: 180,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
                           {formatTagText(id)}
                         </Tag>
                       </Tooltip>
@@ -363,7 +393,7 @@ export default function ClientsPage() {
                           </div>
                         }
                       >
-                        <Tag style={{ cursor: 'pointer' }}>+{hidden.length} 个</Tag>
+                        <Tag style={{ cursor: 'pointer', marginInlineEnd: 0 }}>+{hidden.length} 个</Tag>
                       </Popover>
                     )}
                   </Space>
@@ -372,12 +402,12 @@ export default function ClientsPage() {
             },
             {
               title: '已用流量 / 配额',
-              width: 220,
+              width: 210,
               render: (_, r) => {
                 const used = r.up + r.down;
                 if (r.totalBytes <= 0) {
                   return (
-                    <span className="mono" style={{ fontSize: 12.5 }}>
+                    <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                       {formatBytes(used)} / 无限制
                     </span>
                   );
@@ -386,7 +416,7 @@ export default function ClientsPage() {
                 const strokeColor = pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#2563eb';
                 return (
                   <div>
-                    <div className="mono" style={{ fontSize: 12 }}>
+                    <div className="mono mcui-nowrap" style={{ fontSize: 12 }}>
                       {formatBytes(used)} / {formatBytes(r.totalBytes)}
                     </div>
                     <Progress percent={pct} size="small" showInfo={false} strokeColor={strokeColor} />
@@ -396,33 +426,33 @@ export default function ClientsPage() {
             },
             {
               title: '到期时间',
-              width: 170,
+              width: 200,
               render: (_, r) => {
                 if (r.expiryTime <= 0) {
-                  return <Typography.Text type="secondary">长期有效</Typography.Text>;
+                  return <Typography.Text type="secondary" className="mcui-nowrap">长期有效</Typography.Text>;
                 }
                 const now = Date.now();
                 const expired = r.expiryTime <= now;
                 const expiringSoon = !expired && r.expiryTime - now < 7 * 86400 * 1000;
                 return (
-                  <Space size={6}>
-                    <span className="mono" style={{ fontSize: 12.5 }}>
+                  <Space size={6} wrap={false}>
+                    <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                       {dayjs(r.expiryTime).format('YYYY-MM-DD HH:mm')}
                     </span>
-                    {expired && <Tag color="error">已过期</Tag>}
-                    {expiringSoon && <Tag color="warning">临期</Tag>}
+                    {expired && <Tag color="error" style={{ marginInlineEnd: 0 }}>已过期</Tag>}
+                    {expiringSoon && <Tag color="warning" style={{ marginInlineEnd: 0 }}>临期</Tag>}
                   </Space>
                 );
               },
             },
             {
               title: '操作',
-              width: 175,
+              width: 176,
               align: 'right',
               render: (_, r) => {
                 const subUrl = subscriptionURL(r.subId);
                 return (
-                  <Space size={2}>
+                  <div className="mcui-table-actions">
                     <Tooltip title="复制聚合订阅链接">
                       <Button
                         size="small"
@@ -452,7 +482,7 @@ export default function ClientsPage() {
                     <Popconfirm title="确认删除此客户端？" onConfirm={() => deleteMutation.mutate(r.id)}>
                       <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                     </Popconfirm>
-                  </Space>
+                  </div>
                 );
               },
             },
@@ -483,7 +513,32 @@ export default function ClientsPage() {
 
           <Form.Item
             name="inboundIds"
-            label="绑定节点入站 (支持跨多台 Agent 节点及多内核多选)"
+            label={
+              <Space size={10} wrap>
+                <span>绑定节点入站 (支持跨节点及多内核多选)</span>
+                {inbounds.length > 0 && (
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, height: 'auto' }}
+                      onClick={() => form.setFieldValue('inboundIds', inbounds.map((i) => i.id))}
+                    >
+                      全选 ({inbounds.length})
+                    </Button>
+                    <Typography.Text type="secondary">/</Typography.Text>
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, height: 'auto' }}
+                      onClick={() => form.setFieldValue('inboundIds', [])}
+                    >
+                      清空
+                    </Button>
+                  </Space>
+                )}
+              </Space>
+            }
             extra="保存后自动下发至所选入站；同节点 Mieru 入站共享用户凭证"
           >
             <Select

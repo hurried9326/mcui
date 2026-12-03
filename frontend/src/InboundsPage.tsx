@@ -959,6 +959,48 @@ export default function InboundsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
+  const toggleEnableMutation = useMutation({
+    mutationFn: (ib: InboundItem) => {
+      let settings: Record<string, unknown> = {};
+      let streamSettings: Record<string, unknown> = {};
+      try {
+        settings = JSON.parse(ib.settings || '{}');
+        streamSettings = JSON.parse(ib.streamSettings || '{}');
+      } catch {
+        // ignore malformed json
+      }
+      return apiRequest<InboundItem>(`/api/inbounds/${ib.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          nodeId: ib.nodeId,
+          coreType: ib.coreType,
+          remark: ib.remark,
+          enable: !ib.enable,
+          listen: ib.listen || '0.0.0.0',
+          connectIpFamily: ib.connectIpFamily || 'ipv4',
+          port: ib.port,
+          protocol: ib.protocol,
+          settings,
+          streamSettings,
+        }),
+      });
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['nodes'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
+      showInboundSyncResult(
+        result,
+        result.enable ? '入站已启用并同步至节点' : '入站已停用并同步至节点',
+        '入站状态已更新，但部分节点尚未同步；离线节点上线后会自动同步',
+      );
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
+  const hasActiveFilters =
+    filterNode !== 0 || filterCore !== 'all' || protocolFilter !== 'all' || keyword.trim().length > 0;
+
   const openCreate = async () => {
     setEditing(null);
     setConfigMode('form');
@@ -1079,7 +1121,7 @@ export default function InboundsPage() {
   return (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <div className="mcui-page-header">
-        <div>
+        <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
             入站列表
           </Typography.Title>
@@ -1153,6 +1195,18 @@ export default function InboundsPage() {
             style={{ width: 168 }}
           />
 
+          {hasActiveFilters && (
+            <Button
+              onClick={() => {
+                updateFilters({ nodeId: 0, core: 'all' });
+                setProtocolFilter('all');
+                setKeyword('');
+              }}
+            >
+              重置筛选
+            </Button>
+          )}
+
           <Button type="primary" icon={<PlusOutlined />} disabled={readyNodes.length === 0} onClick={openCreate}>
             新建入站
           </Button>
@@ -1178,17 +1232,26 @@ export default function InboundsPage() {
           size="small"
           loading={isLoading}
           dataSource={filtered}
-          scroll={{ x: 960 }}
+          scroll={{ x: 1080 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
-              title: '状态',
-              width: 72,
-              render: (_, r) => <Tag color={r.enable ? 'success' : 'default'}>{r.enable ? '启用' : '停用'}</Tag>,
+              title: '启用',
+              width: 68,
+              render: (_, r) => (
+                <Tooltip title={r.enable ? '点击停用入站' : '点击启用入站'}>
+                  <Switch
+                    size="small"
+                    checked={r.enable}
+                    loading={toggleEnableMutation.isPending && toggleEnableMutation.variables?.id === r.id}
+                    onChange={() => toggleEnableMutation.mutate(r)}
+                  />
+                </Tooltip>
+              ),
             },
             {
               title: '连接 IP',
-              width: 116,
+              width: 118,
               render: (_, r) => (
                 <Tooltip title="选择分享链接与订阅使用的公网 IP 地址类型">
                   <Segmented
@@ -1209,25 +1272,36 @@ export default function InboundsPage() {
             {
               title: '所属节点',
               dataIndex: 'nodeName',
+              width: 140,
+              ellipsis: true,
               render: (v, r) => (
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ paddingInline: 0 }}
-                  onClick={() => navigate(`/nodes/${r.nodeId}`)}
-                >
-                  {v || `#${r.nodeId}`}
-                </Button>
+                <Tooltip title={v || `#${r.nodeId}`}>
+                  <Button
+                    type="link"
+                    size="small"
+                    className="mcui-ellipsis"
+                    style={{ paddingInline: 0, maxWidth: '100%' }}
+                    onClick={() => navigate(`/nodes/${r.nodeId}`)}
+                  >
+                    {v || `#${r.nodeId}`}
+                  </Button>
+                </Tooltip>
               ),
             },
             {
               title: '备注',
               dataIndex: 'remark',
+              width: 170,
               ellipsis: true,
-              render: (v) => <span style={{ fontWeight: 600 }}>{v}</span>,
+              render: (v) => (
+                <Tooltip title={v}>
+                  <span style={{ fontWeight: 600 }}>{v}</span>
+                </Tooltip>
+              ),
             },
             {
               title: '内核 / 协议',
+              width: 240,
               render: (_, r) => {
                 const meta = getCoreDescriptor(r.coreType);
                 let sec = 'none';
@@ -1240,19 +1314,28 @@ export default function InboundsPage() {
                   // ignore
                 }
                 return (
-                  <Space size={4} wrap>
-                    <Tag color={meta.tagColor}>{meta.name}</Tag>
-                    <Tag color="blue">{formatProtocolLabel(r.protocol)}</Tag>
-                    {net && <Tag>{net}</Tag>}
-                    {sec !== 'none' && <Tag color="purple">{sec.toUpperCase()}</Tag>}
+                  <Space size={[4, 4]} wrap>
+                    <Tag color={meta.tagColor} style={{ marginInlineEnd: 0 }}>
+                      {meta.name}
+                    </Tag>
+                    <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                      {formatProtocolLabel(r.protocol)}
+                    </Tag>
+                    {net && <Tag style={{ marginInlineEnd: 0 }}>{net}</Tag>}
+                    {sec !== 'none' && (
+                      <Tag color="purple" style={{ marginInlineEnd: 0 }}>
+                        {sec.toUpperCase()}
+                      </Tag>
+                    )}
                   </Space>
                 );
               },
             },
             {
               title: '监听端口',
+              width: 150,
               render: (_, r) => (
-                <span className="mono" style={{ fontSize: 12.5 }}>
+                <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                   {r.coreType === 'mita' ? '全接口' : r.listen}:{(() => { try { return r.coreType === 'mita' ? JSON.parse(r.settings || '{}').portRange || r.port : r.port; } catch { return r.port; } })()}
                 </span>
               ),
@@ -1261,12 +1344,13 @@ export default function InboundsPage() {
               title: '绑定客户数',
               dataIndex: 'clientCount',
               width: 96,
-              render: (v) => <Tag>{v ?? 0} 人</Tag>,
+              render: (v) => <Tag style={{ marginInlineEnd: 0 }}>{v ?? 0} 人</Tag>,
             },
             {
               title: '累计流量',
+              width: 126,
               render: (_, r) => (
-                <Space orientation="vertical" size={0} className="mono" style={{ fontSize: 12.5 }}>
+                <Space orientation="vertical" size={0} className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                   <span>↑ {formatBytes(r.up)}</span>
                   <span>↓ {formatBytes(r.down)}</span>
                 </Space>
@@ -1274,17 +1358,17 @@ export default function InboundsPage() {
             },
             {
               title: '操作',
-              width: 96,
+              width: 88,
               align: 'right',
               render: (_, r) => (
-                <Space size={2}>
+                <div className="mcui-table-actions">
                   <Tooltip title="编辑入站">
                     <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
                   </Tooltip>
                   <Popconfirm title="确认删除此入站？" onConfirm={() => deleteMutation.mutate(r.id)}>
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                   </Popconfirm>
-                </Space>
+                </div>
               ),
             },
           ]}
