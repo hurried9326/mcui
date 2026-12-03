@@ -9,7 +9,7 @@
 - **按需安装 Core（多内核插槽）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发内核（自动校验 SHA-256 并冒烟测试，当前内置 `Xray-core`、`sing-box` 与 `Mieru (mita)` 驱动），随后再编排入站。sing-box 默认使用 `hurried9326/singbox_v2ray_api` 的发布包，也可选择官方源。官方版通过连接快照粗略统计入站流量，无法按用户执行流量配额。
 - **Xray 路由与出站分流**：深度对标 `3x-ui` 编排模型，支持按节点独立管理 Xray `outbounds`（`freedom` 含 `fragment`/`noises`、`blackhole`、`VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`WireGuard`/`WARP`、`SOCKS`、`HTTP`、`DNS`、`Loopback` 及 `dialerProxy` 多跳链式代理，支持弹窗内单链接转 JSON/表单、批量 Base64 订阅与面板节点导入）、`RoutingBasic` 基础分流与规则启停、`Balancers` + `Observatory`/`BurstObservatory`、以及 `DNS` / `FakeDNS`。
 - **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站，统一统计流量配额与到期时间，支持生成聚合订阅链接（`/sub/{subId}`）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
-- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与 6 种配色方案，配置保存在浏览器本地）、WebSocket 实时状态推送与标准路径路由，支持可视化表单与 JSON 双模式入站编排。
+- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与 6 种配色方案，配置保存在浏览器本地）、WebSocket 实时状态推送与标准路径路由；全局表格、卡片与抽屉采用防错行与单行省略规范，支持可视化表单与 JSON 双模式入站编排、入站列表一键启停、节点详情抽屉快捷编辑以及路由未保存状态提示条。
 - **平滑遥测与故障恢复**：Agent 平滑上报 CPU、内存、磁盘、网络与流量增量，并维护 LKG（Last Known Good）本地配置以保障节点重启后快速恢复。
 
 ## 支持的系统与架构
@@ -104,14 +104,14 @@ bash /tmp/mcui-install.sh install
    - 若需手动更新或卸载节点上的 Agent（或从不支持远程自更新的旧版首次升级），可直接在节点卡片的「操作命令」中复制对应命令，或通过 `/install-agent.sh` 执行 `update` / `uninstall`。
    - 当主控使用自签名 TLS 证书时，可在操作命令弹窗顶部开启「关闭证书校验（insecure）」。详情参见 [技术参考文档 · Agent 部署与命令行参数](docs/technical-reference.md#agent-部署与命令行参数)。
 2. **安装代理内核**：点击在线节点打开详情抽屉（`/nodes/:id`），在对应的 **「内核插槽 (Core Slots)」** 中选择官方稳定版本并安装（如 `Xray-core`、`sing-box >= 1.12.0` 或 `Mieru (mita)`）。刚安装完成且尚未配置有效入站前，内核会处于 **「待配置」**（未启动）状态，添加并启用入站（Mieru 还需绑定活跃客户端）后将自动启动。
-3. **编排入站**：前往 **「入站管理」**（`/inbounds`）选择目标节点与已安装内核后创建入站，支持 **可视化表单 / JSON 配置** 双模式：
-   - 每个入站可选择分享链接与订阅使用的默认连接 IP（IPv4 默认，或 IPv6），也可在入站列表状态列旁快捷切换。
+3. **编排入站**：前往 **「入站管理」**（`/inbounds`）选择目标节点与已安装内核后创建入站，支持 **可视化表单 / JSON 配置** 双模式，并支持在列表内直接一键启停入站与快速重置筛选条件：
+   - 每个入站可选择分享链接与订阅使用的默认连接 IP（IPv4 默认，或 IPv6），也可在入站列表启用开关旁快捷切换。
    - **Xray-core**：支持 `VLESS`（含 `REALITY`、可选 `VLESS Encryption`）、`Trojan`、`VMess`、`Shadowsocks`（含 `SS 2022`），传输层支持 `TCP` / `WebSocket` / `gRPC` / `XHTTP`。
    - **sing-box**（`>= 1.12.0`）：支持 `Hysteria 2`（含 Salamander 混淆与端口跳跃说明）、`TUIC v5`、`AnyTLS`、`VLESS`（含 `REALITY` / Vision）、`Shadowsocks 2022`（可选 `ShadowTLS v3`）、`Trojan`、`VMess` 与 `NaiveProxy`，支持节点自动生成自签证书用于快速测试。
    - **Mieru (`mita`)**：支持 `TCP` / `UDP` 与端口范围，内置 `IPLC / 专线性能`、`普通公网`、`强化伪装` 与 `高级自定义` 预设。
    - 关于密钥生成规则、SS 2022 单/多用户差异、Mieru 实例级共享与流量统计限制、Clash 导出兼容范围等细节，请查阅 **[技术参考文档 · 入站协议与参数](docs/technical-reference.md#入站协议与参数)**。
    - 如需为节点配置分流规则、WARP 出站或跨节点链式代理，可前往 **「路由与出站」**（`/routing`）选择 Xray 或 sing-box，或从节点详情的对应内核插槽进入，详情参见 **[技术参考文档 · 多内核路由与出站入口](docs/technical-reference.md#多内核路由与出站入口)**。
-4. **创建客户端与分发订阅**：在 **「客户端」**（`/clients`）创建账号并跨节点、跨内核绑定入站，一键复制聚合订阅链接（`/sub/{subId}`，支持 `?format=raw` / `?format=clash` / `?format=singbox`）或二维码；单节点分享弹窗以入站名称前置展示，并支持一键切换标准分享链接与 Clash（Mihomo）`proxies` YAML 配置。面板外观主题（明暗模式、经典扁平/精致微立体风格与配色方案）及管理员凭据可在 **「系统设置」**（`/settings`）中调整。
+4. **创建客户端与分发订阅**：在 **「客户端」**（`/clients`）创建账号并跨节点、跨内核绑定入站（支持一键全选 / 清空绑定），一键复制聚合订阅链接（`/sub/{subId}`，支持 `?format=raw` / `?format=clash` / `?format=singbox`）或二维码；单节点分享弹窗以入站名称前置展示，并支持一键切换标准分享链接与 Clash（Mihomo）`proxies` YAML 配置。面板外观主题（明暗模式、经典扁平/精致微立体风格与配色方案）及管理员凭据可在 **「系统设置」**（`/settings`）中调整。
 
 ## 源码构建与测试
 
