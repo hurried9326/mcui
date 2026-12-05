@@ -70,7 +70,7 @@
 
 ### 多内核路由与出站入口
 
-侧边栏「路由与出站」采用与入站管理一致的 **「先选节点，再选内核 (Core)」** 级联交互：先选定目标节点（展示在线状态与已安装内核标签），再选择该节点上的 Xray 或 sing-box 进行编排；切换节点时若新节点未安装当前内核，会自动回退到其已安装的受支持内核。节点内核卡片可直接进入对应配置，旧 sing-box 路由链接会跳转到统一入口。各 Core 的配置和下发状态独立；存在未保存修改时顶部会显示提示条（支持一键放弃修改或立即保存并下发），切换节点、切换内核或重新加载前也会弹出确认对话框防止误丢草稿。
+侧边栏「路由与出站」采用与入站管理一致的 **「先选节点，再选内核 (Core)」** 级联交互：先选定目标节点（展示在线状态与已安装内核标签），再选择该节点上的 Xray 或 sing-box 进行编排；首次进入时默认选择首个已安装受支持内核的节点及其首个已安装内核，此后会自动将当前所选节点与内核持久化至浏览器本地存储（`mcui.routing.lastSelection`），在切换到其他页面后再返回「路由与出站」时自动恢复切换前的节点与内核；切换节点时若新节点未安装当前内核，会自动回退到其已安装的受支持内核。节点内核卡片可直接进入对应配置（Xray 与 sing-box 均显式携带对应 `core` 参数），旧 sing-box 路由链接会跳转到统一入口。各 Core 的配置和下发状态独立；存在未保存修改时顶部会显示提示条（支持一键放弃修改或立即保存并下发），切换节点、切换内核或重新加载前也会弹出确认对话框防止误丢草稿。
 
 sing-box 路由与出站页面（`/routing?core=sing-box`）已与 Xray 对齐，采用 4 标签页结构：
 - **出站管理**：支持分享链接一键解析填充（`vless://`、`vmess://`、`trojan://`、`ss://`、`hy2://`、`tuic://`、`socks://`、`http://`）、批量链接 / Base64 订阅导入、从面板其他节点导入链式出站、JSON 导入/导出、完整协议及 TLS/REALITY/传输层表单、上游 `detour` 链式代理，以及 `endpoints`（如 WireGuard / WARP）折叠编辑；重命名或删除标签时自动检查并联动更新引用（`route.final`、规则 `outbound`、出站 `detour`、出站组 `outbounds`、规则集 `download_detour`、DNS `detour`）。
@@ -161,7 +161,7 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 - **2FA（TOTP）与审计日志**：支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）；登录、改密、2FA 变更、删节点、改路由、下发内核、备份恢复、3x-ui 迁移及重置 SubID 等关键操作均写入 `audit_logs`（`GET /api/audit-logs`）。
 - **自定义面板安全路径（Base Path）**：可通过 `-base-path` / `MCUI_BASE_PATH` 或设置页配置（如 `/panel-9a3f`）；启用后仅该前缀下提供管理界面与管理 API，根路径 `/` 返回 404，同时保持 Agent 隧道、安装脚本、ACME challenge 与订阅路径可用。
-- **独立订阅监听与防滥用**：主控支持通过 `-sub-addr`（或 `MCUI_SUB_ADDR`，可选 `-sub-tls-cert` / `-sub-tls-key`）启动仅暴露 `GET /sub/{subId}` 的独立订阅服务，配合设置页的「独立订阅域名」、SubID 一键重置（`POST /api/clients/{id}/reset-sub-id`）、每分钟访问限流与订阅访问日志（`GET /api/clients/{id}/sub-logs`）防止订阅链接泄露与面板入口暴露。
+- **自定义订阅子路径（Sub Path）与独立订阅监听**：订阅路由默认为 `/sub/{subId}`，可通过 `-sub-path` / `MCUI_SUB_PATH` 或「系统设置 → 安全与订阅」调整子路径（如 `/feed/v1`，禁止与 `/api`、`/dl`、`/assets` 及 `panelBasePath` 冲突；未配置启动参数锁定前修改即刻生效，旧子路径返回 404）。无论面板是否设置 `panelBasePath`，也无论是否启用独立订阅域名（`subBaseUrl`）或独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`，可选 `-sub-tls-cert` / `-sub-tls-key`），订阅服务均统一使用已配置的订阅子路径；配合 SubID 一键重置（`POST /api/clients/{id}/reset-sub-id`）、每分钟访问限流与订阅访问日志（`GET /api/clients/{id}/sub-logs`）防止订阅链接泄露与面板入口暴露。
 
 ---
 
@@ -189,15 +189,20 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 ## 订阅格式与 Clash 兼容
 
-- **聚合订阅端点**：`GET /sub/{subId}`
+- **聚合订阅端点**：`GET /sub/{subId}`（或自定义子路径 `<subPath>/{subId}`，同时支持 `HEAD`）
   - 默认返回 Base64 编码的多节点 URI 列表（含 `vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`、`tuic://`、`anytls://`、`naive+https://`、`mierus://`）；附加参数支持：
     - `?format=raw`：未编码的明文逐行 URI 列表；
     - `?format=clash`（或 `mihomo`）：完整 Clash / Mihomo YAML 配置文件（自动跳过不兼容节点）；
     - `?format=singbox`（或 `sing-box`）：`sing-box >= 1.12.0` 客户端 JSON 模板（含 `selector`、`urltest`、节点出站与基础分流规则）；
+    - `?format=info`：返回账号状态、已用/剩余流量、到期时间与可用节点清单 JSON；
+    - `?html=1` / `?view=html` / `?format=html`：返回自包含的浏览器订阅状态网页；
     - `?skip=tuic,anytls`（或 `?exclude=...`）：按协议名过滤掉旧客户端不支持的节点。
-  - 未提供 `format` 参数时会根据 `User-Agent` 自动选择格式：Clash、Mihomo、FlClash、Clash Verge、Stash 等客户端返回 Clash YAML；sing-box、Hiddify、SFM 返回 sing-box JSON；无法识别的客户端继续返回默认 Base64 URI 订阅。显式 `?format=` 参数优先于请求头。
+  - 未提供 `format` 参数时会根据请求头自动协商响应格式：
+    - 优先识别 `User-Agent`：Clash、Mihomo、FlClash、Clash Verge、Stash、NekoBox 等返回 Clash YAML；sing-box、Hiddify、SFM/SFA/SFI/SFT、Karing 返回 sing-box JSON；v2rayN/NG、Shadowrocket、Quantumult、Surge、Loon、Happ 等返回 Base64 URI 订阅；
+    - 当请求头包含 `Accept: text/html`（典型浏览器直接打开订阅链接）且非代理客户端 UA 时，返回自包含的订阅状态网页（展示剩余流量、已用/总配额、到期时间、重置策略、各类订阅复制与客户端一键导入按钮及可用节点列表，在 `-sub-addr` 独立端口与 `panelBasePath` 下均独立可用）；
+    - 当 `Accept` 显式指定 `application/yaml` / `text/yaml` 时返回 Clash YAML，指定 `application/json` 时返回 sing-box JSON；其余请求默认返回 Base64 URI 订阅。显式 `?format=` 参数始终优先于请求头。
   - 各入站按「默认连接 IP」使用节点公网 IPv4 或 IPv6；IPv6 的 URI 名称（`#` 后的备注）会以 `[IPv6] <节点名>` 开头。
-  - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）与 `Profile-Title`。
+  - 响应头包含 `Subscription-Userinfo`（`upload=...; download=...; total=...; expire=...`）、`Profile-Title`、`X-Robots-Tag: noindex, nofollow`，客户端订阅响应同时携带 `Profile-Web-Page-Url`。
   - SubID 是路径段；面板会对其进行 URL 编码，因此自定义值中的 `?`、`#` 等字符仍会作为 ID 一部分发送。
 - **单节点 Clash（Mihomo）配置切换与展示**：
   - 客户端详情弹窗中单节点直连分享链接列表以**入站名称前置**展示（后跟所属节点名称与内核标签；未填写备注时回退显示协议与端口），同时路由出站的「从面板现有节点导入链式出站」弹窗也保持入站名称前置。
@@ -346,7 +351,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 - **内核版本目录**：Master 请求所选安装源的 GitHub Releases 第一页，只展示符合条件的稳定版本；sing-box 还要求版本 `>= v1.12.0`。列表响应上限为 32 MiB，成功结果在内存中缓存 15 分钟；普通查询在缓存过期且上游获取失败时使用上次成功的列表，手动刷新直接报告失败。重启 Master 后缓存清空。
 
 - **订阅重名入站**：客户端订阅详情可选择给重名入站添加节点名后缀。对应订阅地址带 `node_suffix=1`，各订阅格式均支持；名称仍冲突时追加入站 ID，确保配置中的名称唯一。
-- 登出时服务端同步递增 `SessionEpoch` 吊销当前会话；`/sub/{subId}` 与 `/install-agent.sh` 响应均禁止缓存。
+- 登出时服务端同步递增 `SessionEpoch` 吊销当前会话；订阅端点（`<subPath>/{subId}`）与 `/install-agent.sh` 响应均禁止缓存。
 - 客户到期每 10 秒扫描一次，停用到期客户并标记关联节点待同步，无需依赖客户流量上报。管理员停止内核后，普通遥测不会将其自动启动；后续配置变更或节点重连仍按期望配置对账。
 - 安装脚本响应禁止缓存，Host 必须为合法主机名/IP 与可选端口。`--master` 仅接受 HTTP(S) 源地址（不含路径、查询或凭据），注册令牌须为 40 位十六进制，避免写入非法 JSON。
 
