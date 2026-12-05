@@ -158,6 +158,28 @@ body,
   white-space: nowrap;
 }
 
+.mcui-outbound-order {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.mcui-outbound-order-idx {
+  display: inline-block;
+  min-width: 28px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mcui-outbound-order-default {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  flex-shrink: 0;
+}
+
 .ant-table-wrapper .ant-table-thead > tr > th {
   white-space: nowrap !important;
 }

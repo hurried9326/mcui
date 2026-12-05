@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Card, Empty, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
 import { ClusterOutlined } from '@ant-design/icons';
@@ -28,11 +28,45 @@ interface NodeSelectOption {
 }
 
 const SUPPORTED_CORES: RoutingCoreType[] = ['xray', 'sing-box'];
+const ROUTING_SELECTION_STORAGE_KEY = 'mcui.routing.lastSelection';
+
+interface StoredRoutingSelection {
+  nodeId: number;
+  core: RoutingCoreType;
+}
+
+function readStoredRoutingSelection(): Partial<StoredRoutingSelection> {
+  try {
+    const raw = window.localStorage.getItem(ROUTING_SELECTION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const nodeId =
+      typeof parsed.nodeId === 'number' && Number.isInteger(parsed.nodeId) && parsed.nodeId > 0
+        ? parsed.nodeId
+        : undefined;
+    const core = parsed.core === 'xray' || parsed.core === 'sing-box' ? parsed.core : undefined;
+    return { nodeId, core };
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredRoutingSelection(nodeId: number, core: RoutingCoreType) {
+  if (nodeId <= 0) return;
+  try {
+    window.localStorage.setItem(ROUTING_SELECTION_STORAGE_KEY, JSON.stringify({ nodeId, core }));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export default function RoutingPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [dirty, setDirty] = useState(false);
+  const [storedSelection, setStoredSelection] = useState<Partial<StoredRoutingSelection>>(() =>
+    readStoredRoutingSelection(),
+  );
 
   const { data: nodes = [], isLoading: nodesLoading } = useQuery({
     queryKey: ['nodes'],
@@ -48,11 +82,18 @@ export default function RoutingPage() {
     if (requestedNodeId > 0 && nodes.some((n) => n.id === requestedNodeId)) {
       return requestedNodeId;
     }
+    if (
+      requestedNodeId === 0 &&
+      storedSelection.nodeId &&
+      nodes.some((n) => n.id === storedSelection.nodeId)
+    ) {
+      return storedSelection.nodeId;
+    }
     const preferredNode = nodes.find((n) =>
       n.cores?.some((c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed),
     );
     return preferredNode?.id ?? nodes[0]?.id ?? 0;
-  }, [nodes, requestedNodeId]);
+  }, [nodes, requestedNodeId, storedSelection.nodeId]);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -64,11 +105,26 @@ export default function RoutingPage() {
     if (coreParam === 'sing-box' || coreParam === 'xray') {
       return coreParam;
     }
+    if (
+      storedSelection.core &&
+      requestedNodeId === 0 &&
+      selectedNodeId > 0 &&
+      (selectedNodeId === storedSelection.nodeId ||
+        selectedNode?.cores?.some((c) => c.coreType === storedSelection.core && c.installed))
+    ) {
+      return storedSelection.core;
+    }
     const installed = selectedNode?.cores?.find(
       (c) => (c.coreType === 'xray' || c.coreType === 'sing-box') && c.installed,
     );
     return installed?.coreType === 'sing-box' ? 'sing-box' : 'xray';
-  }, [coreParam, selectedNode]);
+  }, [coreParam, requestedNodeId, selectedNode, selectedNodeId, storedSelection.core, storedSelection.nodeId]);
+
+  useEffect(() => {
+    if (selectedNodeId > 0) {
+      writeStoredRoutingSelection(selectedNodeId, selectedCore);
+    }
+  }, [selectedNodeId, selectedCore]);
 
   const handleSelectNode = (nextNodeId: number) => {
     if (!nextNodeId || nextNodeId === selectedNodeId) return;
@@ -88,6 +144,8 @@ export default function RoutingPage() {
       }
 
       setDirty(false);
+      setStoredSelection({ nodeId: nextNodeId, core: nextCore });
+      writeStoredRoutingSelection(nextNodeId, nextCore);
       const next = new URLSearchParams(params);
       next.set('node', String(nextNodeId));
       next.set('core', nextCore);
@@ -112,6 +170,10 @@ export default function RoutingPage() {
     if (nextCore === selectedCore) return;
     const applySwitch = () => {
       setDirty(false);
+      if (selectedNodeId > 0) {
+        setStoredSelection({ nodeId: selectedNodeId, core: nextCore });
+        writeStoredRoutingSelection(selectedNodeId, nextCore);
+      }
       const next = new URLSearchParams(params);
       if (selectedNodeId > 0) next.set('node', String(selectedNodeId));
       next.set('core', nextCore);

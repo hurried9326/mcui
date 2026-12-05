@@ -492,30 +492,34 @@ export default function SingboxRoutingPage({
   const outboundColumns: ColumnsType<SingboxOutbound & { __idx: number }> = [
     {
       title: '顺序',
-      width: 120,
+      width: 168,
       render: (_, row) => {
         const isDefault = row.tag === defaultOutboundTag;
         return (
-          <Space size={2}>
-            <Text type="secondary">#{row.__idx + 1}</Text>
-            {isDefault ? (
-              <Tag color="gold" style={{ marginInlineEnd: 2 }}>
-                默认
-              </Tag>
-            ) : (
-              <Tooltip title="设为默认出站 (route.final)">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<StarOutlined />}
-                  onClick={() =>
-                    mutateTemplate((draft) => {
-                      setDefaultOutboundTag(draft, row.tag);
-                    })
-                  }
-                />
-              </Tooltip>
-            )}
+          <div className="mcui-outbound-order">
+            <Text type="secondary" className="mcui-outbound-order-idx">
+              #{row.__idx + 1}
+            </Text>
+            <span className="mcui-outbound-order-default">
+              {isDefault ? (
+                <Tag color="gold" style={{ marginInlineEnd: 0 }}>
+                  默认
+                </Tag>
+              ) : (
+                <Tooltip title="设为默认出站 (route.final)">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<StarOutlined />}
+                    onClick={() =>
+                      mutateTemplate((draft) => {
+                        setDefaultOutboundTag(draft, row.tag);
+                      })
+                    }
+                  />
+                </Tooltip>
+              )}
+            </span>
             <Button
               type="text"
               size="small"
@@ -540,7 +544,7 @@ export default function SingboxRoutingPage({
                 })
               }
             />
-          </Space>
+          </div>
         );
       },
     },
@@ -838,7 +842,7 @@ export default function SingboxRoutingPage({
                         <Table
                           rowKey="__idx"
                           size="small"
-                          scroll={{ x: 860 }}
+                          scroll={{ x: 910 }}
                           columns={outboundColumns}
                           dataSource={outboundRows}
                           pagination={false}

@@ -676,7 +676,7 @@ export default function NodesPage() {
                       }
                       onOpenRouting={
                         slot.coreType === 'xray'
-                          ? () => navigate(`/routing?node=${activeNode.id}`)
+                          ? () => navigate(`/routing?node=${activeNode.id}&core=xray`)
                           : undefined
                       }
                       onOpenSingboxRouting={
