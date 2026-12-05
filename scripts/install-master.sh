@@ -183,11 +183,11 @@ issue_cert() {
     installer=$(mktemp)
     acme_log=$(mktemp)
     info '正在安装 acme.sh 证书客户端...'
-    if ! curl -fsSL https://get.acme.sh -o "$installer"; then
+    if ! curl -fsSL https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o "$installer"; then
       rm -f "$installer" "$acme_log"
-      fail '下载 get.acme.sh 失败，请检查网络连接'
+      fail '下载 acme.sh 失败，请检查网络连接'
     fi
-    if ! sh "$installer" home="$ACME" nocron >"$acme_log" 2>&1; then
+    if ! sh "$installer" --install-online --home "$ACME" --nocron --no-profile >"$acme_log" 2>&1 || [[ ! -x $ACME/acme.sh ]]; then
       cat "$acme_log" >&2
       rm -f "$installer" "$acme_log"
       fail 'acme.sh 安装失败'
