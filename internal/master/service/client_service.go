@@ -24,16 +24,16 @@ func NewClientService(gdb *gorm.DB, reconcile *ReconcileService) *ClientService 
 }
 
 type ClientInput struct {
-	Email           string `json:"email"`
-	SubID           string `json:"subId"`
-	UUID            string `json:"uuid"`
-	Password        string `json:"password"`
-	Flow            string `json:"flow"`
-	TotalBytes      int64  `json:"totalBytes"`
-	ExpiryTime      int64  `json:"expiryTime"`
-	TrafficReset    string `json:"trafficReset"`
-	TrafficResetDay int    `json:"trafficResetDay"`
-	Enable          *bool  `json:"enable,omitempty"`
+	Email           string          `json:"email"`
+	SubID           string          `json:"subId"`
+	UUID            string          `json:"uuid"`
+	Password        string          `json:"password"`
+	Flow            string          `json:"flow"`
+	TotalBytes      int64           `json:"totalBytes"`
+	ExpiryTime      int64           `json:"expiryTime"`
+	TrafficReset    string          `json:"trafficReset"`
+	TrafficResetDay int             `json:"trafficResetDay"`
+	Enable          *bool           `json:"enable,omitempty"`
 	Comment         string          `json:"comment"`
 	InboundIDs      []uint          `json:"inboundIds"`
 	FlowOverrides   map[uint]string `json:"flowOverrides,omitempty"`

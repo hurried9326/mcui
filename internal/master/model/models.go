@@ -91,9 +91,9 @@ type Inbound struct {
 	ClientCount   int      `json:"clientCount" gorm:"-"`
 	HostRuleCount int      `json:"hostRuleCount" gorm:"-"`
 	CreatedAt     int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt   int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
-	SyncStatus  string   `json:"syncStatus,omitempty" gorm:"-"`
-	SyncErrors  []string `json:"syncErrors,omitempty" gorm:"-"`
+	UpdatedAt     int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	SyncStatus    string   `json:"syncStatus,omitempty" gorm:"-"`
+	SyncErrors    []string `json:"syncErrors,omitempty" gorm:"-"`
 }
 
 // Client is defined centrally on Master and attached to Inbounds across any Node.
@@ -119,9 +119,9 @@ type Client struct {
 	InboundIDs    []uint          `json:"inboundIds" gorm:"-"`
 	FlowOverrides map[uint]string `json:"flowOverrides,omitempty" gorm:"-"`
 	CreatedAt     int64           `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt  int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
-	SyncStatus string   `json:"syncStatus,omitempty" gorm:"-"`
-	SyncErrors []string `json:"syncErrors,omitempty" gorm:"-"`
+	UpdatedAt     int64           `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	SyncStatus    string          `json:"syncStatus,omitempty" gorm:"-"`
+	SyncErrors    []string        `json:"syncErrors,omitempty" gorm:"-"`
 }
 
 type ClientInbound struct {

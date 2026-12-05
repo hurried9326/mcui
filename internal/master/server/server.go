@@ -43,18 +43,18 @@ type Config struct {
 }
 
 type Server struct {
-	authSvc        *service.AuthService
-	nodeSvc        *service.NodeService
-	coreSvc        *service.CoreService
-	inboundSvc     *service.InboundService
-	clientSvc      *service.ClientService
-	xrayCfgSvc     *service.XrayConfigService
-	singboxCfgSvc  *service.SingboxConfigService
-	reconcileSvc   *service.ReconcileService
-	agentUpdateSvc *service.AgentUpdateService
-	acmeSvc        *service.ACMEService
-	statsSvc       *service.StatsService
-	backupSvc      *service.BackupService
+	authSvc          *service.AuthService
+	nodeSvc          *service.NodeService
+	coreSvc          *service.CoreService
+	inboundSvc       *service.InboundService
+	clientSvc        *service.ClientService
+	xrayCfgSvc       *service.XrayConfigService
+	singboxCfgSvc    *service.SingboxConfigService
+	reconcileSvc     *service.ReconcileService
+	agentUpdateSvc   *service.AgentUpdateService
+	acmeSvc          *service.ACMEService
+	statsSvc         *service.StatsService
+	backupSvc        *service.BackupService
 	notifySvc        *service.NotifyService
 	tgBotSvc         *service.TelegramBotService
 	auditSvc         *service.AuditService
@@ -64,20 +64,20 @@ type Server struct {
 	apiTokenSvc      *service.APITokenService
 	ldapSvc          *service.LDAPService
 	subSvc           *sub.Service
-	tunnels        *tunnel.Manager
-	wsHub          *hub.Hub
-	cfg            Config
-	trustedProxies []netip.Prefix
-	loginMu        sync.Mutex
-	loginLimits    map[string]loginWindow
-	subRateMu      sync.Mutex
-	subRateLimits  map[string]loginWindow
-	secMu          sync.RWMutex
-	secCfg         service.SecuritySettings
-	offlineMu      sync.Mutex
-	offlineNodes   map[uint]bool
-	loginIPMu      sync.Mutex
-	lastLoginIPs   map[uint]string
+	tunnels          *tunnel.Manager
+	wsHub            *hub.Hub
+	cfg              Config
+	trustedProxies   []netip.Prefix
+	loginMu          sync.Mutex
+	loginLimits      map[string]loginWindow
+	subRateMu        sync.Mutex
+	subRateLimits    map[string]loginWindow
+	secMu            sync.RWMutex
+	secCfg           service.SecuritySettings
+	offlineMu        sync.Mutex
+	offlineNodes     map[uint]bool
+	loginIPMu        sync.Mutex
+	lastLoginIPs     map[uint]string
 }
 
 func New(
@@ -159,18 +159,18 @@ func New(
 	acmeSvc.SetEventHook(notifySvc.Notify)
 
 	s := &Server{
-		authSvc:        authSvc,
-		nodeSvc:        nodeSvc,
-		coreSvc:        coreSvc,
-		inboundSvc:     inboundSvc,
-		clientSvc:      clientSvc,
-		xrayCfgSvc:     xrayCfgSvc,
-		singboxCfgSvc:  singboxCfgSvc,
-		reconcileSvc:   reconcileSvc,
-		agentUpdateSvc: agentUpdateSvc,
-		acmeSvc:        acmeSvc,
-		statsSvc:       statsSvc,
-		backupSvc:      backupSvc,
+		authSvc:          authSvc,
+		nodeSvc:          nodeSvc,
+		coreSvc:          coreSvc,
+		inboundSvc:       inboundSvc,
+		clientSvc:        clientSvc,
+		xrayCfgSvc:       xrayCfgSvc,
+		singboxCfgSvc:    singboxCfgSvc,
+		reconcileSvc:     reconcileSvc,
+		agentUpdateSvc:   agentUpdateSvc,
+		acmeSvc:          acmeSvc,
+		statsSvc:         statsSvc,
+		backupSvc:        backupSvc,
 		notifySvc:        notifySvc,
 		auditSvc:         auditSvc,
 		hostRuleSvc:      hostRuleSvc,
@@ -179,13 +179,13 @@ func New(
 		apiTokenSvc:      apiTokenSvc,
 		ldapSvc:          ldapSvc,
 		subSvc:           subSvc,
-		tunnels:        tunnels,
-		wsHub:          wsHub,
-		cfg:            cfg,
-		trustedProxies: trustedProxies,
-		secCfg:         secCfg,
-		offlineNodes:   make(map[uint]bool),
-		lastLoginIPs:   make(map[uint]string),
+		tunnels:          tunnels,
+		wsHub:            wsHub,
+		cfg:              cfg,
+		trustedProxies:   trustedProxies,
+		secCfg:           secCfg,
+		offlineNodes:     make(map[uint]bool),
+		lastLoginIPs:     make(map[uint]string),
 	}
 	s.tgBotSvc = service.NewTelegramBotService(notifySvc, nodeSvc, coreSvc, clientSvc, func() string {
 		return s.getCachedSecuritySettings().SubBaseURL

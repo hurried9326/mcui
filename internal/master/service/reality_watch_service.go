@@ -48,18 +48,18 @@ type RealityWatchInput struct {
 }
 
 type RealityWatchView struct {
-	InboundID     uint                `json:"inboundId"`
-	Target        string              `json:"target"`
-	ServerName    string              `json:"serverName"`
-	Enabled       bool                `json:"enabled"`
-	AutoSwitch    bool                `json:"autoSwitch"`
-	Spares        []string            `json:"spares"`
-	FailCount     int                 `json:"failCount"`
-	LastOK        bool                `json:"lastOk"`
-	LastLatencyMs int                 `json:"lastLatencyMs"`
-	LastReason    string              `json:"lastReason,omitempty"`
-	LastCheckedAt int64               `json:"lastCheckedAt"`
-	Events        []RealityWatchEvent `json:"events"`
+	InboundID     uint                        `json:"inboundId"`
+	Target        string                      `json:"target"`
+	ServerName    string                      `json:"serverName"`
+	Enabled       bool                        `json:"enabled"`
+	AutoSwitch    bool                        `json:"autoSwitch"`
+	Spares        []string                    `json:"spares"`
+	FailCount     int                         `json:"failCount"`
+	LastOK        bool                        `json:"lastOk"`
+	LastLatencyMs int                         `json:"lastLatencyMs"`
+	LastReason    string                      `json:"lastReason,omitempty"`
+	LastCheckedAt int64                       `json:"lastCheckedAt"`
+	Events        []RealityWatchEvent         `json:"events"`
 	Probe         *proto.RealityProbeResponse `json:"probe,omitempty"`
 }
 
