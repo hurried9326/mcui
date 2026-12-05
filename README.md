@@ -8,7 +8,12 @@
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放额外管理端口，天然穿透 NAT 与防火墙。
 - **按需安装 Core（多内核插槽）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发内核（自动校验 SHA-256 并冒烟测试，当前内置 `Xray-core`、`sing-box` 与 `Mieru (mita)` 驱动），随后再编排入站。sing-box 默认使用 `hurried9326/singbox_v2ray_api` 的发布包，也可选择官方源。官方版通过连接快照粗略统计入站流量，无法按用户执行流量配额。
 - **Xray 路由与出站分流**：深度对标 `3x-ui` 编排模型，支持按节点独立管理 Xray `outbounds`（`freedom` 含 `fragment`/`noises`、`blackhole`、`VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`WireGuard`/`WARP`、`SOCKS`、`HTTP`、`DNS`、`Loopback` 及 `dialerProxy` 多跳链式代理，支持弹窗内单链接转 JSON/表单、批量 Base64 订阅与面板节点导入）、`RoutingBasic` 基础分流与规则启停、`Balancers` + `Observatory`/`BurstObservatory`、以及 `DNS` / `FakeDNS`。
-- **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站，统一统计流量配额与到期时间，支持生成聚合订阅链接（`/sub/{subId}`）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
+- **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站，统一统计流量配额、到期时间与 **按日/周/月自动周期重置流量**，支持生成聚合订阅链接（`/sub/{subId}`，支持独立订阅域名/端口 `-sub-addr`、SubID 一键重置、访问限流与访问日志）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
+- **运维可观测性、备份迁移与安全加固**：
+  - **历史趋势与在线率**：内置轻量级 SQLite 时序聚合表，在概览页展示 `24h / 7d / 30d` 流量趋势图、平均在线率以及 Top 节点 / Top 客户端排行。
+  - **数据备份、恢复与 3x-ui 迁移**：面板一键导出/恢复 `SQLite VACUUM INTO` + `ACME` 证书快照包（支持可选 AES-256-GCM 加密），支持定时自动备份至 S3（R2/MinIO/AWS）、WebDAV 或 Telegram，并支持上传 `3x-ui` 的 `x-ui.db` 一键导入入站与客户端。
+  - **统一告警通知与 Telegram Bot 运维**：支持 Telegram Bot / Webhook（HMAC-SHA256 签名）/ Email（SMTP）通道推送节点离线恢复、内核异常退出、客户端 80%/100% 流量、证书临期/续期失败与异常登录告警；可选开启 Telegram Bot 交互命令（`/status`、`/traffic`、`/restart`、`/renew`、`/sub`）。
+  - **账号与面板安全加固**：支持 2FA（TOTP RFC 6238）两步验证、管理员操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 或设置页配置）以及独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`）。
 - **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与 6 种配色方案，配置保存在浏览器本地）、WebSocket 实时状态推送与标准路径路由；全局表格、卡片与抽屉采用防错行与单行省略规范，支持可视化表单与 JSON 双模式入站编排、入站列表一键启停、节点详情抽屉快捷编辑以及路由未保存状态提示条。
 - **平滑遥测与故障恢复**：Agent 平滑上报 CPU、内存、磁盘、网络与流量增量，并维护 LKG（Last Known Good）本地配置以保障节点重启后快速恢复。
 

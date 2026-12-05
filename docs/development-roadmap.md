@@ -81,4 +81,17 @@ flowchart TD
     - **多内核路由与出站**（`/routing`）：统一采用「先选节点 → 再选内核」级联编排。Xray 支持 `outbounds`（分享链接秒转表单/JSON、批量 Base64 订阅导入、面板节点导入、Hysteria2/WireGuard/Multi-hop `dialerProxy`）、`RoutingBasic` 基础分流与规则启停、`Balancers`（含自动 `_bl_` 回环与 `Observatory`/`BurstObservatory` 联动）、`DNS`/`FakeDNS` 与多分区高级 JSON 编排；sing-box（`?core=sing-box`）已同步对齐 4 标签页编排，支持分享链接解析/批量及跨节点导入、`detour` 链式代理、`endpoints`、路由预设与 SRS 规则集可视化、`urltest`/`selector` 出站组测速、DNS 预设、分区高级 JSON 及一键恢复默认（`DELETE /api/nodes/{id}/singbox-config`）。
     - **证书管理**（`/certificates`）：Let’s Encrypt HTTP-01 / Cloudflare DNS-01 申请、自动续期、节点选择与 Yamux 下发；Xray / sing-box TLS 入站引用托管证书 ID。
     - **全局客户与多节点入站绑定**（`/clients`）：支持跨节点、跨内核入站分组搜索与标签展示，单节点直连链接弹窗同步标识所属节点与内核，并支持按节点切换「分享链接 / Clash 配置」展示与复制。
-    - **系统设置**（`/settings`）：面板外观与主题切换（明暗模式、经典扁平 / 精致微立体、配色方案）、Agent 更新检测配置、管理员凭据修改与会话吊销。
+    - **系统设置**（`/settings`）：采用多标签页组织，涵盖面板外观与主题切换（明暗模式、经典扁平 / 精致微立体、配色方案）、Agent 更新检测配置、管理员凭据修改与 2FA（TOTP）两步验证、面板安全路径与独立订阅域名/限流日志配置、统一告警通知（Telegram / Webhook / SMTP）与 Telegram Bot 交互运维、本地加密快照导出恢复/远程定时备份（S3 / WebDAV / Telegram）/3x-ui 一键迁移，以及管理操作审计与订阅访问日志。
+
+### Phase 7：运维增强、可观测性与安全加固（已完成）
+- **流量周期自动重置与历史趋势统计**：
+  - `Client` 新增 `trafficReset`（`never|daily|weekly|monthly`）、`trafficResetDay` 与 `lastTrafficResetAt`，由后台调度器按 UTC 周期自动清零流量并恢复未过期账号。
+  - 新增 `traffic_stats` 与 `node_uptime_stats` 轻量级小时聚合表，通过 `GET /api/overview/analytics?range=24h|7d|30d` 为概览页提供趋势图、平均在线率及 Top 节点/客户端排行。
+- **数据备份、恢复与 3x-ui 迁移**：
+  - `BackupService` 基于 SQLite `VACUUM INTO` 与 `acme/` 目录生成完整快照包，支持 PBKDF2-SHA256 + AES-256-GCM 加密导出与在线事务级恢复，并支持按日/周定时上传至 S3（SigV4）、WebDAV 或 Telegram。
+  - 新增 `POST /api/migration/3x-ui`：解析 `x-ui.db` 导入 VLESS/VMess/Trojan/Shadowsocks 入站、客户端、历史流量与绑定关系。
+- **告警通知与 Telegram Bot 运维**：
+  - `NotifyService` 支持 Telegram / Webhook / SMTP 多通道推送节点离线恢复、内核异常退出、客户端 80%/100% 流量、ACME 证书续期失败/临期与异常登录告警。
+  - `TelegramBotService` 通过长轮询提供管理员白名单鉴权的 `/status`、`/traffic`、`/restart`、`/renew`、`/sub` 运维指令。
+- **安全与账号体验加固**：
+  - 纯 Go RFC 6238 TOTP 两步验证、`AuditLog` 操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 及动态注入 SPA 基路径）、独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`）、客户端 SubID 一键重置与订阅访问限流/日志。

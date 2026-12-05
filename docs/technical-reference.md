@@ -11,6 +11,7 @@
   - [sing-box 协议参数](#sing-box-协议参数)
   - [Mieru (mita) 协议参数](#mieru-mita-协议参数)
 - [证书管理与 ACME](#证书管理与-acme)
+- [运维增强与安全加固](#运维增强与安全加固)
 - [订阅格式与 Clash 兼容](#订阅格式与-clash-兼容)
 - [Agent 部署与命令行参数](#agent-部署与命令行参数)
   - [install-agent.sh 脚本行为](#install-agentsh-脚本行为)
@@ -135,6 +136,32 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 - **自动续期**：Master 每 6 小时检查证书，并在到期前 30 天开始续期。DNS Token 与 ACME 账户密钥、证书私钥保存在数据库目录下的 `acme/<certificate-id>/`，以仅所有者可读写的文件保存；SQLite 只存域名、状态、过期时间、节点和下发路径等元数据。备份/迁移 Master 时须一并保留该 `acme/` 目录。Cloudflare Token 需要 Zone Read 与 DNS Edit 权限。
 - **Yamux 下发与入站引用**：证书和私钥经现有 Yamux 隧道推送到 Agent 的 `<agent dataDir>/certificates/<certificate-id>/`。Agent 原子替换证书文件、将私钥权限设为 `0600`，并重启正在运行的 Xray / sing-box。入站 TLS 表单选择已下发到当前节点的证书后，保存 `managedCertificateId`；Agent 渲染时将其解析为节点本地 `fullchain.pem` / `privkey.pem` 路径，后续自动续期无需逐个修改入站。
 - **运维注意**：HTTP-01 需要反向代理保留 ACME challenge 路径，且续期验证时 Master 需公网可达。删除证书会删除 Master 上的私钥与记录，但不会主动删除节点文件，避免破坏仍引用它的入站；节点文件可在确认无入站引用后人工清理。ACME 申请与续期会受 CA 速率限制，首次配置建议先使用 staging 验证 DNS/反代链路。
+
+---
+
+## 运维增强与安全加固
+
+### 流量周期自动重置与历史趋势统计
+
+- **自动重置周期**：客户端支持配置 `trafficReset`（`never` / `daily` / `weekly` / `monthly`）与 `trafficResetDay`（每周 `1–7` 或每月 `1–31`，超出当月天数时自动钳位至月末）。后台循环每分钟检查到期周期边界（UTC 00:00），自动将已用上/下行与 80%/100% 告警标记清零，对未过期账号重新启用并标记关联节点待对账。
+- **时序聚合与清理**：Agent 上报的节点/客户端流量增量按 UTC 小时写入 `traffic_stats`，节点在线心跳每分钟采样写入 `node_uptime_stats`；系统每 6 小时自动清理 90 天前的历史聚合记录与日志。`GET /api/overview/analytics?range=24h|7d|30d` 返回趋势序列、平均在线率及 Top 节点/客户端排行。
+
+### 数据备份、恢复与 3x-ui 迁移
+
+- **在线快照导出与恢复**：`POST /api/backup/export` 使用 SQLite `VACUUM INTO` 生成一致性数据库快照，连同 `<dataDir>/acme/` 证书密钥目录打包为 `.tar.gz`；若传入加密口令则使用 PBKDF2-HMAC-SHA256 + AES-256-GCM 封装为 `.mcui.bak`。`POST /api/backup/restore` 校验归档安全性后在事务内原子恢复数据表并同步 `acme/` 目录，同时标记节点待对账。
+- **远程定时备份**：支持在「系统设置 → 备份与迁移」配置按日/按周自动上传至 S3 兼容对象存储（原生 AWS SigV4）、WebDAV 或 Telegram Bot 文档，并支持手动立即触发（`POST /api/backup/run`）。
+- **3x-ui 一键迁移**：`POST /api/migration/3x-ui` 接收 `x-ui.db` 与目标 `nodeId` / `coreType`，自动导入 VLESS、VMess、Trojan、Shadowsocks 入站与客户端（合并 `client_traffics` 历史用量并建立多对多绑定），端口冲突或不支持协议将跳过并在导入报告中列出。
+
+### 告警通知与 Telegram Bot 运维
+
+- **统一通知通道**：支持同时启用 Telegram Bot、Webhook（可选 `X-MCUI-Signature: sha256=...` HMAC 签名）与 SMTP Email（支持 STARTTLS 及 465 端口隐式 TLS），按事件类型开关节点离线/恢复、内核异常退出、客户端 80%/100% 流量、ACME 证书临期/续期失败与异常/新 IP 登录提醒。
+- **Telegram Bot 交互命令**：在「系统设置 → 告警与 Bot」开启「交互命令」后，仅管理员白名单 Chat ID 可执行 `/status`、`/traffic [email]`、`/restart <节点> <内核>`、`/renew <email> <天数>`、`/sub <email>`。
+
+### 安全加固、面板安全路径与独立订阅
+
+- **2FA（TOTP）与审计日志**：支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）；登录、改密、2FA 变更、删节点、改路由、下发内核、备份恢复、3x-ui 迁移及重置 SubID 等关键操作均写入 `audit_logs`（`GET /api/audit-logs`）。
+- **自定义面板安全路径（Base Path）**：可通过 `-base-path` / `MCUI_BASE_PATH` 或设置页配置（如 `/panel-9a3f`）；启用后仅该前缀下提供管理界面与管理 API，根路径 `/` 返回 404，同时保持 Agent 隧道、安装脚本、ACME challenge 与订阅路径可用。
+- **独立订阅监听与防滥用**：主控支持通过 `-sub-addr`（或 `MCUI_SUB_ADDR`，可选 `-sub-tls-cert` / `-sub-tls-key`）启动仅暴露 `GET /sub/{subId}` 的独立订阅服务，配合设置页的「独立订阅域名」、SubID 一键重置（`POST /api/clients/{id}/reset-sub-id`）、每分钟访问限流与订阅访问日志（`GET /api/clients/{id}/sub-logs`）防止订阅链接泄露与面板入口暴露。
 
 ---
 
