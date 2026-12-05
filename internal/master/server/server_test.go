@@ -634,6 +634,8 @@ func TestSubscriptionSubIDWithReservedPathCharacters(t *testing.T) {
 }
 
 func TestSubscriptionHeaderNegotiationAndCustomSubPath(t *testing.T) {
+	t.Setenv("MCUI_ADMIN_USER", "admin")
+	t.Setenv("MCUI_ADMIN_PASS", "admin")
 	gdb, err := db.Open(filepath.Join(t.TempDir(), "sub-custom.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
