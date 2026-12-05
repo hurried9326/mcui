@@ -103,7 +103,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		}
 	}
 	usedNames := map[string]bool{"proxy": true, "auto": true, "direct": true}
-	appendEntry := func(node model.Node, ib model.Inbound, host, flow, remark string, exclude map[string]bool) {
+	appendEntry := func(node model.Node, ib model.Inbound, host, flow, displayRemark, remark string, exclude map[string]bool) {
 		base := remark
 		for suffix := 0; usedNames[remark] || usedNames[remark+" (ShadowTLS)"]; suffix++ {
 			remark = fmt.Sprintf("%s [%d-%d]", base, ib.ID, suffix)
@@ -132,7 +132,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 				NodeID:        node.ID,
 				NodeName:      node.Name,
 				InboundID:     ib.ID,
-				InboundRemark: remark,
+				InboundRemark: displayRemark,
 				Protocol:      ib.Protocol,
 				Port:          ib.Port,
 				Link:          uri,
@@ -174,8 +174,10 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 					if baseRemark == "" {
 						baseRemark = ib.Remark
 					}
+					displayRemark := baseRemark
 					var remark string
 					if len(addrs) > 1 {
+						displayRemark = fmt.Sprintf("%s #%d", baseRemark, idx+1)
 						remark = fmt.Sprintf("%s #%d-%s", baseRemark, idx+1, cl.Email)
 					} else {
 						remark = fmt.Sprintf("%s-%s", baseRemark, cl.Email)
@@ -183,7 +185,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 					if len(appendNode) > 0 && appendNode[0] && remarkCounts[ib.Remark] > 1 && strings.TrimSpace(rule.Remark) == "" {
 						remark += " - " + node.Name
 					}
-					appendEntry(node, effIb, effHost, flow, remark, exclude)
+					appendEntry(node, effIb, effHost, flow, displayRemark, remark, exclude)
 				}
 			}
 			continue
@@ -204,7 +206,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		if len(appendNode) > 0 && appendNode[0] && remarkCounts[ib.Remark] > 1 {
 			remark += " - " + node.Name
 		}
-		appendEntry(node, ib, host, flow, remark, nil)
+		appendEntry(node, ib, host, flow, ib.Remark, remark, nil)
 	}
 
 	joined := strings.Join(bundle.Links, "\n")
