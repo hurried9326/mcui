@@ -19,6 +19,8 @@ import (
 
 const sessionSecretSettingKey = "session_hmac_secret"
 
+var ErrTOTPRequired = errors.New("two-factor authentication code required")
+
 type AuthService struct {
 	db        *gorm.DB
 	secret    []byte
@@ -48,6 +50,10 @@ func NewAuthService(gdb *gorm.DB) (*AuthService, error) {
 }
 
 func (s *AuthService) Login(username, password string) (string, *model.User, error) {
+	return s.LoginWithTOTP(username, password, "")
+}
+
+func (s *AuthService) LoginWithTOTP(username, password, totpCode string) (string, *model.User, error) {
 	var u model.User
 	if err := s.db.Where("username = ?", strings.TrimSpace(username)).First(&u).Error; err != nil {
 		_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
@@ -56,8 +62,67 @@ func (s *AuthService) Login(username, password string) (string, *model.User, err
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
 		return "", nil, errors.New("invalid username or password")
 	}
+	if u.TOTPEnabled {
+		if strings.TrimSpace(totpCode) == "" {
+			return "", nil, ErrTOTPRequired
+		}
+		if !VerifyTOTPCode(u.TOTPSecret, totpCode, time.Now()) {
+			return "", nil, errors.New("invalid two-factor authentication code")
+		}
+	}
 	tok := s.issueToken(u.ID, u.SessionEpoch, time.Now().Add(7*24*time.Hour))
 	return tok, &u, nil
+}
+
+func (s *AuthService) BeginTOTPSetup(userID uint) (string, string, error) {
+	var u model.User
+	if err := s.db.First(&u, userID).Error; err != nil {
+		return "", "", err
+	}
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		return "", "", err
+	}
+	uri := BuildTOTPURI("MCUI", u.Username, secret)
+	return secret, uri, nil
+}
+
+func (s *AuthService) EnableTOTP(userID uint, currentPassword, secret, code string) error {
+	var u model.User
+	if err := s.db.First(&u, userID).Error; err != nil {
+		return err
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(currentPassword)); err != nil {
+		return errors.New("current password is incorrect")
+	}
+	secret = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(secret), " ", ""))
+	if len(secret) < 16 {
+		return errors.New("invalid TOTP secret")
+	}
+	if !VerifyTOTPCode(secret, code, time.Now()) {
+		return errors.New("invalid TOTP verification code")
+	}
+	return s.db.Model(&u).Updates(map[string]any{
+		"totp_secret":  secret,
+		"totp_enabled": true,
+	}).Error
+}
+
+func (s *AuthService) DisableTOTP(userID uint, currentPassword, code string) error {
+	var u model.User
+	if err := s.db.First(&u, userID).Error; err != nil {
+		return err
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(currentPassword)); err != nil {
+		return errors.New("current password is incorrect")
+	}
+	if u.TOTPEnabled && !VerifyTOTPCode(u.TOTPSecret, code, time.Now()) {
+		return errors.New("invalid TOTP verification code")
+	}
+	return s.db.Model(&u).Updates(map[string]any{
+		"totp_secret":  "",
+		"totp_enabled": false,
+	}).Error
 }
 
 func (s *AuthService) VerifySession(token string) (*model.User, error) {

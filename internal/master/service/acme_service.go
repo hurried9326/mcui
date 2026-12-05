@@ -74,6 +74,11 @@ type ACMEService struct {
 	deployMu    sync.Mutex
 	challengeMu sync.RWMutex
 	challenges  map[string]string
+	eventHook   func(eventType, title, body string)
+}
+
+func (s *ACMEService) SetEventHook(fn func(eventType, title, body string)) {
+	s.eventHook = fn
 }
 
 func NewACMEService(db *gorm.DB, tunnels *tunnel.Manager, dataDir string) (*ACMEService, error) {
@@ -533,10 +538,25 @@ func (s *ACMEService) RenewDue(ctx context.Context) {
 			continue
 		}
 		renewCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-		_, err := s.Renew(renewCtx, rows[i].ID)
+		renewed, err := s.Renew(renewCtx, rows[i].ID)
 		cancel()
+		domainLabel := rows[i].Domains
+		if len(renewed.Domains) > 0 {
+			domainLabel = strings.Join(renewed.Domains, ", ")
+		}
 		if err != nil {
 			slog.Error("ACME certificate renewal failed", "certificateId", rows[i].ID, "err", err)
+			if s.eventHook != nil {
+				s.eventHook("cert_expiry",
+					fmt.Sprintf("ACME 证书续期失败 (%s)", domainLabel),
+					fmt.Sprintf("证书 %s 自动续期失败: %v", rows[i].ID, err),
+				)
+			}
+		} else if renewed.NotAfter > 0 && renewed.NotAfter <= time.Now().Add(7*24*time.Hour).UnixMilli() && s.eventHook != nil {
+			s.eventHook("cert_expiry",
+				fmt.Sprintf("ACME 证书临期提醒 (%s)", domainLabel),
+				fmt.Sprintf("证书 %s 将于 7 天内过期，请检查节点下发状态。", rows[i].ID),
+			)
 		}
 	}
 }

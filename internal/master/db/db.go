@@ -38,6 +38,10 @@ func Open(dbPath string) (*gorm.DB, error) {
 		&model.NodeXrayConfig{},
 		&model.NodeSingboxConfig{},
 		&model.ManagedCertificate{},
+		&model.TrafficStat{},
+		&model.NodeUptimeStat{},
+		&model.AuditLog{},
+		&model.SubAccessLog{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate sqlite: %w", err)
 	}

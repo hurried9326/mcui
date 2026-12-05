@@ -1,0 +1,376 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/internal/master/service"
+	"github.com/hurried9326/mcui/pkg/proto"
+)
+
+func (s *Server) handleOverviewAnalytics(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	rangeKey := strings.TrimSpace(r.URL.Query().Get("range"))
+	analytics, err := s.statsSvc.GetAnalytics(rangeKey)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.AnalyticsOverview]{Success: true, Obj: analytics})
+}
+
+func (s *Server) handleResetClientSubID(w http.ResponseWriter, r *http.Request, user *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	cl, err := s.clientSvc.ResetClientSubID(r.Context(), id)
+	if err != nil {
+		writeGormErr(w, err)
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "client.reset_sub_id", cl.Email, fmt.Sprintf("clientId=%d", cl.ID), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Client]{Success: true, Obj: cl})
+}
+
+func (s *Server) handleListClientSubLogs(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	logs, err := s.auditSvc.ListSubAccessLogs(id, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[[]model.SubAccessLog]{Success: true, Obj: logs})
+}
+
+func (s *Server) handleListAllSubLogs(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	logs, err := s.auditSvc.ListSubAccessLogs(0, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[[]model.SubAccessLog]{Success: true, Obj: logs})
+}
+
+// --- 2FA (TOTP) ---
+
+func (s *Server) handleTOTPSetup(w http.ResponseWriter, _ *http.Request, user *model.User) {
+	secret, uri, err := s.authSvc.BeginTOTPSetup(user.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{
+		Success: true,
+		Obj: map[string]string{
+			"secret": secret,
+			"uri":    uri,
+		},
+	})
+}
+
+func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		Secret          string `json:"secret"`
+		Code            string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if err := s.authSvc.EnableTOTP(user.ID, body.CurrentPassword, body.Secret, body.Code); err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_enable", user.Username, err.Error(), false)
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_enable", user.Username, "2FA enabled", true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "two-factor authentication enabled"})
+}
+
+func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		Code            string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if err := s.authSvc.DisableTOTP(user.ID, body.CurrentPassword, body.Code); err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_disable", user.Username, err.Error(), false)
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_disable", user.Username, "2FA disabled", true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "two-factor authentication disabled"})
+}
+
+// --- Audit Logs & Security Settings ---
+
+func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	action := r.URL.Query().Get("action")
+	items, total, err := s.auditSvc.List(limit, offset, action)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]any]{
+		Success: true,
+		Obj: map[string]any{
+			"items": items,
+			"total": total,
+		},
+	})
+}
+
+func (s *Server) handleGetSecuritySettings(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+	cfg, err := s.auditSvc.GetSecuritySettings()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if s.cfg.BasePath != "" {
+		cfg.PanelBasePath = s.cfg.BasePath
+		cfg.PanelBasePathLocked = true
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.SecuritySettings]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleUpdateSecuritySettings(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var in service.SecuritySettings
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if s.cfg.BasePath != "" {
+		if prev, err := s.auditSvc.GetSecuritySettings(); err == nil {
+			in.PanelBasePath = prev.PanelBasePath
+		}
+	}
+	cfg, err := s.auditSvc.UpdateSecuritySettings(in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.setCachedSecuritySettings(cfg)
+	if s.cfg.BasePath != "" {
+		cfg.PanelBasePath = s.cfg.BasePath
+		cfg.PanelBasePathLocked = true
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.security", "security",
+		fmt.Sprintf("basePath=%q subBase=%q rateLimit=%d", cfg.PanelBasePath, cfg.SubBaseURL, cfg.SubRateLimitPerMin), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.SecuritySettings]{Success: true, Obj: cfg})
+}
+
+// --- Notifications ---
+
+func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+	cfg, err := s.notifySvc.GetSettings()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.NotificationSettings]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var in service.NotificationSettings
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	cfg, err := s.notifySvc.UpdateSettings(in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.notifications", "notifications",
+		fmt.Sprintf("tg=%v webhook=%v email=%v botOps=%v", cfg.TelegramEnabled, cfg.WebhookEnabled, cfg.EmailEnabled, cfg.TelegramBotOps), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.NotificationSettings]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	if err := s.notifySvc.SendTest(r.Context()); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "test notification sent"})
+}
+
+// --- Backup, Restore & 3x-ui Migration ---
+
+func (s *Server) handleExportBackup(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var body struct {
+		Passphrase string `json:"passphrase"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	data, filename, err := s.backupSvc.ExportSnapshot(r.Context(), body.Passphrase)
+	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "backup.export", filename, err.Error(), false)
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "backup.export", filename, fmt.Sprintf("size=%d encrypted=%v", len(data), body.Passphrase != ""), true)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request, user *model.User) {
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid multipart upload: " + err.Error()})
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "missing backup file field"})
+		return
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, 128<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	passphrase := r.FormValue("passphrase")
+	report, err := s.backupSvc.RestoreSnapshot(r.Context(), raw, passphrase)
+	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "backup.restore", "snapshot", err.Error(), false)
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	if cfg, err := s.auditSvc.GetSecuritySettings(); err == nil {
+		s.setCachedSecuritySettings(cfg)
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "backup.restore", "snapshot",
+		fmt.Sprintf("nodes=%d inbounds=%d clients=%d certs=%d", report.Nodes, report.Inbounds, report.Clients, report.Certificates), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.RestoreReport]{Success: true, Obj: report})
+}
+
+func (s *Server) handleGetBackupSettings(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+	cfg, err := s.backupSvc.GetSettings()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.BackupSettings]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Request, user *model.User) {
+	var in service.BackupSettings
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	cfg, err := s.backupSvc.UpdateSettings(in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.backup", cfg.Target, fmt.Sprintf("enabled=%v schedule=%s", cfg.Enabled, cfg.Schedule), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.BackupSettings]{Success: true, Obj: cfg})
+}
+
+func (s *Server) handleRunBackupNow(w http.ResponseWriter, r *http.Request, user *model.User) {
+	filename, err := s.backupSvc.RunRemoteBackup(r.Context())
+	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "backup.run", "remote", err.Error(), false)
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "backup.run", filename, "remote backup uploaded", true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{Success: true, Obj: map[string]string{"file": filename}})
+}
+
+func (s *Server) handleImport3xUI(w http.ResponseWriter, r *http.Request, user *model.User) {
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid multipart upload: " + err.Error()})
+		return
+	}
+	nodeIDVal, err := strconv.ParseUint(strings.TrimSpace(r.FormValue("nodeId")), 10, 32)
+	if err != nil || nodeIDVal == 0 {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "valid nodeId is required"})
+		return
+	}
+	coreType := proto.CoreType(strings.TrimSpace(r.FormValue("coreType")))
+	if coreType == "" {
+		coreType = proto.CoreXray
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "missing x-ui.db file field"})
+		return
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, 64<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	report, err := s.backupSvc.Import3xUI(r.Context(), raw, uint(nodeIDVal), coreType)
+	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "migration.3xui", fmt.Sprintf("node#%d", nodeIDVal), err.Error(), false)
+		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "migration.3xui", fmt.Sprintf("node#%d", nodeIDVal),
+		fmt.Sprintf("inbounds=%d clients=%d bindings=%d", report.InboundsImported, report.ClientsImported, report.BindingsCreated), true)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.Import3xUIReport]{Success: true, Obj: report})
+}
+
+// --- Subscription Rate Limiter ---
+
+func (s *Server) allowSubRequest(ip, subID string, limitPerMin int, now time.Time) bool {
+	if limitPerMin <= 0 {
+		return true
+	}
+	s.subRateMu.Lock()
+	defer s.subRateMu.Unlock()
+	if s.subRateLimits == nil {
+		s.subRateLimits = make(map[string]loginWindow)
+	}
+	for k, w := range s.subRateLimits {
+		if !now.Before(w.until) {
+			delete(s.subRateLimits, k)
+		}
+	}
+	keys := []string{"subip:" + ip, "subid:" + subID}
+	for _, k := range keys {
+		w := s.subRateLimits[k]
+		if w.count >= limitPerMin {
+			return false
+		}
+	}
+	for _, k := range keys {
+		w, ok := s.subRateLimits[k]
+		if !ok {
+			if len(s.subRateLimits) >= 8192 {
+				for ek := range s.subRateLimits {
+					delete(s.subRateLimits, ek)
+					break
+				}
+			}
+			w.until = now.Add(time.Minute)
+		}
+		w.count++
+		s.subRateLimits[k] = w
+	}
+	return true
+}

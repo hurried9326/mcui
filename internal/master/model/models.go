@@ -7,6 +7,8 @@ type User struct {
 	Username     string `json:"username" gorm:"uniqueIndex;size:64;not null"`
 	PasswordHash string `json:"-" gorm:"not null"`
 	SessionEpoch int64  `json:"-" gorm:"default:1"`
+	TOTPSecret   string `json:"-" gorm:"size:128"`
+	TOTPEnabled  bool   `json:"totpEnabled" gorm:"default:false"`
 	CreatedAt    int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
 	UpdatedAt    int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
@@ -94,18 +96,23 @@ type Inbound struct {
 
 // Client is defined centrally on Master and attached to Inbounds across any Node.
 type Client struct {
-	ID         uint   `json:"id" gorm:"primaryKey;autoIncrement"`
-	Email      string `json:"email" gorm:"uniqueIndex;size:128;not null"`
-	SubID      string `json:"subId" gorm:"uniqueIndex;size:64;not null"`
-	UUID       string `json:"uuid" gorm:"size:64;not null"`
-	Password   string `json:"password" gorm:"size:128;not null"`
-	Flow       string `json:"flow" gorm:"size:64"`
-	TotalBytes int64  `json:"totalBytes" gorm:"default:0"` // 0 = unlimited
-	Up         int64  `json:"up" gorm:"default:0"`
-	Down       int64  `json:"down" gorm:"default:0"`
-	ExpiryTime int64  `json:"expiryTime" gorm:"default:0"` // unix ms; 0 = never
-	Enable     bool   `json:"enable" gorm:"not null"`
-	Comment    string `json:"comment" gorm:"size:255"`
+	ID                 uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	Email              string `json:"email" gorm:"uniqueIndex;size:128;not null"`
+	SubID              string `json:"subId" gorm:"uniqueIndex;size:64;not null"`
+	UUID               string `json:"uuid" gorm:"size:64;not null"`
+	Password           string `json:"password" gorm:"size:128;not null"`
+	Flow               string `json:"flow" gorm:"size:64"`
+	TotalBytes         int64  `json:"totalBytes" gorm:"default:0"` // 0 = unlimited
+	Up                 int64  `json:"up" gorm:"default:0"`
+	Down               int64  `json:"down" gorm:"default:0"`
+	ExpiryTime         int64  `json:"expiryTime" gorm:"default:0"` // unix ms; 0 = never
+	TrafficReset       string `json:"trafficReset" gorm:"size:16;default:'never'"`
+	TrafficResetDay    int    `json:"trafficResetDay" gorm:"default:1"`
+	LastTrafficResetAt int64  `json:"lastTrafficResetAt" gorm:"default:0"`
+	Alerted80          bool   `json:"-" gorm:"default:false"`
+	Alerted100         bool   `json:"-" gorm:"default:false"`
+	Enable             bool   `json:"enable" gorm:"not null"`
+	Comment            string `json:"comment" gorm:"size:255"`
 
 	InboundIDs []uint   `json:"inboundIds" gorm:"-"`
 	CreatedAt  int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
@@ -167,4 +174,48 @@ type ManagedCertificate struct {
 	NotAfter     int64  `json:"notAfter"`
 	UpdatedAt    int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 	CreatedAt    int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+}
+
+// TrafficStat stores hourly aggregated traffic deltas per node or client.
+type TrafficStat struct {
+	ID          uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	BucketStart int64  `json:"bucketStart" gorm:"uniqueIndex:idx_traffic_stat_bucket,priority:1;index;not null"`
+	EntityType  string `json:"entityType" gorm:"uniqueIndex:idx_traffic_stat_bucket,priority:2;size:16;not null"` // "node" or "client"
+	EntityID    uint   `json:"entityId" gorm:"uniqueIndex:idx_traffic_stat_bucket,priority:3;not null"`
+	Up          int64  `json:"up" gorm:"default:0"`
+	Down        int64  `json:"down" gorm:"default:0"`
+}
+
+// NodeUptimeStat stores hourly online/total heartbeat sample counts per node.
+type NodeUptimeStat struct {
+	ID            uint  `json:"id" gorm:"primaryKey;autoIncrement"`
+	BucketStart   int64 `json:"bucketStart" gorm:"uniqueIndex:idx_node_uptime_bucket,priority:1;index;not null"`
+	NodeID        uint  `json:"nodeId" gorm:"uniqueIndex:idx_node_uptime_bucket,priority:2;not null"`
+	OnlineSamples int   `json:"onlineSamples" gorm:"default:0"`
+	TotalSamples  int   `json:"totalSamples" gorm:"default:0"`
+}
+
+// AuditLog records authentication and security-sensitive administrative actions.
+type AuditLog struct {
+	ID        uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	Username  string `json:"username" gorm:"size:64;index"`
+	IP        string `json:"ip" gorm:"size:64"`
+	Action    string `json:"action" gorm:"size:64;index;not null"`
+	Target    string `json:"target" gorm:"size:128"`
+	Detail    string `json:"detail" gorm:"type:text"`
+	Success   bool   `json:"success" gorm:"default:true"`
+	CreatedAt int64  `json:"createdAt" gorm:"index;autoCreateTime:milli"`
+}
+
+// SubAccessLog records subscription endpoint fetches for auditing and abuse detection.
+type SubAccessLog struct {
+	ID          uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	ClientID    uint   `json:"clientId" gorm:"index"`
+	SubID       string `json:"subId" gorm:"size:64;index"`
+	ClientEmail string `json:"clientEmail" gorm:"size:128"`
+	IP          string `json:"ip" gorm:"size:64"`
+	UserAgent   string `json:"userAgent" gorm:"size:255"`
+	Format      string `json:"format" gorm:"size:32"`
+	StatusCode  int    `json:"statusCode"`
+	CreatedAt   int64  `json:"createdAt" gorm:"index;autoCreateTime:milli"`
 }

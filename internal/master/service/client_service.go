@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -23,16 +24,18 @@ func NewClientService(gdb *gorm.DB, reconcile *ReconcileService) *ClientService 
 }
 
 type ClientInput struct {
-	Email      string `json:"email"`
-	SubID      string `json:"subId"`
-	UUID       string `json:"uuid"`
-	Password   string `json:"password"`
-	Flow       string `json:"flow"`
-	TotalBytes int64  `json:"totalBytes"`
-	ExpiryTime int64  `json:"expiryTime"`
-	Enable     *bool  `json:"enable,omitempty"`
-	Comment    string `json:"comment"`
-	InboundIDs []uint `json:"inboundIds"`
+	Email           string `json:"email"`
+	SubID           string `json:"subId"`
+	UUID            string `json:"uuid"`
+	Password        string `json:"password"`
+	Flow            string `json:"flow"`
+	TotalBytes      int64  `json:"totalBytes"`
+	ExpiryTime      int64  `json:"expiryTime"`
+	TrafficReset    string `json:"trafficReset"`
+	TrafficResetDay int    `json:"trafficResetDay"`
+	Enable          *bool  `json:"enable,omitempty"`
+	Comment         string `json:"comment"`
+	InboundIDs      []uint `json:"inboundIds"`
 }
 
 func validateIdentifier(label, val string) error {
@@ -130,16 +133,19 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 		return nil, err
 	}
 
+	trafficReset, trafficResetDay := normalizeTrafficReset(in.TrafficReset, in.TrafficResetDay)
 	cl := model.Client{
-		Email:      email,
-		SubID:      subID,
-		UUID:       uid,
-		Password:   pwd,
-		Flow:       strings.TrimSpace(in.Flow),
-		TotalBytes: in.TotalBytes,
-		ExpiryTime: in.ExpiryTime,
-		Enable:     enable,
-		Comment:    strings.TrimSpace(in.Comment),
+		Email:           email,
+		SubID:           subID,
+		UUID:            uid,
+		Password:        pwd,
+		Flow:            strings.TrimSpace(in.Flow),
+		TotalBytes:      in.TotalBytes,
+		ExpiryTime:      in.ExpiryTime,
+		TrafficReset:    trafficReset,
+		TrafficResetDay: trafficResetDay,
+		Enable:          enable,
+		Comment:         strings.TrimSpace(in.Comment),
 	}
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
@@ -181,11 +187,28 @@ func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInpu
 	if err != nil {
 		return nil, err
 	}
+	trafficReset, trafficResetDay := normalizeTrafficReset(in.TrafficReset, in.TrafficResetDay)
 	updates := map[string]any{
-		"flow":        strings.TrimSpace(in.Flow),
-		"total_bytes": in.TotalBytes,
-		"expiry_time": in.ExpiryTime,
-		"comment":     strings.TrimSpace(in.Comment),
+		"flow":              strings.TrimSpace(in.Flow),
+		"total_bytes":       in.TotalBytes,
+		"expiry_time":       in.ExpiryTime,
+		"traffic_reset":     trafficReset,
+		"traffic_reset_day": trafficResetDay,
+		"comment":           strings.TrimSpace(in.Comment),
+	}
+	if in.TotalBytes != existing.TotalBytes {
+		used := existing.Up + existing.Down
+		if in.TotalBytes <= 0 {
+			updates["alerted80"] = false
+			updates["alerted100"] = false
+		} else {
+			if used < in.TotalBytes {
+				updates["alerted100"] = false
+			}
+			if float64(used) < float64(in.TotalBytes)*0.8 {
+				updates["alerted80"] = false
+			}
+		}
 	}
 
 	if email := strings.TrimSpace(in.Email); email != "" {
@@ -255,12 +278,191 @@ func validateClientInput(in ClientInput) error {
 	if in.TotalBytes < 0 || in.ExpiryTime < 0 {
 		return errors.New("totalBytes and expiryTime must not be negative")
 	}
+	if tr := strings.ToLower(strings.TrimSpace(in.TrafficReset)); tr != "" {
+		switch tr {
+		case "never", "daily", "weekly", "monthly":
+		default:
+			return errors.New("trafficReset must be one of never, daily, weekly, monthly")
+		}
+	}
+	if in.TrafficResetDay < 0 || in.TrafficResetDay > 31 {
+		return errors.New("trafficResetDay must be between 1 and 31")
+	}
 	if value := strings.TrimSpace(in.UUID); value != "" {
 		if _, err := uuid.Parse(value); err != nil || len(value) != 36 {
 			return errors.New("uuid must be a valid UUID in canonical format")
 		}
 	}
 	return nil
+}
+
+func normalizeTrafficReset(reset string, day int) (string, int) {
+	tr := strings.ToLower(strings.TrimSpace(reset))
+	switch tr {
+	case "daily", "weekly", "monthly":
+	default:
+		tr = "never"
+	}
+	if day <= 0 {
+		day = 1
+	}
+	if tr == "weekly" && day > 7 {
+		day = 7
+	} else if day > 31 {
+		day = 31
+	}
+	return tr, day
+}
+
+// latestTrafficCycleStart returns the most recent UTC cycle boundary at or before now.
+func latestTrafficCycleStart(now time.Time, reset string, day int) (time.Time, bool) {
+	u := now.UTC()
+	switch reset {
+	case "daily":
+		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC), true
+	case "weekly":
+		if day < 1 || day > 7 {
+			day = 1
+		}
+		// Go Weekday: Sunday=0, Monday=1..Saturday=6; map to 1=Mon..7=Sun
+		curWD := int(u.Weekday())
+		if curWD == 0 {
+			curWD = 7
+		}
+		diff := curWD - day
+		if diff < 0 {
+			diff += 7
+		}
+		d := u.AddDate(0, 0, -diff)
+		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC), true
+	case "monthly":
+		if day < 1 {
+			day = 1
+		}
+		if day > 31 {
+			day = 31
+		}
+		daysInMonth := func(y int, m time.Month) int {
+			return time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		}
+		targetDay := day
+		if maxD := daysInMonth(u.Year(), u.Month()); targetDay > maxD {
+			targetDay = maxD
+		}
+		boundary := time.Date(u.Year(), u.Month(), targetDay, 0, 0, 0, 0, time.UTC)
+		if u.Before(boundary) {
+			prev := time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+			prevDay := day
+			if maxD := daysInMonth(prev.Year(), prev.Month()); prevDay > maxD {
+				prevDay = maxD
+			}
+			boundary = time.Date(prev.Year(), prev.Month(), prevDay, 0, 0, 0, 0, time.UTC)
+		}
+		return boundary, true
+	default:
+		return time.Time{}, false
+	}
+}
+
+// ResetDueClients resets traffic for clients whose scheduled reset boundary has passed.
+func (s *ClientService) ResetDueClients(now time.Time) ([]uint, error) {
+	var clients []model.Client
+	if err := s.db.Where("traffic_reset <> '' AND traffic_reset <> 'never'").Find(&clients).Error; err != nil {
+		return nil, err
+	}
+	if len(clients) == 0 {
+		return nil, nil
+	}
+	nowMs := now.UTC().UnixMilli()
+	var resetIDs []uint
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		for _, cl := range clients {
+			boundary, ok := latestTrafficCycleStart(now, cl.TrafficReset, cl.TrafficResetDay)
+			if !ok {
+				continue
+			}
+			boundaryMs := boundary.UnixMilli()
+			lastMark := cl.LastTrafficResetAt
+			if lastMark == 0 {
+				lastMark = cl.CreatedAt
+			}
+			if boundaryMs <= lastMark {
+				continue
+			}
+			updates := map[string]any{
+				"up":                    0,
+				"down":                  0,
+				"alerted80":             false,
+				"alerted100":            false,
+				"last_traffic_reset_at": nowMs,
+			}
+			if cl.ExpiryTime == 0 || cl.ExpiryTime > nowMs {
+				updates["enable"] = true
+			}
+			if err := tx.Model(&model.Client{}).Where("id = ?", cl.ID).Updates(updates).Error; err != nil {
+				return err
+			}
+			resetIDs = append(resetIDs, cl.ID)
+		}
+		if len(resetIDs) == 0 {
+			return nil
+		}
+		nodes := tx.Model(&model.Inbound{}).Select("inbounds.node_id").
+			Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
+			Where("client_inbounds.client_id IN ?", resetIDs)
+		return tx.Model(&model.Node{}).Where("id IN (?)", nodes).Update("config_dirty", true).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resetIDs, nil
+}
+
+func (s *ClientService) ResetClientSubID(ctx context.Context, id uint) (*model.Client, error) {
+	var existing model.Client
+	if err := s.db.WithContext(ctx).First(&existing, id).Error; err != nil {
+		return nil, err
+	}
+	newSubID, err := crypto.RandomHex(16)
+	if err != nil {
+		return nil, fmt.Errorf("generate subscription ID: %w", err)
+	}
+	if err := s.db.WithContext(ctx).Model(&model.Client{}).Where("id = ?", id).Update("sub_id", newSubID).Error; err != nil {
+		return nil, err
+	}
+	return s.GetClient(id)
+}
+
+func (s *ClientService) RenewClientByEmail(ctx context.Context, email string, days int) (*model.Client, error) {
+	if days <= 0 || days > 3650 {
+		return nil, errors.New("days must be between 1 and 3650")
+	}
+	var cl model.Client
+	if err := s.db.WithContext(ctx).Where("email = ?", strings.TrimSpace(email)).First(&cl).Error; err != nil {
+		return nil, err
+	}
+	base := time.Now().UTC()
+	if cl.ExpiryTime > base.UnixMilli() {
+		base = time.UnixMilli(cl.ExpiryTime).UTC()
+	}
+	nextExpiry := base.AddDate(0, 0, days).UnixMilli()
+	if err := s.db.WithContext(ctx).Model(&cl).Updates(map[string]any{
+		"expiry_time": nextExpiry,
+		"enable":      true,
+	}).Error; err != nil {
+		return nil, err
+	}
+	var inboundIDs []uint
+	_ = s.db.Model(&model.ClientInbound{}).Where("client_id = ?", cl.ID).Pluck("inbound_id", &inboundIDs).Error
+	nodes, _ := s.resolveNodesForInbounds(inboundIDs)
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, nodes)
+	updated, err := s.GetClient(cl.ID)
+	if err != nil {
+		return nil, err
+	}
+	updated.SyncStatus = syncResult.SyncStatus
+	updated.SyncErrors = syncResult.SyncErrors
+	return updated, nil
 }
 
 // DisableExpired runs independently of traffic reports, including SS2022 single-user mode.
@@ -289,9 +491,12 @@ func (s *ClientService) ResetClientTraffic(ctx context.Context, id uint) (*model
 		return nil, err
 	}
 	if err := s.db.Model(&model.Client{}).Where("id = ?", id).Updates(map[string]any{
-		"up":     0,
-		"down":   0,
-		"enable": true,
+		"up":                    0,
+		"down":                  0,
+		"enable":                true,
+		"alerted80":             false,
+		"alerted100":            false,
+		"last_traffic_reset_at": time.Now().UTC().UnixMilli(),
 	}).Error; err != nil {
 		return nil, err
 	}

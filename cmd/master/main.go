@@ -26,12 +26,18 @@ func main() {
 	if v, ok := os.LookupEnv("MCUI_TRUSTED_PROXIES"); ok {
 		defaultTrustedProxies = v
 	}
+	defaultBasePath := os.Getenv("MCUI_BASE_PATH")
+	defaultSubAddr := os.Getenv("MCUI_SUB_ADDR")
 	var (
 		dbPath         = flag.String("db", "./data/mcui.db", "Path to SQLite database")
 		addr           = flag.String("addr", "127.0.0.1:2053", "HTTP(S) listen address")
 		binDir         = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
+		basePath       = flag.String("base-path", defaultBasePath, "Optional custom panel URL base path (e.g. /panel-secret)")
 		tlsCert        = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 		tlsKey         = flag.String("tls-key", "", "Optional TLS private key PEM path")
+		subAddr        = flag.String("sub-addr", defaultSubAddr, "Optional standalone subscription HTTP(S) listen address (e.g. :2096)")
+		subTLSCert     = flag.String("sub-tls-cert", "", "Optional TLS certificate PEM path for standalone subscription listener")
+		subTLSKey      = flag.String("sub-tls-key", "", "Optional TLS private key PEM path for standalone subscription listener")
 		trustedProxies = flag.String("trusted-proxies", defaultTrustedProxies, "Comma-separated trusted reverse proxy IPs or CIDRs for X-Forwarded-For / X-Real-IP / X-Forwarded-Proto")
 		version        = flag.Bool("version", false, "Print version and exit")
 	)
@@ -43,6 +49,11 @@ func main() {
 	tlsEnabled, err := validateTLSOptions(*tlsCert, *tlsKey)
 	if err != nil {
 		slog.Error("invalid TLS options", "err", err)
+		os.Exit(2)
+	}
+	subTLSEnabled, err := validateTLSOptions(*subTLSCert, *subTLSKey)
+	if err != nil {
+		slog.Error("invalid subscription TLS options", "err", err)
 		os.Exit(2)
 	}
 
@@ -57,6 +68,7 @@ func main() {
 	srv, err := server.New(gdb, tunnels, wsHub, server.Config{
 		BinDir:         *binDir,
 		DataDir:        filepath.Dir(*dbPath),
+		BasePath:       *basePath,
 		TrustedProxies: []string{*trustedProxies},
 	})
 	if err != nil {
@@ -74,11 +86,35 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	var subSrv *http.Server
+	if *subAddr != "" {
+		subSrv = &http.Server{
+			Addr:              *subAddr,
+			Handler:           srv.SubscriptionHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			slog.Info("mcui-master subscription listener started", "addr", *subAddr, "tls", subTLSEnabled)
+			var serr error
+			if subTLSEnabled {
+				serr = subSrv.ListenAndServeTLS(*subTLSCert, *subTLSKey)
+			} else {
+				serr = subSrv.ListenAndServe()
+			}
+			if serr != nil && serr != http.ErrServerClosed {
+				slog.Error("subscription listener exited with error", "err", serr)
+			}
+		}()
+	}
+
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(sctx)
+		if subSrv != nil {
+			_ = subSrv.Shutdown(sctx)
+		}
 	}()
 
 	slog.Info("mcui-master listening", "addr", *addr, "tls", tlsEnabled, "version", MasterVersion)

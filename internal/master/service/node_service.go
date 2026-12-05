@@ -20,6 +20,7 @@ type NodeService struct {
 	tunnels    *tunnel.Manager
 	wsHub      *hub.Hub
 	enrichHook func(*model.Node)
+	eventHook  func(eventType, title, body string)
 }
 
 func NewNodeService(gdb *gorm.DB, tunnels *tunnel.Manager, wsHub *hub.Hub) *NodeService {
@@ -32,6 +33,10 @@ func NewNodeService(gdb *gorm.DB, tunnels *tunnel.Manager, wsHub *hub.Hub) *Node
 
 func (s *NodeService) SetEnrichHook(fn func(*model.Node)) {
 	s.enrichHook = fn
+}
+
+func (s *NodeService) SetEventHook(fn func(eventType, title, body string)) {
+	s.eventHook = fn
 }
 
 type CreateNodeInput struct {
@@ -276,8 +281,28 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 
 	now := time.Now().UnixMilli()
 	var depletedNodeIDs []uint
+	type pendingAlert struct {
+		eventType string
+		title     string
+		body      string
+	}
+	var alerts []pendingAlert
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var nodeRow model.Node
+		_ = tx.Select("id, name").First(&nodeRow, nodeID).Error
+		nodeLabel := nodeRow.Name
+		if nodeLabel == "" {
+			nodeLabel = fmt.Sprintf("Node #%d", nodeID)
+		}
+
+		var prevCores []model.NodeCore
+		_ = tx.Where("node_id = ?", nodeID).Find(&prevCores).Error
+		prevCoreStates := make(map[proto.CoreType]proto.CoreState, len(prevCores))
+		for _, pc := range prevCores {
+			prevCoreStates[pc.CoreType] = pc.State
+		}
+
 		updates := map[string]any{
 			"last_seen_at":   now,
 			"agent_version":  rep.AgentVersion,
@@ -326,12 +351,27 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 			}).Create(&row).Error; err != nil {
 				return err
 			}
+			prevState := prevCoreStates[cs.CoreType]
+			if cs.State == proto.CoreError && prevState != proto.CoreError {
+				detail := strings.TrimSpace(cs.ErrorMsg)
+				if detail == "" {
+					detail = "core process exited abnormally"
+				}
+				alerts = append(alerts, pendingAlert{
+					eventType: "core_crash",
+					title:     fmt.Sprintf("内核异常退出: %s (%s)", nodeLabel, cs.CoreType),
+					body:      fmt.Sprintf("节点 %s 的 %s 内核进入异常状态: %s", nodeLabel, cs.CoreType, detail),
+				})
+			}
 		}
 
+		var nodeUpDelta, nodeDownDelta int64
 		for tag, delta := range rep.InboundTraffic {
 			if delta.Up == 0 && delta.Down == 0 {
 				continue
 			}
+			nodeUpDelta += delta.Up
+			nodeDownDelta += delta.Down
 			var inbound model.Inbound
 			if err := tx.Where("node_id = ? AND tag = ?", nodeID, tag).First(&inbound).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -353,6 +393,7 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 		}
 
 		var exhaustedClientIDs []uint
+		clientDeltas := make(map[uint][2]int64)
 		for email, delta := range rep.UserTraffic {
 			if delta.Up == 0 && delta.Down == 0 {
 				continue
@@ -387,7 +428,31 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 			if err != nil {
 				return fmt.Errorf("client %q total counter: %w", email, err)
 			}
-			if err := tx.Model(&cl).Updates(map[string]any{"up": up, "down": down}).Error; err != nil {
+			cd := clientDeltas[cl.ID]
+			cd[0] += delta.Up
+			cd[1] += delta.Down
+			clientDeltas[cl.ID] = cd
+
+			clientUpdates := map[string]any{"up": up, "down": down}
+			if cl.TotalBytes > 0 {
+				if !cl.Alerted100 && used >= cl.TotalBytes {
+					clientUpdates["alerted100"] = true
+					clientUpdates["alerted80"] = true
+					alerts = append(alerts, pendingAlert{
+						eventType: "client_quota",
+						title:     fmt.Sprintf("客户端流量已耗尽: %s", cl.Email),
+						body:      fmt.Sprintf("客户端 %s 已使用 100%% 流量配额并已自动停用。", cl.Email),
+					})
+				} else if !cl.Alerted80 && float64(used) >= float64(cl.TotalBytes)*0.8 {
+					clientUpdates["alerted80"] = true
+					alerts = append(alerts, pendingAlert{
+						eventType: "client_quota",
+						title:     fmt.Sprintf("客户端流量达到 80%%: %s", cl.Email),
+						body:      fmt.Sprintf("客户端 %s 当前流量使用已超过配额的 80%%。", cl.Email),
+					})
+				}
+			}
+			if err := tx.Model(&cl).Updates(clientUpdates).Error; err != nil {
 				return err
 			}
 			if cl.Enable {
@@ -400,6 +465,10 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 					exhaustedClientIDs = append(exhaustedClientIDs, cl.ID)
 				}
 			}
+		}
+
+		if err := RecordTraffic(tx, now, nodeID, nodeUpDelta, nodeDownDelta, clientDeltas); err != nil {
+			return err
 		}
 
 		if len(exhaustedClientIDs) > 0 {
@@ -420,6 +489,12 @@ func (s *NodeService) HandleAgentReport(nodeID uint, rep proto.AgentReport) ([]u
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if s.eventHook != nil {
+		for _, a := range alerts {
+			s.eventHook(a.eventType, a.title, a.body)
+		}
 	}
 
 	if s.wsHub != nil {
