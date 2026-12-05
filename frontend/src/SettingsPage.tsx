@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Descriptions, Form, Input, Segmented, Space, Switch, Tabs, Tag, Typography, message } from 'antd';
 import {
+  ApiOutlined,
   AuditOutlined,
   BellOutlined,
   BgColorsOutlined,
@@ -8,14 +9,18 @@ import {
   CloudDownloadOutlined,
   CloudUploadOutlined,
   DesktopOutlined,
+  GlobalOutlined,
   MoonOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SunOutlined,
   SyncOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type AgentUpdateSettings, type User } from './api';
+import { useI18n, type Lang } from './i18n';
+import { APITokensAndDocsPanel, LDAPSyncPanel } from './SettingsEcosystemPanels';
 import {
   AuditLogsPanel,
   BackupMigrationPanel,
@@ -44,6 +49,7 @@ const STYLE_OPTIONS: Array<{ id: ThemeStyle; title: string; description: string 
 ];
 
 export default function SettingsPage({ user, themeConfig, onChangeTheme, onPasswordChanged, onUserUpdated }: SettingsPageProps) {
+  const { lang, setLang, tx } = useI18n();
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -121,10 +127,13 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            系统设置与运维中心
+            {tx('系统设置与运维中心', 'Settings & Operations Center')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            外观主题、账号与 2FA 安全加固、告警通知与 Bot、数据备份迁移以及审计日志
+            {tx(
+              '外观与多语言、账号与 2FA 加固、告警与 Bot、API Token 与 OpenAPI、LDAP 同步、备份迁移以及审计日志',
+              'Appearance & language, security & 2FA, notifications, API tokens & OpenAPI, LDAP sync, backups, and audit logs',
+            )}
           </Typography.Text>
         </div>
       </div>
@@ -137,7 +146,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             label: (
               <Space size={6}>
                 <BgColorsOutlined />
-                <span>外观与常规</span>
+                <span>{tx('外观与常规', 'General')}</span>
               </Space>
             ),
             children: (
@@ -148,7 +157,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
         title={
           <Space size={8}>
             <BgColorsOutlined />
-            <span>外观与主题</span>
+            <span>{tx('外观与语言', 'Appearance & Language')}</span>
           </Space>
         }
         extra={
@@ -158,14 +167,33 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             disabled={isDefaultTheme}
             onClick={() => {
               onChangeTheme({ ...DEFAULT_THEME_CONFIG });
-              message.success('已恢复默认外观');
+              message.success(tx('已恢复默认外观', 'Restored default theme'));
             }}
           >
-            恢复默认
+            {tx('恢复默认', 'Reset')}
           </Button>
         }
       >
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <Typography.Text strong>{tx('界面语言', 'Interface Language')}</Typography.Text>
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                  {tx('切换控制面板中文 / 英文界面（订阅页同步支持双语）', 'Switch panel language between Chinese and English')}
+                </Typography.Text>
+              </div>
+            </div>
+            <Segmented<Lang>
+              value={lang}
+              onChange={(next) => setLang(next)}
+              options={[
+                { label: '简体中文', value: 'zh', icon: <GlobalOutlined /> },
+                { label: 'English', value: 'en', icon: <GlobalOutlined /> },
+              ]}
+            />
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div>
               <Typography.Text strong>明暗模式</Typography.Text>
@@ -430,11 +458,31 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             children: <BackupMigrationPanel />,
           },
           {
+            key: 'api',
+            label: (
+              <Space size={6}>
+                <ApiOutlined />
+                <span>{tx('API 与文档', 'API & OpenAPI')}</span>
+              </Space>
+            ),
+            children: <APITokensAndDocsPanel />,
+          },
+          {
+            key: 'ldap',
+            label: (
+              <Space size={6}>
+                <TeamOutlined />
+                <span>{tx('LDAP 同步', 'LDAP Sync')}</span>
+              </Space>
+            ),
+            children: <LDAPSyncPanel />,
+          },
+          {
             key: 'audit',
             label: (
               <Space size={6}>
                 <AuditOutlined />
-                <span>审计与日志</span>
+                <span>{tx('审计与日志', 'Audit & Logs')}</span>
               </Space>
             ),
             children: <AuditLogsPanel />,

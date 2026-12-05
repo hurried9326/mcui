@@ -3,7 +3,9 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Collapse,
+  Dropdown,
   Form,
   Input,
   InputNumber,
@@ -20,13 +22,21 @@ import {
   message,
 } from 'antd';
 import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
   ClusterOutlined,
   CodeOutlined,
+  CopyOutlined,
   DeleteOutlined,
   EditOutlined,
+  GlobalOutlined,
   KeyOutlined,
+  MinusCircleOutlined,
+  MoreOutlined,
   PlusOutlined,
+  SafetyOutlined,
   SearchOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -41,6 +51,7 @@ import {
   type NodeCore,
   type NodeItem,
   type ProtocolType,
+  type RealityWatchView,
 } from './api';
 import { CoreSlotEmblem } from './CoreWidgets';
 import {
@@ -52,6 +63,9 @@ import {
   type SecurityType,
   type TransportType,
 } from './cores';
+import { useI18n } from './i18n';
+import InboundHostRulesDrawer from './InboundHostRulesDrawer';
+import InboundRealityWatchModal from './InboundRealityWatchModal';
 
 function showInboundSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
   if (result.syncStatus === 'pending') {
@@ -123,6 +137,17 @@ interface InboundFormValues {
   realityFingerprint?: string;
   realityMaxTimeDiff?: number;
   realitySpiderX?: string;
+  sniffingEnabled?: boolean;
+  sniffingDestOverride?: string[];
+  sniffingRouteOnly?: boolean;
+  sniffingDomainsExcluded?: string[];
+  sockoptAcceptProxyProtocol?: boolean;
+  sockoptTcpFastOpen?: boolean;
+  sockoptTcpMptcp?: boolean;
+  sockoptTproxy?: string;
+  sockoptMark?: number;
+  sockoptTcpCongestion?: string;
+  fallbacks?: Array<{ dest?: string; name?: string; alpn?: string; path?: string; xver?: number }>;
   rawSettingsJson?: string;
   rawStreamSettingsJson?: string;
 }
@@ -366,16 +391,74 @@ function buildStructuredPayloads(
     (streamSettings.tlsSettings as Record<string, unknown>).managedCertificateId = v.tlsManagedCertificateId;
   }
 
+  if (coreMeta.type === 'xray') {
+    if ((v.protocol === 'vless' || v.protocol === 'trojan') && Array.isArray(v.fallbacks)) {
+      const cleanFallbacks = v.fallbacks
+        .filter((fb) => fb && String(fb.dest ?? '').trim() !== '')
+        .map((fb) => {
+          const rawDest = String(fb.dest ?? '').trim();
+          const numPort = /^\d+$/.test(rawDest) ? Number(rawDest) : rawDest;
+          const item: Record<string, unknown> = { dest: numPort };
+          if (fb.name?.trim()) item.name = fb.name.trim();
+          if (fb.alpn?.trim()) item.alpn = fb.alpn.trim();
+          if (fb.path?.trim()) item.path = fb.path.trim();
+          if (fb.xver && fb.xver > 0) item.xver = fb.xver;
+          return item;
+        });
+      if (cleanFallbacks.length > 0) {
+        settings.fallbacks = cleanFallbacks;
+      }
+    }
+
+    const sockopt: Record<string, unknown> = {};
+    if (v.sockoptAcceptProxyProtocol) sockopt.acceptProxyProtocol = true;
+    if (v.sockoptTcpFastOpen) sockopt.tcpFastOpen = true;
+    if (v.sockoptTcpMptcp) sockopt.tcpMptcp = true;
+    if (v.sockoptTproxy && v.sockoptTproxy !== 'off') sockopt.tproxy = v.sockoptTproxy;
+    if (v.sockoptMark && v.sockoptMark > 0) sockopt.mark = v.sockoptMark;
+    if (v.sockoptTcpCongestion?.trim()) sockopt.tcpcongestion = v.sockoptTcpCongestion.trim();
+    if (Object.keys(sockopt).length > 0) {
+      streamSettings.sockopt = sockopt;
+    }
+  }
+
   return { settings, streamSettings };
+}
+
+function buildSniffingPayload(v: Partial<InboundFormValues>): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    enabled: v.sniffingEnabled ?? true,
+    destOverride:
+      Array.isArray(v.sniffingDestOverride) && v.sniffingDestOverride.length > 0
+        ? v.sniffingDestOverride
+        : ['http', 'tls', 'quic'],
+  };
+  if (v.sniffingRouteOnly) out.routeOnly = true;
+  if (Array.isArray(v.sniffingDomainsExcluded) && v.sniffingDomainsExcluded.length > 0) {
+    out.domainsExcluded = v.sniffingDomainsExcluded;
+  }
+  return out;
 }
 
 function extractFormFieldsFromPayloads(
   settings: Record<string, any>,
   stream: Record<string, any>,
+  sniffing?: Record<string, any>,
 ): Partial<InboundFormValues> {
   const r = stream.realitySettings || {};
   const tls = stream.tlsSettings || {};
+  const sock = stream.sockopt || {};
+  const sniff = sniffing || {};
   const cert = (tls.certificates && tls.certificates[0]) || {};
+  const rawFallbacks = Array.isArray(settings.fallbacks)
+    ? settings.fallbacks.map((fb: Record<string, any>) => ({
+        dest: fb.dest !== undefined && fb.dest !== null ? String(fb.dest) : '',
+        name: fb.name || '',
+        alpn: fb.alpn || '',
+        path: fb.path || '',
+        xver: typeof fb.xver === 'number' ? fb.xver : 0,
+      }))
+    : [];
   const st = stream.shadowtlsSettings || settings.shadowtls || {};
   const obfsObj = settings.obfs || {};
   const padScheme = Array.isArray(settings.paddingScheme)
@@ -446,20 +529,43 @@ function extractFormFieldsFromPayloads(
     realityFingerprint: r.fingerprint || 'chrome',
     realityMaxTimeDiff: r.maxTimeDiff ?? 0,
     realitySpiderX: r.spiderX || '/',
+    sniffingEnabled: sniff.enabled ?? true,
+    sniffingDestOverride: Array.isArray(sniff.destOverride) ? sniff.destOverride : ['http', 'tls', 'quic'],
+    sniffingRouteOnly: Boolean(sniff.routeOnly),
+    sniffingDomainsExcluded: Array.isArray(sniff.domainsExcluded) ? sniff.domainsExcluded : [],
+    sockoptAcceptProxyProtocol: Boolean(sock.acceptProxyProtocol),
+    sockoptTcpFastOpen: Boolean(sock.tcpFastOpen),
+    sockoptTcpMptcp: Boolean(sock.tcpMptcp),
+    sockoptTproxy: sock.tproxy || 'off',
+    sockoptMark: typeof sock.mark === 'number' ? sock.mark : 0,
+    sockoptTcpCongestion: sock.tcpcongestion || '',
+    fallbacks: rawFallbacks,
   };
 }
 
 export default function InboundsPage() {
+  const { tx } = useI18n();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [keyword, setKeyword] = useState('');
   const [protocolFilter, setProtocolFilter] = useState<string>('all');
+  const [sortMode, setSortMode] = useState<'custom' | 'id' | 'remark' | 'port' | 'protocol'>('custom');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InboundItem | null>(null);
   const [configMode, setConfigMode] = useState<'form' | 'json'>('form');
   const [vlessEncExpanded, setVlessEncExpanded] = useState(false);
+  const [hostDrawerInbound, setHostDrawerInbound] = useState<InboundItem | null>(null);
+  const [realityWatchInbound, setRealityWatchInbound] = useState<InboundItem | null>(null);
+  const [cloneMoveState, setCloneMoveState] = useState<{ mode: 'clone' | 'move'; inbound: InboundItem } | null>(null);
+  const [cloneMoveForm] = Form.useForm<{
+    targetNodeId: number;
+    port: number;
+    remark: string;
+    copyClients: boolean;
+    copyHosts: boolean;
+  }>();
   const [form] = Form.useForm<InboundFormValues>();
 
   const watchedNodeId = Form.useWatch('nodeId', form);
@@ -620,9 +726,15 @@ export default function InboundsPage() {
     return opts;
   }, [nodes, inbounds.length, inboundCountByNode, filterNode]);
 
+  const { data: realityWatches = {} } = useQuery({
+    queryKey: ['reality-watches'],
+    queryFn: () => apiRequest<Record<string, RealityWatchView>>('/api/reality-watches'),
+    refetchInterval: 60_000,
+  });
+
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    return inbounds.filter((ib) => {
+    const list = inbounds.filter((ib) => {
       if (filterNode !== 0 && ib.nodeId !== filterNode) return false;
       if (filterCore !== 'all' && ib.coreType !== filterCore) return false;
       if (protocolFilter !== 'all' && ib.protocol !== protocolFilter) return false;
@@ -635,7 +747,17 @@ export default function InboundsPage() {
         ib.protocol.toLowerCase().includes(q)
       );
     });
-  }, [inbounds, filterNode, filterCore, protocolFilter, keyword]);
+    if (sortMode === 'custom') return list;
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortMode === 'id') return a.id - b.id;
+      if (sortMode === 'remark') return a.remark.localeCompare(b.remark);
+      if (sortMode === 'port') return a.port - b.port;
+      if (sortMode === 'protocol') return a.protocol.localeCompare(b.protocol);
+      return 0;
+    });
+    return sorted;
+  }, [inbounds, filterNode, filterCore, protocolFilter, keyword, sortMode]);
 
   const fillRealityKeys = async () => {
     try {
@@ -909,6 +1031,7 @@ export default function InboundsPage() {
         protocol: v.protocol,
         settings,
         streamSettings,
+        ...(resolvedCore === 'xray' && effectiveMode === 'form' ? { sniffing: buildSniffingPayload(v) } : {}),
       };
 
       if (editing) {
@@ -998,6 +1121,80 @@ export default function InboundsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
+  const reorderMutation = useMutation({
+    mutationFn: (orderedIds: number[]) =>
+      apiRequest('/api/inbounds/reorder', {
+        method: 'PUT',
+        body: JSON.stringify({ orderedIds }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
+  const cloneMoveMutation = useMutation({
+    mutationFn: (values: { targetNodeId: number; port: number; remark: string; copyClients: boolean; copyHosts: boolean }) => {
+      if (!cloneMoveState) throw new Error('no inbound selected');
+      const { mode, inbound } = cloneMoveState;
+      if (mode === 'clone') {
+        return apiRequest<InboundItem>(`/api/inbounds/${inbound.id}/clone`, {
+          method: 'POST',
+          body: JSON.stringify(values),
+        });
+      }
+      return apiRequest<InboundItem>(`/api/inbounds/${inbound.id}/move`, {
+        method: 'POST',
+        body: JSON.stringify({
+          targetNodeId: values.targetNodeId,
+          port: values.port,
+          remark: values.remark,
+        }),
+      });
+    },
+    onSuccess: (result) => {
+      const wasClone = cloneMoveState?.mode === 'clone';
+      setCloneMoveState(null);
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
+      qc.invalidateQueries({ queryKey: ['clients'] });
+      qc.invalidateQueries({ queryKey: ['nodes'] });
+      showInboundSyncResult(
+        result,
+        wasClone ? tx('入站已克隆至目标节点并同步', 'Inbound cloned and synced') : tx('入站已迁移至目标节点并同步', 'Inbound migrated and synced'),
+        wasClone
+          ? tx('入站已克隆，但部分节点尚未同步', 'Inbound cloned, sync pending')
+          : tx('入站已迁移，但部分节点尚未同步', 'Inbound migrated, sync pending'),
+      );
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
+  const moveInboundRow = (idx: number, delta: number) => {
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= filtered.length) return;
+    const ids = filtered.map((ib) => ib.id);
+    const [moved] = ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, moved);
+    reorderMutation.mutate(ids);
+  };
+
+  const openCloneMove = (mode: 'clone' | 'move', ib: InboundItem) => {
+    const compatibleNodes = nodes.filter(
+      (n) =>
+        n.cores?.some((c) => c.coreType === ib.coreType && c.installed) &&
+        (mode === 'clone' || n.id !== ib.nodeId),
+    );
+    const defaultTarget = compatibleNodes[0]?.id ?? ib.nodeId;
+    setCloneMoveState({ mode, inbound: ib });
+    cloneMoveForm.setFieldsValue({
+      targetNodeId: defaultTarget,
+      port: mode === 'clone' && defaultTarget === ib.nodeId ? Math.min(65535, ib.port + 1) : ib.port,
+      remark: mode === 'clone' ? `${ib.remark}-copy` : ib.remark,
+      copyClients: true,
+      copyHosts: true,
+    });
+  };
+
   const hasActiveFilters =
     filterNode !== 0 || filterCore !== 'all' || protocolFilter !== 'all' || keyword.trim().length > 0;
 
@@ -1053,6 +1250,17 @@ export default function InboundsPage() {
       realitySpiderX: '/',
       vlessDecryption: 'none',
       vlessEncryption: 'none',
+      sniffingEnabled: true,
+      sniffingDestOverride: ['http', 'tls', 'quic'],
+      sniffingRouteOnly: false,
+      sniffingDomainsExcluded: [],
+      sockoptAcceptProxyProtocol: false,
+      sockoptTcpFastOpen: false,
+      sockoptTcpMptcp: false,
+      sockoptTproxy: 'off',
+      sockoptMark: 0,
+      sockoptTcpCongestion: '',
+      fallbacks: [],
       ssMethod: defaultCore === 'sing-box' ? '2022-blake3-aes-128-gcm' : 'chacha20-ietf-poly1305',
       rawSettingsJson: '{}',
       rawStreamSettingsJson: JSON.stringify({ network: defaultNet, security: defaultSec }, null, 2),
@@ -1069,9 +1277,11 @@ export default function InboundsPage() {
     form.resetFields();
     let stream: Record<string, any> = {};
     let settings: Record<string, any> = {};
+    let sniffingObj: Record<string, any> = {};
     try {
       stream = JSON.parse(ib.streamSettings || '{}');
       settings = JSON.parse(ib.settings || '{}');
+      sniffingObj = JSON.parse(ib.sniffing || '{}');
     } catch {
       // ignore malformed historical json
     }
@@ -1079,7 +1289,7 @@ export default function InboundsPage() {
     const meta = getCoreDescriptor(ib.coreType);
     const structured = meta.features.structuredProtocols.includes(ib.protocol);
     setConfigMode(structured ? 'form' : 'json');
-    const extracted = extractFormFieldsFromPayloads(settings, stream);
+    const extracted = extractFormFieldsFromPayloads(settings, stream, sniffingObj);
     setVlessEncExpanded(
       Boolean(
         (extracted.vlessDecryption && extracted.vlessDecryption !== 'none') ||
@@ -1185,11 +1395,24 @@ export default function InboundsPage() {
             options={protocolFilterOptions}
           />
 
+          <Select
+            value={sortMode}
+            onChange={(val) => setSortMode(val as typeof sortMode)}
+            style={{ width: 132 }}
+            options={[
+              { label: tx('自定义排序', 'Custom Order'), value: 'custom' },
+              { label: tx('按 ID 排序', 'Sort by ID'), value: 'id' },
+              { label: tx('按备注排序', 'Sort by Remark'), value: 'remark' },
+              { label: tx('按端口排序', 'Sort by Port'), value: 'port' },
+              { label: tx('按协议排序', 'Sort by Protocol'), value: 'protocol' },
+            ]}
+          />
+
           <Input
             allowClear
             autoComplete="off"
             prefix={<SearchOutlined />}
-            placeholder="搜索备注 / 端口"
+            placeholder={tx('搜索备注 / 端口', 'Search remark / port')}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ width: 168 }}
@@ -1232,7 +1455,7 @@ export default function InboundsPage() {
           size="small"
           loading={isLoading}
           dataSource={filtered}
-          scroll={{ x: 1080 }}
+          scroll={{ x: 1260 }}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
@@ -1357,15 +1580,112 @@ export default function InboundsPage() {
               ),
             },
             {
-              title: '操作',
-              width: 88,
+              title: tx('覆写 / 巡检', 'Host / Watch'),
+              width: 156,
+              render: (_, r) => {
+                let isReality = false;
+                try {
+                  isReality = (JSON.parse(r.streamSettings || '{}').security || '').toLowerCase() === 'reality';
+                } catch {
+                  // ignore
+                }
+                const watch = realityWatches[String(r.id)];
+                return (
+                  <Space size={4} wrap={false}>
+                    <Tooltip title={tx('配置订阅 Host / CDN / 中转覆写规则', 'Configure Host / CDN / relay overrides')}>
+                      <Button
+                        size="small"
+                        type={r.hostRuleCount ? 'default' : 'text'}
+                        icon={<GlobalOutlined />}
+                        onClick={() => setHostDrawerInbound(r)}
+                      >
+                        Host{r.hostRuleCount ? ` (${r.hostRuleCount})` : ''}
+                      </Button>
+                    </Tooltip>
+                    {isReality && (
+                      <Tooltip
+                        title={
+                          watch?.lastCheckedAt
+                            ? watch.lastOk
+                              ? `REALITY Watch OK (${watch.lastLatencyMs} ms)`
+                              : `REALITY Watch ${tx('异常', 'Error')}: ${watch.lastReason || ''}`
+                            : tx('配置 REALITY 目标自动巡检与扫描', 'Configure REALITY Watch & target scanner')
+                        }
+                      >
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<SafetyOutlined />}
+                          style={{
+                            color: watch?.lastCheckedAt
+                              ? watch.lastOk
+                                ? '#16a34a'
+                                : '#dc2626'
+                              : undefined,
+                          }}
+                          onClick={() => setRealityWatchInbound(r)}
+                        />
+                      </Tooltip>
+                    )}
+                  </Space>
+                );
+              },
+            },
+            {
+              title: tx('操作', 'Actions'),
+              width: sortMode === 'custom' && !hasActiveFilters ? 160 : 118,
               align: 'right',
-              render: (_, r) => (
+              render: (_, r, idx) => (
                 <div className="mcui-table-actions">
-                  <Tooltip title="编辑入站">
+                  {sortMode === 'custom' && !hasActiveFilters && (
+                    <>
+                      <Tooltip title={tx('上移排序', 'Move up')}>
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<ArrowUpOutlined />}
+                          disabled={idx === 0 || reorderMutation.isPending}
+                          onClick={() => moveInboundRow(idx, -1)}
+                        />
+                      </Tooltip>
+                      <Tooltip title={tx('下移排序', 'Move down')}>
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<ArrowDownOutlined />}
+                          disabled={idx === filtered.length - 1 || reorderMutation.isPending}
+                          onClick={() => moveInboundRow(idx, 1)}
+                        />
+                      </Tooltip>
+                    </>
+                  )}
+                  <Tooltip title={tx('编辑入站', 'Edit inbound')}>
                     <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
                   </Tooltip>
-                  <Popconfirm title="确认删除此入站？" onConfirm={() => deleteMutation.mutate(r.id)}>
+                  <Dropdown
+                    trigger={['click']}
+                    menu={{
+                      items: [
+                        {
+                          key: 'clone',
+                          icon: <CopyOutlined />,
+                          label: tx('克隆到节点', 'Clone to node'),
+                          onClick: () => openCloneMove('clone', r),
+                        },
+                        {
+                          key: 'move',
+                          icon: <SwapOutlined />,
+                          label: tx('迁移到节点', 'Migrate to node'),
+                          onClick: () => openCloneMove('move', r),
+                        },
+                      ],
+                    }}
+                  >
+                    <Tooltip title={tx('克隆 / 迁移', 'Clone / Migrate')}>
+                      <Button size="small" type="text" icon={<MoreOutlined />} />
+                    </Tooltip>
+                  </Dropdown>
+                  <Popconfirm title={tx('确认删除此入站？', 'Delete this inbound?')} onConfirm={() => deleteMutation.mutate(r.id)}>
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                   </Popconfirm>
                 </div>
@@ -2052,9 +2372,216 @@ export default function InboundsPage() {
                   </div>
                 </Card>
               )}
+
+              {activeCoreType === 'xray' && (
+                <Collapse
+                  size="small"
+                  items={[
+                    {
+                      key: 'xray-advanced',
+                      forceRender: true,
+                      label: tx(
+                        '高级选项：流量嗅探 (Sniffing) / Sockopt / 回落 (Fallbacks)',
+                        'Advanced: Sniffing / Sockopt / Fallbacks',
+                      ),
+                      children: (
+                        <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+                          <div>
+                            <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+                              Sniffing
+                            </Typography.Text>
+                            <div className="mcui-form-grid-2">
+                              <Form.Item name="sniffingEnabled" label={tx('启用流量嗅探', 'Enable Sniffing')} valuePropName="checked" style={{ marginBottom: 8 }}>
+                                <Switch />
+                              </Form.Item>
+                              <Form.Item name="sniffingRouteOnly" label={tx('仅用于路由 (routeOnly)', 'Route Only')} valuePropName="checked" style={{ marginBottom: 8 }}>
+                                <Switch />
+                              </Form.Item>
+                            </div>
+                            <div className="mcui-form-grid-2">
+                              <Form.Item name="sniffingDestOverride" label="destOverride" style={{ marginBottom: 0 }}>
+                                <Select
+                                  mode="multiple"
+                                  options={['http', 'tls', 'quic', 'fakedns'].map((v) => ({ value: v, label: v }))}
+                                />
+                              </Form.Item>
+                              <Form.Item name="sniffingDomainsExcluded" label={tx('排除域名 (domainsExcluded)', 'Excluded Domains')} style={{ marginBottom: 0 }}>
+                                <Select mode="tags" tokenSeparators={[',', ' ']} placeholder="courier.push.apple.com" />
+                              </Form.Item>
+                            </div>
+                          </div>
+
+                          <div>
+                            <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+                              Sockopt
+                            </Typography.Text>
+                            <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginBottom: 8 }}>
+                              <Form.Item name="sockoptAcceptProxyProtocol" label="acceptProxyProtocol" valuePropName="checked" style={{ marginBottom: 0 }}>
+                                <Switch />
+                              </Form.Item>
+                              <Form.Item name="sockoptTcpFastOpen" label="tcpFastOpen" valuePropName="checked" style={{ marginBottom: 0 }}>
+                                <Switch />
+                              </Form.Item>
+                              <Form.Item name="sockoptTcpMptcp" label="tcpMptcp" valuePropName="checked" style={{ marginBottom: 0 }}>
+                                <Switch />
+                              </Form.Item>
+                            </div>
+                            <div className="mcui-form-grid-3-switch">
+                              <Form.Item name="sockoptTproxy" label="TProxy" style={{ marginBottom: 0 }}>
+                                <Select
+                                  options={[
+                                    { value: 'off', label: 'off' },
+                                    { value: 'redirect', label: 'redirect' },
+                                    { value: 'tproxy', label: 'tproxy' },
+                                  ]}
+                                />
+                              </Form.Item>
+                              <Form.Item name="sockoptMark" label="SO_MARK" style={{ marginBottom: 0 }}>
+                                <InputNumber min={0} style={{ width: '100%' }} />
+                              </Form.Item>
+                              <Form.Item name="sockoptTcpCongestion" label="tcpCongestion" style={{ marginBottom: 0 }}>
+                                <Input placeholder="bbr" />
+                              </Form.Item>
+                            </div>
+                          </div>
+
+                          {(protocol === 'vless' || protocol === 'trojan') && (
+                            <div>
+                              <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+                                {tx('Fallbacks 回落配置', 'Fallbacks')}
+                              </Typography.Text>
+                              <Form.List name="fallbacks">
+                                {(fields, { add, remove }) => (
+                                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                                    {fields.map(({ key, name, ...rest }) => (
+                                      <div
+                                        key={key}
+                                        style={{
+                                          display: 'grid',
+                                          gridTemplateColumns: '1.2fr 0.9fr 0.8fr 0.9fr 76px auto',
+                                          gap: 6,
+                                          alignItems: 'center',
+                                        }}
+                                      >
+                                        <Form.Item {...rest} name={[name, 'dest']} style={{ marginBottom: 0 }}>
+                                          <Input size="small" placeholder="dest (8080 / @sock)" />
+                                        </Form.Item>
+                                        <Form.Item {...rest} name={[name, 'name']} style={{ marginBottom: 0 }}>
+                                          <Input size="small" placeholder="SNI name" />
+                                        </Form.Item>
+                                        <Form.Item {...rest} name={[name, 'alpn']} style={{ marginBottom: 0 }}>
+                                          <Input size="small" placeholder="alpn (h2)" />
+                                        </Form.Item>
+                                        <Form.Item {...rest} name={[name, 'path']} style={{ marginBottom: 0 }}>
+                                          <Input size="small" placeholder="path (/ws)" />
+                                        </Form.Item>
+                                        <Form.Item {...rest} name={[name, 'xver']} style={{ marginBottom: 0 }}>
+                                          <InputNumber size="small" min={0} max={2} placeholder="xver" style={{ width: '100%' }} />
+                                        </Form.Item>
+                                        <Button
+                                          size="small"
+                                          type="text"
+                                          danger
+                                          icon={<MinusCircleOutlined />}
+                                          onClick={() => remove(name)}
+                                        />
+                                      </div>
+                                    ))}
+                                    <Button
+                                      size="small"
+                                      type="dashed"
+                                      icon={<PlusOutlined />}
+                                      onClick={() => add({ dest: '127.0.0.1:80', xver: 0 })}
+                                    >
+                                      {tx('添加回落条目', 'Add Fallback')}
+                                    </Button>
+                                  </Space>
+                                )}
+                              </Form.List>
+                            </div>
+                          )}
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              )}
             </Space>
           )}
         </Form>
+      </Modal>
+
+      <InboundHostRulesDrawer inbound={hostDrawerInbound} onClose={() => setHostDrawerInbound(null)} />
+
+      <InboundRealityWatchModal inbound={realityWatchInbound} onClose={() => setRealityWatchInbound(null)} />
+
+      <Modal
+        title={
+          cloneMoveState?.mode === 'clone'
+            ? tx(`克隆入站 — ${cloneMoveState.inbound.remark}`, `Clone Inbound — ${cloneMoveState.inbound.remark}`)
+            : tx(`迁移入站 — ${cloneMoveState?.inbound.remark ?? ''}`, `Migrate Inbound — ${cloneMoveState?.inbound.remark ?? ''}`)
+        }
+        open={!!cloneMoveState}
+        onCancel={() => setCloneMoveState(null)}
+        onOk={() => cloneMoveForm.submit()}
+        confirmLoading={cloneMoveMutation.isPending}
+        width={500}
+      >
+        {cloneMoveState && (
+          <Form
+            form={cloneMoveForm}
+            layout="vertical"
+            onFinish={(v) => cloneMoveMutation.mutate(v)}
+            style={{ marginTop: 12 }}
+          >
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 14 }}
+              title={
+                cloneMoveState.mode === 'clone'
+                  ? tx('将在目标节点创建相同配置的新入站，并立即触发目标节点配置下发。', 'Creates a copy on the target node and reconciles immediately.')
+                  : tx('将原子迁移该入站及其全部客户端绑定、Host 覆写规则至目标节点，并同时同步源/目标两个节点。', 'Atomically migrates this inbound, client bindings, and Host rules, reconciling both source and target nodes.')
+              }
+            />
+            <Form.Item
+              name="targetNodeId"
+              label={tx('目标节点', 'Target Node')}
+              rules={[{ required: true, message: tx('请选择目标节点', 'Select target node') }]}
+            >
+              <Select
+                options={nodes
+                  .filter(
+                    (n) =>
+                      n.cores?.some((c) => c.coreType === cloneMoveState.inbound.coreType && c.installed) &&
+                      (cloneMoveState.mode === 'clone' || n.id !== cloneMoveState.inbound.nodeId),
+                  )
+                  .map((n) => ({
+                    value: n.id,
+                    label: `${n.name} (${n.online ? tx('在线', 'Online') : tx('离线', 'Offline')})`,
+                  }))}
+              />
+            </Form.Item>
+            <div className="mcui-form-grid-2">
+              <Form.Item name="port" label={tx('目标端口', 'Target Port')} rules={[{ required: true }]}>
+                <InputNumber min={1} max={65535} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="remark" label={tx('备注', 'Remark')}>
+                <Input />
+              </Form.Item>
+            </div>
+            {cloneMoveState.mode === 'clone' && (
+              <Space size={20}>
+                <Form.Item name="copyClients" valuePropName="checked" style={{ marginBottom: 0 }}>
+                  <Checkbox>{tx('同时复制客户端绑定', 'Copy client bindings')}</Checkbox>
+                </Form.Item>
+                <Form.Item name="copyHosts" valuePropName="checked" style={{ marginBottom: 0 }}>
+                  <Checkbox>{tx('同时复制 Host 覆写规则', 'Copy Host override rules')}</Checkbox>
+                </Form.Item>
+              </Space>
+            )}
+          </Form>
+        )}
       </Modal>
     </Space>
   );

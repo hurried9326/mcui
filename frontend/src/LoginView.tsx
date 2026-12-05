@@ -1,7 +1,8 @@
-import { Alert, Button, Card, Form, Input, Tooltip, Typography, message } from 'antd';
-import { LockOutlined, MoonOutlined, SafetyOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Form, Input, Space, Tooltip, Typography, message } from 'antd';
+import { GlobalOutlined, LockOutlined, MoonOutlined, SafetyOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import { ApiError, apiRequest, type User } from './api';
+import { useI18n } from './i18n';
 
 interface LoginViewProps {
   isDark: boolean;
@@ -10,6 +11,7 @@ interface LoginViewProps {
 }
 
 export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginViewProps) {
+  const { lang, toggleLang, tx } = useI18n();
   const [loading, setLoading] = useState(false);
   const [totpRequired, setTotpRequired] = useState(false);
 
@@ -24,9 +26,9 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
     } catch (err) {
       if (err instanceof ApiError && (err.obj as { totpRequired?: boolean } | undefined)?.totpRequired) {
         setTotpRequired(true);
-        message.info('请输入两步验证（TOTP）6 位动态码');
+        message.info(tx('请输入两步验证（TOTP）6 位动态码', 'Enter your 6-digit TOTP verification code'));
       } else {
-        message.error(err instanceof Error ? err.message : '登录失败');
+        message.error(err instanceof Error ? err.message : tx('登录失败', 'Sign in failed'));
       }
     } finally {
       setLoading(false);
@@ -46,13 +48,20 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
       }}
     >
       <div style={{ position: 'absolute', top: 20, right: 20 }}>
-        <Tooltip title={isDark ? '切换浅色模式' : '切换深色模式'}>
-          <Button
-            shape="circle"
-            icon={isDark ? <SunOutlined /> : <MoonOutlined />}
-            onClick={onToggleTheme}
-          />
-        </Tooltip>
+        <Space size={8}>
+          <Tooltip title={tx('切换界面语言', 'Switch Language')}>
+            <Button shape="round" icon={<GlobalOutlined />} onClick={toggleLang}>
+              {lang === 'en' ? 'EN' : '中'}
+            </Button>
+          </Tooltip>
+          <Tooltip title={isDark ? tx('切换浅色模式', 'Light mode') : tx('切换深色模式', 'Dark mode')}>
+            <Button
+              shape="circle"
+              icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+              onClick={onToggleTheme}
+            />
+          </Tooltip>
+        </Space>
       </div>
 
       <Card
@@ -85,19 +94,19 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
             M
           </div>
           <Typography.Title level={4} style={{ margin: '0 0 4px' }}>
-            MCUI 分布式面板
+            {tx('MCUI 分布式面板', 'MCUI Control Plane')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            轻量化多节点 · 零端口 Agent 集中控制面
+            {tx('轻量化多节点 · 零端口 Agent 集中控制面', 'Lightweight Multi-Node · Zero-Port Agent Panel')}
           </Typography.Text>
         </div>
 
         <Form layout="vertical" autoComplete="on" onFinish={handleFinish} requiredMark={false}>
-          <Form.Item name="username" rules={[{ required: true, message: '请输入管理员账号' }]}>
-            <Input size="large" prefix={<UserOutlined />} placeholder="用户名" autoComplete="username" autoFocus />
+          <Form.Item name="username" rules={[{ required: true, message: tx('请输入管理员账号', 'Username is required') }]}>
+            <Input size="large" prefix={<UserOutlined />} placeholder={tx('用户名', 'Username')} autoComplete="username" autoFocus />
           </Form.Item>
-          <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码" autoComplete="current-password" />
+          <Form.Item name="password" rules={[{ required: true, message: tx('请输入密码', 'Password is required') }]}>
+            <Input.Password size="large" prefix={<LockOutlined />} placeholder={tx('密码', 'Password')} autoComplete="current-password" />
           </Form.Item>
           {totpRequired && (
             <>
@@ -105,13 +114,16 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
                 type="info"
                 showIcon
                 style={{ marginBottom: 14 }}
-                title="该账号已启用 2FA 两步验证，请输入身份验证器中的 6 位动态码。"
+                title={tx(
+                  '该账号已启用 2FA 两步验证，请输入身份验证器中的 6 位动态码。',
+                  'Two-factor authentication is enabled. Enter the 6-digit code from your authenticator app.',
+                )}
               />
-              <Form.Item name="totpCode" rules={[{ required: true, message: '请输入 6 位动态验证码' }]}>
+              <Form.Item name="totpCode" rules={[{ required: true, message: tx('请输入 6 位动态验证码', 'Enter 6-digit TOTP code') }]}>
                 <Input
                   size="large"
                   prefix={<SafetyOutlined />}
-                  placeholder="6 位 TOTP 动态码"
+                  placeholder={tx('6 位 TOTP 动态码', '6-digit TOTP code')}
                   maxLength={6}
                   autoComplete="one-time-code"
                   autoFocus
@@ -120,7 +132,7 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
             </>
           )}
           <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 6, height: 42 }}>
-            登 录
+            {tx('登 录', 'Sign In')}
           </Button>
         </Form>
       </Card>

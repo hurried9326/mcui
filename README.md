@@ -7,14 +7,14 @@
 - **双静态单二进制**：纯 Go 编译（`CGO_ENABLED=0`），仅 `mcui-master`（内嵌前端 SPA + 管理 API + 聚合订阅）与 `mcui-agent`（无状态执行面）。
 - **Agent 零监听端口**：Agent 通过出站 WebSocket 主动连接 Master 并建立 `Yamux` 双向多路复用隧道，节点服务器无需开放额外管理端口，天然穿透 NAT 与防火墙。
 - **按需安装 Core（多内核插槽）**：新节点裸装 Agent 时默认不带任何代理内核；由主控界面按节点内核插槽（Core Slots）一键下发内核（自动校验 SHA-256 并冒烟测试，当前内置 `Xray-core`、`sing-box` 与 `Mieru (mita)` 驱动），随后再编排入站。sing-box 默认使用 `hurried9326/singbox_v2ray_api` 的发布包，也可选择官方源。官方版通过连接快照粗略统计入站流量，无法按用户执行流量配额。
-- **Xray 路由与出站分流**：深度对标 `3x-ui` 编排模型，支持按节点独立管理 Xray `outbounds`（`freedom` 含 `fragment`/`noises`、`blackhole`、`VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`WireGuard`/`WARP`、`SOCKS`、`HTTP`、`DNS`、`Loopback` 及 `dialerProxy` 多跳链式代理，支持弹窗内单链接转 JSON/表单、批量 Base64 订阅与面板节点导入）、`RoutingBasic` 基础分流与规则启停、`Balancers` + `Observatory`/`BurstObservatory`、以及 `DNS` / `FakeDNS`。
-- **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站，统一统计流量配额、到期时间与 **按日/周/月自动周期重置流量**，支持生成聚合订阅链接（默认 `/sub/{subId}`，支持自定义订阅子路径 `-sub-path` / `MCUI_SUB_PATH` 或面板配置、独立订阅域名/端口 `-sub-addr`、浏览器直开展示剩余流量与节点状态页、按请求头自动判断返回格式、SubID 一键重置、访问限流与访问日志）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
-- **运维可观测性、备份迁移与安全加固**：
+- **Xray 路由与出站分流**：深度对标 `3x-ui` 编排模型，支持按节点独立管理 Xray `outbounds`（`freedom` 含 `fragment`/`noises`、`blackhole`、`VLESS`、`VMess`、`Trojan`、`Shadowsocks`、`Hysteria2`、`WireGuard`/`WARP`、`SOCKS`、`HTTP`、`DNS`、`Loopback` 及 `dialerProxy` 多跳链式代理，支持弹窗内单链接转 JSON/表单、批量 Base64 订阅与面板节点导入，以及 **节点侧 TCP / HTTP 出站连通性与延迟测速**）、`RoutingBasic` 基础分流与规则启停、`Balancers` + `Observatory`/`BurstObservatory`、以及 `DNS` / `FakeDNS`。
+- **全局客户端与聚合订阅**：客户端在 Master 定义一次即可自由绑定多台节点、多个内核的入站（支持按入站独立设置 VLESS **`FlowOverride`** 流控覆盖），统一统计流量配额、到期时间与 **按日/周/月自动周期重置流量**；支持 **按入站配置多条 Host 覆写规则**（面向 CDN 优选 / 多中转机 / 独立端口 / SNI / Header / Path / ALPN / 排除指定格式），并支持入站自定义排序直通订阅输出顺序、生成聚合订阅链接（默认 `/sub/{subId}`，支持自定义订阅子路径 `-sub-path` / `MCUI_SUB_PATH` 或面板配置、独立订阅域名/端口 `-sub-addr`、浏览器直开中英双语状态页、按请求头自动判断返回格式、SubID 一键重置、访问限流与访问日志）以及单节点标准链接 / Clash（Mihomo）YAML 配置切换。
+- **运维可观测性、备份迁移与生态安全加固**：
   - **历史趋势与在线率**：内置轻量级 SQLite 时序聚合表，在概览页展示 `24h / 7d / 30d` 流量趋势图、平均在线率以及 Top 节点 / Top 客户端排行。
   - **数据备份、恢复与 3x-ui 迁移**：面板一键导出/恢复 `SQLite VACUUM INTO` + `ACME` 证书快照包（支持可选 AES-256-GCM 加密），支持定时自动备份至 S3（R2/MinIO/AWS）、WebDAV 或 Telegram，并支持上传 `3x-ui` 的 `x-ui.db` 一键导入入站与客户端。
-  - **统一告警通知与 Telegram Bot 运维**：支持 Telegram Bot / Webhook（HMAC-SHA256 签名）/ Email（SMTP）通道推送节点离线恢复、内核异常退出、客户端 80%/100% 流量、证书临期/续期失败与异常登录告警；可选开启 Telegram Bot 交互命令（`/status`、`/traffic`、`/restart`、`/renew`、`/sub`）。
-  - **账号与面板安全加固**：支持 2FA（TOTP RFC 6238）两步验证、管理员操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 或设置页配置）、自定义订阅子路径（`-sub-path` / `MCUI_SUB_PATH` 或设置页配置）以及独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`）。
-- **现代轻量前端**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与 6 种配色方案，配置保存在浏览器本地）、WebSocket 实时状态推送与标准路径路由；全局表格、卡片与抽屉采用防错行与单行省略规范，支持可视化表单与 JSON 双模式入站编排、入站列表一键启停、节点详情抽屉快捷编辑以及路由未保存状态提示条。
+  - **统一告警通知与 Telegram Bot 运维**：支持 Telegram Bot / Webhook（HMAC-SHA256 签名）/ Email（SMTP）通道推送节点离线恢复、内核异常退出、客户端 80%/100% 流量、REALITY 自动切换、证书临期/续期失败与异常登录告警；可选开启 Telegram Bot 交互命令（`/status`、`/traffic`、`/restart`、`/renew`、`/sub`）。
+  - **账号、Scoped API、LDAP 与双栈 IP 证书**：支持 2FA（TOTP RFC 6238）两步验证、**分作用域 API Token**（`admin` / `readonly` / `monitor`）与内置 **OpenAPI 3.0 接口文档**（`/api/openapi.json`）、纯 Go **LDAP / LDAPS 目录用户定时同步**、管理员操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 或设置页配置）、自定义订阅子路径（`-sub-path` / `MCUI_SUB_PATH` 或设置页配置）、独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`），以及支持 **IPv4 + IPv6 双栈公网 IP 短期证书** 自动签发与续期。
+- **现代轻量前端（中 / 英双语）**：React 19 + Ant Design 6 + React Router + TanStack Query + TypeScript，支持 **简体中文 / English 一键切换**、主题外观自定义（浅色 / 深色 / 跟随系统、经典扁平 / 精致微立体风格与 6 种配色方案，配置保存在浏览器本地）、WebSocket 实时状态推送与标准路径路由；全局表格、卡片与抽屉采用防错行与单行省略规范，支持可视化表单与 JSON 双模式入站编排、入站列表一键启停/排序/跨节点克隆与迁移、REALITY Watch 目标自动巡检与候选扫描、节点详情抽屉快捷编辑以及路由未保存状态提示条。
 - **平滑遥测与故障恢复**：Agent 平滑上报 CPU、内存、磁盘、网络与流量增量，并维护 LKG（Last Known Good）本地配置以保障节点重启后快速恢复。
 
 ## 支持的系统与架构
@@ -114,7 +114,7 @@ bash /tmp/mcui-install.sh install
 2. **安装代理内核**：点击在线节点打开详情抽屉（`/nodes/:id`），在对应的 **「内核插槽 (Core Slots)」** 中选择官方稳定版本并安装（如 `Xray-core`、`sing-box >= 1.12.0` 或 `Mieru (mita)`）。刚安装完成且尚未配置有效入站前，内核会处于 **「待配置」**（未启动）状态，添加并启用入站（Mieru 还需绑定活跃客户端）后将自动启动。
 3. **编排入站**：前往 **「入站管理」**（`/inbounds`）选择目标节点与已安装内核后创建入站，支持 **可视化表单 / JSON 配置** 双模式，并支持在列表内直接一键启停入站与快速重置筛选条件：
    - 每个入站可选择分享链接与订阅使用的默认连接 IP（IPv4 默认，或 IPv6），也可在入站列表启用开关旁快捷切换。
-   - **Xray-core**：支持 `VLESS`（含 `REALITY`、可选 `VLESS Encryption`）、`Trojan`、`VMess`、`Shadowsocks`（含 `SS 2022`），传输层支持 `TCP` / `WebSocket` / `gRPC` / `XHTTP`。
+   - **Xray-core**：支持 `VLESS`（含 `REALITY`、可选 `VLESS Encryption`、`Fallbacks`）、`Trojan`（含 `Fallbacks`）、`VMess`、`Shadowsocks`（含 `SS 2022`），传输层支持 `TCP` / `WebSocket` / `gRPC` / `XHTTP` / `HTTPUpgrade`，可视化支持 `Sniffing`、`Sockopt` 与 **REALITY Watch** 目标巡检/自动切备。
    - **sing-box**（`>= 1.12.0`）：支持 `Hysteria 2`（含 Salamander 混淆与端口跳跃说明）、`TUIC v5`、`AnyTLS`、`VLESS`（含 `REALITY` / Vision）、`Shadowsocks 2022`（可选 `ShadowTLS v3`）、`Trojan`、`VMess` 与 `NaiveProxy`，支持节点自动生成自签证书用于快速测试。
    - **Mieru (`mita`)**：支持 `TCP` / `UDP` 与端口范围，内置 `IPLC / 专线性能`、`普通公网`、`强化伪装` 与 `高级自定义` 预设。
    - 关于密钥生成规则、SS 2022 单/多用户差异、Mieru 实例级共享与流量统计限制、Clash 导出兼容范围等细节，请查阅 **[技术参考文档 · 入站协议与参数](docs/technical-reference.md#入站协议与参数)**。

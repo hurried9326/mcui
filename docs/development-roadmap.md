@@ -95,3 +95,15 @@ flowchart TD
   - `TelegramBotService` 通过长轮询提供管理员白名单鉴权的 `/status`、`/traffic`、`/restart`、`/renew`、`/sub` 运维指令。
 - **安全与账号体验加固**：
   - 纯 Go RFC 6238 TOTP 两步验证、`AuditLog` 操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 及动态注入 SPA 基路径）、独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`）、客户端 SubID 一键重置与订阅访问限流/日志。
+
+### Phase 8：对标 3x-ui 进阶能力与生态集成（已完成）
+- **订阅 Host 覆写与入站运维升级**：
+  - 新增 `InboundHostRule` 模型与全套 CRUD/排序接口及前端抽屉，支持按入站配置多条 CDN/中转覆写规则（多地址展开、独立端口、安全层、SNI、Header、Path、ALPN、uTLS 指纹、AllowInsecure 与按订阅格式排除），并与入站自定义排序（`SortOrder`）联动输出订阅。
+  - 支持入站跨节点一键克隆（可选复制客户端绑定与 Host 规则）与原子跨节点迁移（同步对账源/目标双节点）。
+  - 开放 Xray 入站 `httpupgrade` 表单、`Sniffing`、`Sockopt` 与 VLESS/Trojan `Fallbacks` 可视化编排；开放客户端 `ClientInbound.FlowOverride`（含 `none` 强制清空）编辑。
+- **节点侧实时探测与 REALITY Watch**：
+  - Agent 新增 `/v1/probe/reality` 与 `/v1/probe/outbound` 探活端点，支持从节点本地网络测速 Xray / sing-box 出站（TCP / TLS / HTTP）以及 REALITY 目标每 10 分钟自动巡检、连续失败 3 次自动切换备用目标与候选扫描。
+- **生态集成与双语体验**：
+  - 新增 `APIToken` 分作用域鉴权（`admin` / `readonly` / `monitor`）与 OpenAPI 3.0 规范（`/api/openapi.json` 及设置页接口速查）。
+  - 新增零外部依赖纯 Go RFC 4511 LDAP/LDAPS 目录同步服务及测试/手动/定时同步界面。
+  - 支持前后端中英双语切换（含订阅 HTML 页 `?lang=zh|en`）与双栈 IPv4/IPv6 公网 IP 短期 ACME 证书签发与自动续期。

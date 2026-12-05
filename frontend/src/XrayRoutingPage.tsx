@@ -13,6 +13,7 @@ import {
   ReloadOutlined,
   SaveOutlined,
   StarOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -45,6 +46,7 @@ import {
   type ConfigSyncResult,
   type InboundItem,
   type NodeXrayConfigView,
+  type OutboundProbeResult,
   type ShareLinkItem,
   type SubscriptionBundle,
   type XrayOutbound,
@@ -253,6 +255,40 @@ export default function XrayRoutingPage({
     undefined,
   );
   const [selectedLinkKeys, setSelectedLinkKeys] = useState<string[]>([]);
+
+  // Outbound connectivity / latency probing
+  const [probeMode, setProbeMode] = useState<'tcp' | 'http'>('tcp');
+  const [probeResults, setProbeResults] = useState<Record<string, OutboundProbeResult>>({});
+  const [probingTags, setProbingTags] = useState<string[]>([]);
+
+  useEffect(() => {
+    setProbeResults({});
+    setProbingTags([]);
+  }, [selectedNodeId]);
+
+  const probeOutbounds = async (tags?: string[]) => {
+    if (!selectedNodeId) return;
+    if (dirty) {
+      message.warning('当前存在未保存的出站改动，测速基于已保存配置执行，请先保存以测试最新修改');
+    }
+    const targetTags = tags && tags.length > 0 ? tags : outbounds.map((o) => o.tag);
+    setProbingTags((prev) => Array.from(new Set([...prev, ...targetTags])));
+    try {
+      const list = await apiRequest<OutboundProbeResult[]>(`/api/nodes/${selectedNodeId}/probe-outbounds`, {
+        method: 'POST',
+        body: JSON.stringify({ coreType: 'xray', tags: tags || [], mode: probeMode }),
+      });
+      setProbeResults((prev) => {
+        const next = { ...prev };
+        for (const item of list) next[item.tag] = item;
+        return next;
+      });
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '出站测速失败');
+    } finally {
+      setProbingTags((prev) => prev.filter((t) => !targetTags.includes(t)));
+    }
+  };
 
   const { data: inbounds = [] } = useQuery({
     queryKey: ['inbounds'],
@@ -643,11 +679,42 @@ export default function XrayRoutingPage({
       },
     },
     {
+      title: '连通性 / 延迟',
+      width: 120,
+      render: (_, row) => {
+        const isProbing = probingTags.includes(row.tag);
+        const res = probeResults[row.tag];
+        if (isProbing) return <Tag color="processing">测速中...</Tag>;
+        if (!res) return <Text type="secondary">-</Text>;
+        const color = !res.ok ? 'error' : res.latencyMs <= 150 ? 'success' : res.latencyMs <= 400 ? 'warning' : 'volcano';
+        const tip = res.ok
+          ? `${res.mode.toUpperCase()} · ${res.target || ''}${res.statusCode ? ` (HTTP ${res.statusCode})` : ''}`
+          : res.error || '连接失败';
+        return (
+          <Tooltip title={tip}>
+            <Tag color={color} style={{ marginInlineEnd: 0 }}>
+              {res.ok ? `${res.latencyMs} ms` : '失败'}
+            </Tag>
+          </Tooltip>
+        );
+      },
+    },
+    {
       title: '操作',
-      width: 160,
+      width: 185,
       align: 'right',
       render: (_, row) => (
         <div className="mcui-table-actions">
+          <Tooltip title={`测试出站连通性 (${probeMode.toUpperCase()})`}>
+            <Button
+              type="link"
+              size="small"
+              icon={<ThunderboltOutlined />}
+              loading={probingTags.includes(row.tag)}
+              disabled={!selectedNode?.online}
+              onClick={() => void probeOutbounds([row.tag])}
+            />
+          </Tooltip>
           <Button
             type="link"
             size="small"
@@ -859,6 +926,25 @@ export default function XrayRoutingPage({
                             >
                               批量链接 / 订阅导入
                             </Button>
+                            <Space.Compact>
+                              <Select
+                                value={probeMode}
+                                onChange={(v) => setProbeMode(v as 'tcp' | 'http')}
+                                style={{ width: 88 }}
+                                options={[
+                                  { value: 'tcp', label: 'TCP' },
+                                  { value: 'http', label: 'HTTP' },
+                                ]}
+                              />
+                              <Button
+                                icon={<ThunderboltOutlined />}
+                                loading={probingTags.length > 0}
+                                disabled={!selectedNode?.online || outbounds.length === 0}
+                                onClick={() => void probeOutbounds()}
+                              >
+                                全部测速
+                              </Button>
+                            </Space.Compact>
                             <Button
                               icon={<CloudDownloadOutlined />}
                               onClick={() => {

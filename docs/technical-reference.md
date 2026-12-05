@@ -30,15 +30,18 @@
 
 - **安装前置检查**：新建入站前，目标节点对应的内核插槽（Core Slot）必须已完成安装，否则 Master 会拒绝创建。
 - **表单与 JSON 双模式**：入站表单根据所选内核的能力动态展示协议、传输层、安全层与密钥生成工具；也可随时切换至 **「JSON 配置」** 模式直接编辑 `settings` 与 `streamSettings`（适用于扩展内核或自定义高级字段）。
-- **列表快捷启停与筛选重置**：入站列表支持直接通过开关一键启用/停用入站并实时同步至在线节点，存在节点/内核/协议/关键词筛选条件时可一键重置。
+- **列表快捷启停、排序与跨节点克隆/迁移**：入站列表支持一键启用/停用、按「自定义排序 / ID / 备注 / 端口 / 协议」排列（自定义排序顺序直接作用于订阅输出，并可通过 `PUT /api/inbounds/reorder` 调整），同时支持一键将入站 **克隆到本节点/其他节点**（可选同步复制客户端绑定与 Host 规则）或 **原子迁移到目标节点**（自动同步源与目标双节点配置）。
+- **订阅与转发覆写（Host Rules）**：任意入站可配置多条 Host 覆写规则（支持多地址展开、独立端口、安全层、SNI、Host 请求头、Path/ServiceName、ALPN、uTLS 指纹、AllowInsecure 与排除指定订阅格式），满足 CDN 优选与多中转机转发场景；存在启用规则时按规则顺序展开订阅，清空或全部停用后回退至节点默认公网地址。
 - **默认连接 IP**：每个入站可选择 IPv4 或 IPv6，创建时默认 IPv4；入站列表启用开关后方可快捷切换。分享链接及聚合订阅会按此设置选择节点对应的公网 IP；IPv6 分享链接与 Clash 节点名称会以 `[IPv6] <节点名>` 开头，分享弹窗中的节点标签保留原名。节点配置了连接域名时仍优先使用该域名；未配置连接域名且所选类型公网 IP 尚未上报时，该入站不会生成分享链接。此项只决定客户端连接地址，Xray 入站的 `listen` 仍需单独配置为支持 IPv6 的地址，Mieru 则监听所有网络接口。
 - **端口冲突检查**：同一节点下所有入站（含 Mieru 端口范围）会由 Master 自动校验端口区间是否重叠。
 
 ### Xray-core 协议参数
 
 - **支持协议**：`VLESS`、`Trojan`、`VMess`、`Shadowsocks`
-- **传输层（Network）**：`TCP (Raw)`、`WebSocket (WS)`、`gRPC`、`XHTTP (SplitHTTP)`（也支持通过 JSON 模式配置 `HTTPUpgrade` 等传输层）。
+- **传输层（Network）**：`TCP (Raw)`、`WebSocket (WS)`、`gRPC`、`XHTTP (SplitHTTP)`、`HTTPUpgrade`（均提供可视化表单与 JSON 双模式）。
 - **安全层（Security）**：`REALITY`、`TLS`、`无加密 (None)`。
+- **高级选项（Sniffing / Sockopt / Fallbacks）**：Xray 入站表单内置折叠高级区块，支持可视化配置流量嗅探（`enabled`、`destOverride`、`routeOnly`、`domainsExcluded`）、`streamSettings.sockopt`（`acceptProxyProtocol`、`tcpFastOpen`、`tcpMptcp`、`tproxy`、`mark`、`tcpcongestion`）以及 VLESS / Trojan 回落配置 `settings.fallbacks`（`dest`、`name`、`alpn`、`path`、`xver`）。
+- **REALITY Watch 自动巡检与候选目标扫描**：针对 REALITY 入站，Master 可通过节点 Agent 隧道（`POST /v1/probe/reality`）从节点本地网络真实发起 TLS 1.3 握手探测；支持开启每 10 分钟后台巡检、配置最多 10 个备用目标并在连续 3 次失败后自动切换目标、触发节点对账与推送通知，同时支持一键扫描候选目标（`POST /api/xray/reality-scan`）。
 
 #### VLESS Encryption
 
@@ -78,7 +81,7 @@ sing-box 路由与出站页面（`/routing?core=sing-box`）已与 Xray 对齐�
 - **出站组与测速**：可视化管理 `urltest`（自动测速选优）与 `selector`（手动策略组）出站，直接在路由规则中引用。
 - **DNS 配置**：可视化管理 `dns.servers`、`dns.final`、`dns.strategy` 及常用 DNS 预设；高级 JSON 视图支持按区块（`all`、`outbounds`、`endpoints`、`route`、`ruleSet`、`dns`）编辑，并支持通过 `DELETE /api/nodes/{id}/singbox-config` 一键恢复默认配置。
 
-Xray 删除出站时检查引用，改名时提示影响并更新已有联动字段。新增支持路由或出站管理的 Core 时，应将其编辑器接入统一入口，按该 Core 的配置能力实现对应界面、保存下发、引用提示和文档。
+Xray 与 sing-box 出站列表均内置 **节点侧出站连通性与延迟测速**（`POST /api/nodes/{id}/probe-outbounds`，经 Yamux 隧道由目标节点 Agent 发起 TCP / TLS / HTTP 探活并返回毫秒延迟与错误明细）。Xray 删除出站时检查引用，改名时提示影响并更新已有联动字段。新增支持路由或出站管理的 Core 时，应将其编辑器接入统一入口，按该 Core 的配置能力实现对应界面、保存下发、引用提示和文档。
 
 ### Xray-core 路由与出站配置
 
@@ -131,9 +134,8 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 ## 证书管理与 ACME
 
-- **集中申请与下发**：侧边栏 **证书管理** 支持 Let’s Encrypt 生产与 staging 环境；DNS-01 当前通过 Cloudflare API Token 创建 TXT 记录，支持通配符域名。HTTP-01 可用于普通域名，要求公网 80 端口可达，并由反向代理将 `/.well-known/acme-challenge/` 转发至 Master。Master 应能访问 ACME 服务；DNS-01 还需能查询公网 DNS。
-- **签发流程与故障恢复**：域名授权完成后，Master 向订单的 finalize 地址提交证书签名请求，取得证书后再执行节点下发。若旧版本显示 `POST-as-GET requests must have an empty payload`，更新 Master 后可对原证书记录点击「立即续期」重新申请，签发成功后会下发到已配置节点。
-- **自动续期**：Master 每 6 小时检查证书，并在到期前 30 天开始续期。DNS Token 与 ACME 账户密钥、证书私钥保存在数据库目录下的 `acme/<certificate-id>/`，以仅所有者可读写的文件保存；SQLite 只存域名、状态、过期时间、节点和下发路径等元数据。备份/迁移 Master 时须一并保留该 `acme/` 目录。Cloudflare Token 需要 Zone Read 与 DNS Edit 权限。
+- **集中申请与下发（域名 & 双栈公网 IP）**：侧边栏 **证书管理** 支持 Let’s Encrypt 生产与 staging 环境；DNS-01 通过 Cloudflare API Token 创建 TXT 记录，支持通配符域名。HTTP-01 要求公网 80 端口可达并由反向代理将 `/.well-known/acme-challenge/` 转发至 Master，现已支持普通域名以及 **公网 IPv4 / IPv6 双栈短期 IP 证书**（自动使用 RFC 8738 IP identifier 与 IP SAN CSR，拒绝私网与回环 IP）。主控一键安装脚本 `install-master.sh` 的 IP 证书模式同样支持自动探测并同时签发 IPv4 + IPv6 双栈证书（`--listen-v4 --listen-v6`）。
+- **自动续期**：Master 每 6 小时检查证书：域名证书在到期前 30 天开始续期，短期 IP 证书（约 6 天有效）在到期前 48 小时自动续期并在 24 小时内临期告警。DNS Token 与 ACME 账户密钥、证书私钥保存在数据库目录下的 `acme/<certificate-id>/`，以仅所有者可读写的文件保存；SQLite 只存域名/IP、状态、过期时间、节点和下发路径等元数据。备份/迁移 Master 时须一并保留该 `acme/` 目录。Cloudflare Token 需要 Zone Read 与 DNS Edit 权限。
 - **Yamux 下发与入站引用**：证书和私钥经现有 Yamux 隧道推送到 Agent 的 `<agent dataDir>/certificates/<certificate-id>/`。Agent 原子替换证书文件、将私钥权限设为 `0600`，并重启正在运行的 Xray / sing-box。入站 TLS 表单选择已下发到当前节点的证书后，保存 `managedCertificateId`；Agent 渲染时将其解析为节点本地 `fullchain.pem` / `privkey.pem` 路径，后续自动续期无需逐个修改入站。
 - **运维注意**：HTTP-01 需要反向代理保留 ACME challenge 路径，且续期验证时 Master 需公网可达。删除证书会删除 Master 上的私钥与记录，但不会主动删除节点文件，避免破坏仍引用它的入站；节点文件可在确认无入站引用后人工清理。ACME 申请与续期会受 CA 速率限制，首次配置建议先使用 staging 验证 DNS/反代链路。
 
@@ -159,7 +161,13 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 ### 安全加固、面板安全路径与独立订阅
 
-- **2FA（TOTP）与审计日志**：支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）；登录、改密、2FA 变更、删节点、改路由、下发内核、备份恢复、3x-ui 迁移及重置 SubID 等关键操作均写入 `audit_logs`（`GET /api/audit-logs`）。
+- **2FA（TOTP）、Scoped API Token、OpenAPI 与 LDAP 同步**：
+  - 支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）与 `audit_logs` 审计日志。
+  - **分作用域 API Token**（`/api/tokens`）：支持创建 `admin`（完整运维权限，不含改密与 2FA）、`readonly`（只读全量资源与日志）与 `monitor`（仅概览与节点遥测）三种作用域的 `mcui_...` Bearer Token（仅保存 SHA-256 哈希，支持有效期、启停与最近调用追踪）。
+  - **OpenAPI 3.0 规范**（`GET /api/openapi.json`）：设置页内置可搜索的接口速查表与一键 cURL 复制。
+  - **LDAP / LDAPS 目录同步**（`/api/settings/ldap*`）：内置纯 Go RFC 4511 LDAPv3 客户端（支持明文、LDAPS 与 StartTLS 及完整 RFC 4515 过滤表达式），支持测试连接预览、手动立即同步与按周期自动建号/启停并绑定默认入站。
+  - **客户端 `FlowOverride`**：客户端绑定多个 VLESS 入站时，可在客户端编辑弹窗内按入站独立设置流控覆盖（继承默认 / 强制禁用 `none` / `xtls-rprx-vision` / `xtls-rprx-vision-udp443`）。
+  - **中英双语界面与订阅页**：面板顶栏与系统设置支持一键切换简体中文 / English，订阅 HTML 状态页与 `?format=info` 支持 `?lang=zh|en` 或 `Accept-Language` 自动切换。
 - **自定义面板安全路径（Base Path）**：可通过 `-base-path` / `MCUI_BASE_PATH` 或设置页配置（如 `/panel-9a3f`）；启用后仅该前缀下提供管理界面与管理 API，根路径 `/` 返回 404，同时保持 Agent 隧道、安装脚本、ACME challenge 与订阅路径可用。
 - **自定义订阅子路径（Sub Path）与独立订阅监听**：订阅路由默认为 `/sub/{subId}`，可通过 `-sub-path` / `MCUI_SUB_PATH` 或「系统设置 → 安全与订阅」调整子路径（如 `/feed/v1`，禁止与 `/api`、`/dl`、`/assets` 及 `panelBasePath` 冲突；未配置启动参数锁定前修改即刻生效，旧子路径返回 404）。无论面板是否设置 `panelBasePath`，也无论是否启用独立订阅域名（`subBaseUrl`）或独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`，可选 `-sub-tls-cert` / `-sub-tls-key`），订阅服务均统一使用已配置的订阅子路径；配合 SubID 一键重置（`POST /api/clients/{id}/reset-sub-id`）、每分钟访问限流与订阅访问日志（`GET /api/clients/{id}/sub-logs`）防止订阅链接泄露与面板入口暴露。
 

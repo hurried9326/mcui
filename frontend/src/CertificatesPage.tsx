@@ -18,6 +18,7 @@ import {
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type ManagedCertificate, type NodeItem } from './api';
+import { useI18n } from './i18n';
 
 interface CreateValues {
   domains: string;
@@ -46,6 +47,7 @@ function renderCertStatus(status: string): { label: string; color: string } {
 }
 
 export default function CertificatesPage() {
+  const { tx } = useI18n();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [deploying, setDeploying] = useState<ManagedCertificate | null>(null);
@@ -249,13 +251,18 @@ export default function CertificatesPage() {
       <Alert
         showIcon
         type="info"
-        title="ACME 证书集中签发、续期与节点下发说明"
+        title={tx('ACME 证书集中签发、双栈 IP 证书与节点下发说明', 'ACME Certificates (Domain & Dual-Stack IP)')}
         description={
           <>
-            DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit）；HTTP-01 要求域名的 80 端口可访问，并将{' '}
-            <code>/.well-known/acme-challenge/</code> 转发到 Master。证书私钥和 DNS Token 保存在 Master
-            数据目录的受限权限文件中，通过 Yamux 隧道传输；在入站 TLS 配置中选择已下发的证书即可。续期会提前 30
-            天尝试，并重启节点上正在运行的 Xray / sing-box 以加载新证书。
+            {tx(
+              'DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit，支持泛域名）；HTTP-01 要求 80 端口可达并将 ',
+              'DNS-01 uses Cloudflare API Token (Zone Read + DNS Edit, supports wildcards); HTTP-01 requires port 80 forwarding ',
+            )}
+            <code>/.well-known/acme-challenge/</code>{' '}
+            {tx(
+              '转发到 Master，支持域名或公网 IPv4 / IPv6 双栈 IP 证书（Let’s Encrypt 短期 IP 证书约 6 天有效，到期前 48 小时自动续期；域名证书到期前 30 天自动续期）。',
+              'to Master, supporting domains or public dual-stack IPv4/IPv6 short-lived certificates (auto-renews 48h before expiry for IP certs, 30 days for domains).',
+            )}
           </>
         }
       />
@@ -298,8 +305,23 @@ export default function CertificatesPage() {
           initialValues={{ challenge: 'dns-01', directory: 'production', nodeIds: [] }}
           onFinish={(values) => createMutation.mutate(values)}
         >
-          <Form.Item name="domains" label="域名" rules={[{ required: true, message: '至少填写一个域名' }]} extra="可用空格、逗号或换行分隔；DNS-01 支持 *.example.com。">
-            <Input.TextArea rows={3} placeholder={'node.example.com\n*.example.com'} />
+          <Form.Item
+            name="domains"
+            label={challenge === 'http-01' ? tx('域名或公网 IP（支持双栈 IPv4 + IPv6）', 'Domains or Public IPs (Dual-Stack IPv4 + IPv6)') : tx('域名', 'Domains')}
+            rules={[{ required: true, message: tx('至少填写一个域名或公网 IP', 'At least one domain or public IP is required') }]}
+            extra={
+              challenge === 'http-01'
+                ? tx(
+                    '可用空格、逗号或换行分隔；可同时填写公网 IPv4 和 IPv6 签发双栈短期 IP 证书（不支持泛域名与私网 IP）。',
+                    'Space, comma, or newline separated; supports public IPv4 + IPv6 dual-stack short-lived certs (no wildcards or private IPs).',
+                  )
+                : tx('可用空格、逗号或换行分隔；DNS-01 支持 *.example.com。', 'Space, comma, or newline separated; DNS-01 supports *.example.com.')
+            }
+          >
+            <Input.TextArea
+              rows={3}
+              placeholder={challenge === 'http-01' ? 'node.example.com\n或双栈 IP:\n203.0.113.10\n2001:db8::10' : 'node.example.com\n*.example.com'}
+            />
           </Form.Item>
           <div className="mcui-form-grid-2">
             <Form.Item name="challenge" label="验证方式" rules={[{ required: true }]}>

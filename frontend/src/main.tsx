@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import App from './App';
 import { getBasePath } from './api';
+import { I18nProvider } from './i18n';
 import './styles.css';
 
 dayjs.locale('zh-cn');
@@ -21,10 +22,12 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter basename={getBasePath() || '/'}>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
-    </BrowserRouter>
+    <I18nProvider>
+      <BrowserRouter basename={getBasePath() || '/'}>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </BrowserRouter>
+    </I18nProvider>
   </StrictMode>,
 );

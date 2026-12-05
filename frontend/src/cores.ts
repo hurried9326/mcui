@@ -80,6 +80,7 @@ const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
       { value: 'ws', label: 'WebSocket (WS)' },
       { value: 'grpc', label: 'gRPC' },
       { value: 'xhttp', label: 'XHTTP (SplitHTTP)' },
+      { value: 'httpupgrade', label: 'HTTPUpgrade' },
     ],
     securities: [
       { value: 'reality', label: 'REALITY (免证书推荐)' },

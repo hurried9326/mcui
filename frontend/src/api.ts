@@ -102,6 +102,7 @@ export interface InboundItem {
   tag: string;
   remark: string;
   enable: boolean;
+  sortOrder?: number;
   listen: string;
   connectIpFamily: ConnectIPFamily;
   port: number;
@@ -112,6 +113,7 @@ export interface InboundItem {
   up: number;
   down: number;
   clientCount?: number;
+  hostRuleCount?: number;
   syncStatus?: 'synced' | 'pending';
   syncErrors?: string[];
 }
@@ -133,8 +135,130 @@ export interface ClientItem {
   enable: boolean;
   comment: string;
   inboundIds: number[];
+  flowOverrides?: Record<string, string>;
   syncStatus?: 'synced' | 'pending';
   syncErrors?: string[];
+}
+
+export interface InboundHostRule {
+  id: number;
+  inboundId: number;
+  enable: boolean;
+  sortOrder: number;
+  remark: string;
+  address: string;
+  port: number;
+  security: 'same' | 'tls' | 'reality' | 'none' | '';
+  sni: string;
+  hostHeader: string;
+  path: string;
+  alpn: string;
+  fingerprint: string;
+  allowInsecure: '' | 'true' | 'false';
+  excludeSubTypes: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface RealityWatchEvent {
+  at: number;
+  from: string;
+  to?: string;
+  reason: string;
+}
+
+export interface RealityProbeResult {
+  target: string;
+  serverName: string;
+  ok: boolean;
+  latencyMs: number;
+  tlsVersion?: string;
+  alpn?: string;
+  certSubject?: string;
+  certIssuer?: string;
+  error?: string;
+}
+
+export interface RealityWatchView {
+  inboundId: number;
+  target: string;
+  serverName: string;
+  enabled: boolean;
+  autoSwitch: boolean;
+  spares: string[];
+  failCount: number;
+  lastOk: boolean;
+  lastLatencyMs: number;
+  lastReason?: string;
+  lastCheckedAt: number;
+  events: RealityWatchEvent[];
+  probe?: RealityProbeResult;
+}
+
+export interface OutboundProbeResult {
+  tag: string;
+  mode: string;
+  ok: boolean;
+  latencyMs: number;
+  statusCode?: number;
+  target?: string;
+  error?: string;
+}
+
+export interface APITokenItem {
+  id: number;
+  name: string;
+  prefix: string;
+  scope: 'admin' | 'readonly' | 'monitor';
+  enabled: boolean;
+  expiresAt: number;
+  lastUsedAt: number;
+  lastUsedIp?: string;
+  createdAt: number;
+}
+
+export interface CreatedAPIToken {
+  token: APITokenItem;
+  plaintext: string;
+}
+
+export interface LDAPSettings {
+  enabled: boolean;
+  host: string;
+  port: number;
+  useTls: boolean;
+  startTls: boolean;
+  insecureSkipVerify: boolean;
+  bindDn: string;
+  bindPassword?: string;
+  baseDn: string;
+  userFilter: string;
+  emailAttr: string;
+  flagAttr?: string;
+  truthyValues: string;
+  invertFlag: boolean;
+  syncIntervalMinutes: number;
+  autoCreate: boolean;
+  autoDisable: boolean;
+  defaultTotalGB: number;
+  defaultExpiryDays: number;
+  defaultInboundIds: number[];
+  lastSyncAt: number;
+  lastSyncError?: string;
+  lastSyncSummary?: string;
+}
+
+export interface LDAPTestResult {
+  matched: number;
+  samples: string[];
+}
+
+export interface LDAPSyncReport {
+  scanned: number;
+  created: number;
+  enabled: number;
+  disabled: number;
+  skipped: number;
 }
 
 export interface ConfigSyncResult {

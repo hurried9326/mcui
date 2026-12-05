@@ -12,11 +12,14 @@ import {
   Typography,
 } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
+import enUS from 'antd/locale/en_US';
+import dayjs from 'dayjs';
 import {
   ApartmentOutlined,
   BranchesOutlined,
   ClusterOutlined,
   DashboardOutlined,
+  GlobalOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -30,6 +33,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, withBasePath, type NodeItem, type User } from './api';
+import { useI18n } from './i18n';
 import LoginView from './LoginView';
 import OverviewPage from './OverviewPage';
 import NodesPage from './NodesPage';
@@ -56,57 +60,59 @@ interface NavRouteMeta {
   icon: ReactNode;
 }
 
-const NAV_ROUTES: NavRouteMeta[] = [
-  {
-    key: '/overview',
-    path: '/overview',
-    label: '概览监控',
-    subtitle: '全网节点运行状态与实时流量分布',
-    icon: <DashboardOutlined />,
-  },
-  {
-    key: '/nodes',
-    path: '/nodes',
-    label: '节点与内核',
-    subtitle: '零端口 Agent 接入与多代理内核生命周期',
-    icon: <ClusterOutlined />,
-  },
-  {
-    key: '/inbounds',
-    path: '/inbounds',
-    label: '入站管理',
-    subtitle: '跨节点集中编排与实时配置下发',
-    icon: <ApartmentOutlined />,
-  },
-  {
-    key: '/routing',
-    path: '/routing',
-    label: '路由与出站',
-    subtitle: '按节点和内核管理出站与分流规则',
-    icon: <BranchesOutlined />,
-  },
-  {
-    key: '/clients',
-    path: '/clients',
-    label: '客户端',
-    subtitle: '一次定义账号、跨节点绑定与聚合订阅',
-    icon: <TeamOutlined />,
-  },
-  {
-    key: '/certificates',
-    path: '/certificates',
-    label: '证书管理',
-    subtitle: 'ACME 集中申请、自动续期与节点证书下发',
-    icon: <SafetyCertificateOutlined />,
-  },
-  {
-    key: '/settings',
-    path: '/settings',
-    label: '系统设置',
-    subtitle: '外观主题、管理员凭据与面板安全控制',
-    icon: <SettingOutlined />,
-  },
-];
+function buildNavRoutes(tx: (zh: string, en: string) => string): NavRouteMeta[] {
+  return [
+    {
+      key: '/overview',
+      path: '/overview',
+      label: tx('概览监控', 'Overview'),
+      subtitle: tx('全网节点运行状态与实时流量分布', 'Fleet status, analytics, and real-time traffic'),
+      icon: <DashboardOutlined />,
+    },
+    {
+      key: '/nodes',
+      path: '/nodes',
+      label: tx('节点与内核', 'Nodes & Cores'),
+      subtitle: tx('零端口 Agent 接入与多代理内核生命周期', 'Zero-port Agent fleet and multi-core lifecycle'),
+      icon: <ClusterOutlined />,
+    },
+    {
+      key: '/inbounds',
+      path: '/inbounds',
+      label: tx('入站管理', 'Inbounds'),
+      subtitle: tx('跨节点集中编排与实时配置下发', 'Cross-node inbound orchestration & Host overrides'),
+      icon: <ApartmentOutlined />,
+    },
+    {
+      key: '/routing',
+      path: '/routing',
+      label: tx('路由与出站', 'Routing & Outbounds'),
+      subtitle: tx('按节点和内核管理出站与分流规则', 'Per-node outbounds, latency probes, and routing'),
+      icon: <BranchesOutlined />,
+    },
+    {
+      key: '/clients',
+      path: '/clients',
+      label: tx('客户端', 'Clients'),
+      subtitle: tx('一次定义账号、跨节点绑定与聚合订阅', 'Global clients, inbound bindings, and subscriptions'),
+      icon: <TeamOutlined />,
+    },
+    {
+      key: '/certificates',
+      path: '/certificates',
+      label: tx('证书管理', 'Certificates'),
+      subtitle: tx('ACME 集中申请、自动续期与节点证书下发', 'Central ACME issuance (domain & IP) and node deployment'),
+      icon: <SafetyCertificateOutlined />,
+    },
+    {
+      key: '/settings',
+      path: '/settings',
+      label: tx('系统设置', 'Settings'),
+      subtitle: tx('外观主题、安全加固、API/LDAP 与运维中心', 'Appearance, security, API tokens, LDAP, and backups'),
+      icon: <SettingOutlined />,
+    },
+  ];
+}
 
 function safeRedirectTarget(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/overview';
@@ -138,6 +144,7 @@ function isModifiedClick(event: MouseEvent): boolean {
 }
 
 export default function App() {
+  const { lang, toggleLang, tx } = useI18n();
   const qc = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -155,10 +162,15 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState(false);
   const allowPasswordAutofill = location.pathname === '/login' || location.pathname === '/settings';
 
+  useEffect(() => {
+    dayjs.locale(lang === 'en' ? 'en' : 'zh-cn');
+  }, [lang]);
+
+  const navRoutes = useMemo(() => buildNavRoutes(tx), [tx]);
   const activeNavKey = resolveNavKey(location.pathname);
   const activeRouteMeta = useMemo(
-    () => NAV_ROUTES.find((r) => r.key === activeNavKey),
-    [activeNavKey],
+    () => navRoutes.find((r) => r.key === activeNavKey),
+    [navRoutes, activeNavKey],
   );
 
   useEffect(() => {
@@ -284,7 +296,7 @@ export default function App() {
 
   const menuItems = useMemo(
     () =>
-      NAV_ROUTES.map((item) => ({
+      navRoutes.map((item) => ({
         key: item.key,
         icon: item.icon,
         label: (
@@ -298,7 +310,7 @@ export default function App() {
           </Link>
         ),
       })),
-    [],
+    [navRoutes],
   );
 
   const renderNavBrand = (collapsed: boolean) => (
@@ -371,7 +383,7 @@ export default function App() {
 
   return (
     <ConfigProvider
-      locale={zhCN}
+      locale={lang === 'en' ? enUS : zhCN}
       input={{ autoComplete: 'off' }}
       textArea={{ autoComplete: 'off' }}
       select={{ autoComplete: 'off' }}
@@ -458,14 +470,19 @@ export default function App() {
 
               <div className="mcui-header-right">
                 {!isMobile && (
-                  <Tooltip title={wsConnected ? 'WebSocket 实时状态推送已连接' : '实时通道重连中'}>
+                  <Tooltip title={wsConnected ? tx('WebSocket 实时状态推送已连接', 'WebSocket live updates connected') : tx('实时通道重连中', 'Reconnecting live channel')}>
                     <span className="mcui-status-pill">
                       <span className={`mcui-dot ${wsConnected ? 'mcui-dot-online' : 'mcui-dot-warn'}`} />
-                      {wsConnected ? '实时同步' : '重连中'}
+                      {wsConnected ? tx('实时同步', 'Live') : tx('重连中', 'Syncing')}
                     </span>
                   </Tooltip>
                 )}
-                <Tooltip title={isDark ? '切换浅色模式' : '切换深色模式'}>
+                <Tooltip title={tx('切换界面语言 (中文 / English)', 'Switch language (中文 / English)')}>
+                  <Button type="text" size="small" icon={<GlobalOutlined />} onClick={toggleLang}>
+                    {lang === 'en' ? 'EN' : '中'}
+                  </Button>
+                </Tooltip>
+                <Tooltip title={isDark ? tx('切换浅色模式', 'Light mode') : tx('切换深色模式', 'Dark mode')}>
                   <Button
                     type="text"
                     icon={isDark ? <SunOutlined /> : <MoonOutlined />}
@@ -480,7 +497,7 @@ export default function App() {
                 >
                   {user.username}
                 </Typography.Text>
-                <Tooltip title="退出登录">
+                <Tooltip title={tx('退出登录', 'Sign out')}>
                   <Button type="text" icon={<LogoutOutlined />} onClick={handleLogout} />
                 </Tooltip>
               </div>
