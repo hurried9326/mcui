@@ -317,11 +317,42 @@ wait_caddy_https() {
   return 0
 }
 
-acme_listen_flag() {
-  local mode=$1 host=$2
-  if [[ $mode == ip && $host == *:* ]]; then
-    printf '%s\n' '--listen-v6'
-    return
+detect_public_ip() {
+  local family=$1 ip='' endpoint
+  if [[ $family == 4 ]]; then
+    for endpoint in https://api4.ipify.org https://ipv4.icanhazip.com https://ifconfig.me/ip; do
+      ip=$(curl -4 -fsS --max-time 4 "$endpoint" 2>/dev/null | tr -d '[:space:]') || ip=''
+      [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { printf '%s\n' "$ip"; return 0; }
+    done
+  else
+    for endpoint in https://api6.ipify.org https://ipv6.icanhazip.com https://ifconfig.me/ip; do
+      ip=$(curl -6 -fsS --max-time 4 "$endpoint" 2>/dev/null | tr -d '[:space:]') || ip=''
+      [[ $ip == *:* && $ip =~ ^[0-9A-Fa-f:]+$ ]] && { printf '%s\n' "$ip"; return 0; }
+    done
+  fi
+  return 1
+}
+
+acme_listen_flags() {
+  local mode=$1 targets=$2 has_v4=0 has_v6=0 item
+  if [[ $mode == ip ]]; then
+    for item in $targets; do
+      if [[ $item == *:* ]]; then
+        has_v6=1
+      else
+        has_v4=1
+      fi
+    done
+    if ((has_v4 == 1 && has_v6 == 1)); then
+      printf '%s\n' '--listen-v4 --listen-v6'
+      return
+    elif ((has_v6 == 1)); then
+      printf '%s\n' '--listen-v6'
+      return
+    else
+      printf '%s\n' '--listen-v4'
+      return
+    fi
   fi
   if ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
     printf '\n'
@@ -425,7 +456,12 @@ check_service() {
 }
 
 issue_cert() {
-  local mode=$1 host=$2 validation=$3 listen_flag
+  local mode=$1 hosts_str=$2 validation=$3 listen_flags primary_host item
+  local -a hosts_arr=()
+  read -r -a hosts_arr <<< "$hosts_str"
+  ((${#hosts_arr[@]} > 0)) || fail '证书域名或 IP 不能为空'
+  primary_host=${hosts_arr[0]}
+
   if [[ $validation == http ]] && port_in_use 80; then
     fail '80 端口已被占用，无法使用 HTTP-01 验证，请释放 80 端口或改用 Cloudflare DNS-01'
   fi
@@ -448,7 +484,10 @@ issue_cert() {
     ok 'acme.sh 安装完成'
   fi
 
-  local args=(--issue --force --server letsencrypt --home "$ACME" -d "$host")
+  local args=(--issue --force --server letsencrypt --home "$ACME")
+  for item in "${hosts_arr[@]}"; do
+    args+=(-d "$item")
+  done
   if [[ $validation == dns ]]; then
     secret '请输入 Cloudflare API Token: '
     [[ -n $REPLY ]] || fail 'Cloudflare API Token 不能为空'
@@ -456,13 +495,17 @@ issue_cert() {
     args+=(--dns dns_cf)
   else
     args+=(--standalone --httpport 80)
-    listen_flag=$(acme_listen_flag "$mode" "$host")
-    [[ -z $listen_flag ]] || args+=("$listen_flag")
+    listen_flags=$(acme_listen_flags "$mode" "$hosts_str")
+    if [[ -n $listen_flags ]]; then
+      local -a lf_arr=()
+      read -r -a lf_arr <<< "$listen_flags"
+      args+=("${lf_arr[@]}")
+    fi
   fi
   [[ $mode != ip ]] || args+=(--certificate-profile shortlived --days 6)
 
-  info "正在向 Let's Encrypt 申请证书（$host）..."
-  "$ACME/acme.sh" "${args[@]}" || fail '证书申请失败，请检查域名解析、80 端口连通性或验证凭据后重试'
+  info "正在向 Let's Encrypt 申请证书（${hosts_arr[*]}）..."
+  "$ACME/acme.sh" "${args[@]}" || fail '证书申请失败，请检查域名解析、80 端口（含双栈 IPv4/IPv6）连通性或验证凭据后重试'
 
   mkdir -p "$CONFIG/tls"
   chmod 755 "$CONFIG/tls"
@@ -471,13 +514,13 @@ issue_cert() {
   chmod 600 "$CONFIG/tls/privkey.pem"
   chmod 644 "$CONFIG/tls/fullchain.pem"
 
-  "$ACME/acme.sh" --install-cert --home "$ACME" -d "$host" \
+  "$ACME/acme.sh" --install-cert --home "$ACME" -d "$primary_host" \
     --fullchain-file "$CONFIG/tls/fullchain.pem" \
     --key-file "$CONFIG/tls/privkey.pem" \
     --reloadcmd 'if systemctl is-active --quiet mcui-master.service; then systemctl restart mcui-master.service; fi' \
     >/dev/null
 
-  printf '%s\n' "$host" > "$CONFIG/acme-domain"
+  printf '%s\n' "${hosts_arr[*]}" > "$CONFIG/acme-domain"
   cat > /etc/systemd/system/mcui-acme-renew.service <<EOF
 [Unit]
 Description=Renew MCUI panel certificate
@@ -501,7 +544,7 @@ EOF
   chmod 644 /etc/systemd/system/mcui-acme-renew.service /etc/systemd/system/mcui-acme-renew.timer
   systemctl daemon-reload
   systemctl enable --now mcui-acme-renew.timer >/dev/null 2>&1
-  ok "证书签发并部署完成（已启用自动续期定时器）"
+  ok "证书签发并部署完成（已启用每 12 小时自动续期定时器）"
 }
 
 install_agent() {
@@ -588,7 +631,7 @@ install_master() {
 
   printf '\n%b证书方式：%b\n' "$BOLD" "$PLAIN"
   printf '  %b1.%b 域名自动签发 %b(Let'\''s Encrypt)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
-  printf '  %b2.%b 公网 IP 自动签发 %b(Let'\''s Encrypt 短期证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+  printf '  %b2.%b 公网 IP 自动签发 %b(支持 IPv4 / IPv6 双栈短期证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
   printf '  %b3.%b 使用已有证书文件\n' "$GREEN" "$PLAIN"
   printf '  %b4.%b 反向代理模式 %b(仅监听 127.0.0.1)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
   printf '  %b5.%b 自动 Caddy 反向代理 %b(复用或新装 Caddy 并自动管理证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
@@ -614,10 +657,29 @@ install_master() {
       esac
       ;;
     2)
-      ask '公网 IP 地址: ' ''
+      local detected_v4='' detected_v6='' default_ips='' item
+      detected_v4=$(detect_public_ip 4 || true)
+      detected_v6=$(detect_public_ip 6 || true)
+      if [[ -n $detected_v4 && -n $detected_v6 ]]; then
+        default_ips="$detected_v4 $detected_v6"
+        info "已自动检测到双栈公网 IP：IPv4=$detected_v4, IPv6=$detected_v6"
+      elif [[ -n $detected_v4 ]]; then
+        default_ips="$detected_v4"
+        info "已自动检测到公网 IPv4：$detected_v4"
+      elif [[ -n $detected_v6 ]]; then
+        default_ips="$detected_v6"
+        info "已自动检测到公网 IPv6：$detected_v6"
+      fi
+      ask "公网 IP 地址（支持空格分隔填写 IPv4 与 IPv6 双栈）${default_ips:+ [默认 $default_ips]}: " "$default_ips"
       host=$REPLY
-      [[ -n $host && $host =~ ^[0-9A-Fa-f.:]+$ ]] || fail 'IP 地址格式无效'
-      cert_desc="公网 IP 自动签发 ($host)"
+      local -a ip_list=()
+      read -r -a ip_list <<< "${host//,/ }"
+      ((${#ip_list[@]} > 0)) || fail '公网 IP 地址不能为空'
+      for item in "${ip_list[@]}"; do
+        [[ $item =~ ^[0-9A-Fa-f.:]+$ ]] || fail "IP 地址格式无效：$item"
+      done
+      host="${ip_list[*]}"
+      cert_desc="公网 IP 自动签发 (${ip_list[*]})"
       ;;
     3)
       ask '证书完整链绝对路径 (fullchain): ' ''
@@ -720,8 +782,9 @@ install_master() {
   elif [[ $mode == 5 ]]; then
     url="https://$host"
   else
-    [[ $host != *:* ]] || host="[$host]"
-    url="https://$host:$port"
+    local primary_access_host=${host%% *}
+    [[ $primary_access_host != *:* ]] || primary_access_host="[$primary_access_host]"
+    url="https://$primary_access_host:$port"
   fi
 
   if [[ $install_local =~ ^[Yy]([Ee][Ss])?$ ]]; then
@@ -775,10 +838,11 @@ renew_cert() {
     return
   fi
   [[ -f $CONFIG/acme-domain ]] || fail '当前证书由用户手动维护或使用反向代理，无法通过 acme.sh 续期'
-  local domain
-  domain=$(cat "$CONFIG/acme-domain")
-  info "正在强制续期证书：$domain..."
-  "$ACME/acme.sh" --renew --home "$ACME" -d "$domain" --force
+  local domains_line primary_domain
+  domains_line=$(cat "$CONFIG/acme-domain")
+  primary_domain=${domains_line%% *}
+  info "正在强制续期证书：$domains_line..."
+  "$ACME/acme.sh" --renew --home "$ACME" -d "$primary_domain" --force
   ok '证书续期完成'
 }
 

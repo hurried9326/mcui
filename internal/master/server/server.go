@@ -55,10 +55,15 @@ type Server struct {
 	acmeSvc        *service.ACMEService
 	statsSvc       *service.StatsService
 	backupSvc      *service.BackupService
-	notifySvc      *service.NotifyService
-	tgBotSvc       *service.TelegramBotService
-	auditSvc       *service.AuditService
-	subSvc         *sub.Service
+	notifySvc        *service.NotifyService
+	tgBotSvc         *service.TelegramBotService
+	auditSvc         *service.AuditService
+	hostRuleSvc      *service.HostRuleService
+	realityWatchSvc  *service.RealityWatchService
+	outboundProbeSvc *service.OutboundProbeService
+	apiTokenSvc      *service.APITokenService
+	ldapSvc          *service.LDAPService
+	subSvc           *sub.Service
 	tunnels        *tunnel.Manager
 	wsHub          *hub.Hub
 	cfg            Config
@@ -129,6 +134,12 @@ func New(
 	backupSvc := service.NewBackupService(gdb, acmeDataDir)
 	notifySvc := service.NewNotifyService(gdb)
 	auditSvc := service.NewAuditService(gdb)
+	hostRuleSvc := service.NewHostRuleService(gdb)
+	realityWatchSvc := service.NewRealityWatchService(gdb, tunnels, reconcileSvc)
+	realityWatchSvc.SetEventHook(notifySvc.Notify)
+	outboundProbeSvc := service.NewOutboundProbeService(tunnels, xrayCfgSvc, singboxCfgSvc)
+	apiTokenSvc := service.NewAPITokenService(gdb)
+	ldapSvc := service.NewLDAPService(gdb, clientSvc, reconcileSvc)
 	secCfg, _ := auditSvc.GetSecuritySettings()
 	effectiveBase := cfg.BasePath
 	if effectiveBase == "" {
@@ -160,9 +171,14 @@ func New(
 		acmeSvc:        acmeSvc,
 		statsSvc:       statsSvc,
 		backupSvc:      backupSvc,
-		notifySvc:      notifySvc,
-		auditSvc:       auditSvc,
-		subSvc:         subSvc,
+		notifySvc:        notifySvc,
+		auditSvc:         auditSvc,
+		hostRuleSvc:      hostRuleSvc,
+		realityWatchSvc:  realityWatchSvc,
+		outboundProbeSvc: outboundProbeSvc,
+		apiTokenSvc:      apiTokenSvc,
+		ldapSvc:          ldapSvc,
+		subSvc:           subSvc,
 		tunnels:        tunnels,
 		wsHub:          wsHub,
 		cfg:            cfg,
@@ -312,6 +328,19 @@ func (s *Server) StartBackgroundLoop(ctx context.Context) {
 					slog.Error("record uptime sample", "err", err)
 				}
 				go s.backupSvc.RunScheduledIfDue(ctx)
+				go s.ldapSvc.RunScheduledIfDue(ctx)
+			}
+		}
+	}()
+	realityTicker := time.NewTicker(10 * time.Minute)
+	go func() {
+		defer realityTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-realityTicker.C:
+				s.realityWatchSvc.RunPeriodicChecks(ctx)
 			}
 		}
 	}()
@@ -413,17 +442,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 
-	// Protected Admin API endpoints
-	mux.HandleFunc("GET /api/auth/me", s.requireAdmin(s.handleMe))
-	mux.HandleFunc("POST /api/auth/password", s.requireAdmin(s.handleChangePassword))
-	mux.HandleFunc("POST /api/auth/totp/setup", s.requireAdmin(s.handleTOTPSetup))
-	mux.HandleFunc("POST /api/auth/totp/enable", s.requireAdmin(s.handleTOTPEnable))
-	mux.HandleFunc("POST /api/auth/totp/disable", s.requireAdmin(s.handleTOTPDisable))
-	mux.HandleFunc("GET /api/audit-logs", s.requireAdmin(s.handleListAuditLogs))
-	mux.HandleFunc("GET /api/sub-logs", s.requireAdmin(s.handleListAllSubLogs))
-	mux.HandleFunc("GET /api/settings/agent-update", s.requireAdmin(s.handleGetAgentUpdateSettings))
+	// Protected Admin / Scoped API endpoints
+	mux.HandleFunc("GET /api/auth/me", s.requireScope(service.TokenScopeMonitor, s.handleMe))
+	mux.HandleFunc("POST /api/auth/password", s.requireSessionOnly(s.handleChangePassword))
+	mux.HandleFunc("POST /api/auth/totp/setup", s.requireSessionOnly(s.handleTOTPSetup))
+	mux.HandleFunc("POST /api/auth/totp/enable", s.requireSessionOnly(s.handleTOTPEnable))
+	mux.HandleFunc("POST /api/auth/totp/disable", s.requireSessionOnly(s.handleTOTPDisable))
+	mux.HandleFunc("GET /api/audit-logs", s.requireScope(service.TokenScopeReadonly, s.handleListAuditLogs))
+	mux.HandleFunc("GET /api/sub-logs", s.requireScope(service.TokenScopeReadonly, s.handleListAllSubLogs))
+	mux.HandleFunc("GET /api/openapi.json", s.requireScope(service.TokenScopeReadonly, s.handleOpenAPISpec))
+	mux.HandleFunc("GET /api/tokens", s.requireAdmin(s.handleListAPITokens))
+	mux.HandleFunc("POST /api/tokens", s.requireAdmin(s.handleCreateAPIToken))
+	mux.HandleFunc("PATCH /api/tokens/{id}", s.requireAdmin(s.handleToggleAPIToken))
+	mux.HandleFunc("DELETE /api/tokens/{id}", s.requireAdmin(s.handleDeleteAPIToken))
+	mux.HandleFunc("GET /api/settings/ldap", s.requireAdmin(s.handleGetLDAPSettings))
+	mux.HandleFunc("PUT /api/settings/ldap", s.requireAdmin(s.handleUpdateLDAPSettings))
+	mux.HandleFunc("POST /api/settings/ldap/test", s.requireAdmin(s.handleTestLDAP))
+	mux.HandleFunc("POST /api/settings/ldap/sync", s.requireAdmin(s.handleSyncLDAPNow))
+	mux.HandleFunc("GET /api/settings/agent-update", s.requireScope(service.TokenScopeReadonly, s.handleGetAgentUpdateSettings))
 	mux.HandleFunc("PUT /api/settings/agent-update", s.requireAdmin(s.handleUpdateAgentUpdateSettings))
-	mux.HandleFunc("GET /api/settings/security", s.requireAdmin(s.handleGetSecuritySettings))
+	mux.HandleFunc("GET /api/settings/security", s.requireScope(service.TokenScopeReadonly, s.handleGetSecuritySettings))
 	mux.HandleFunc("PUT /api/settings/security", s.requireAdmin(s.handleUpdateSecuritySettings))
 	mux.HandleFunc("GET /api/settings/notifications", s.requireAdmin(s.handleGetNotificationSettings))
 	mux.HandleFunc("PUT /api/settings/notifications", s.requireAdmin(s.handleUpdateNotificationSettings))
@@ -434,61 +472,75 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/backup/settings", s.requireAdmin(s.handleUpdateBackupSettings))
 	mux.HandleFunc("POST /api/backup/run", s.requireAdmin(s.handleRunBackupNow))
 	mux.HandleFunc("POST /api/migration/3x-ui", s.requireAdmin(s.handleImport3xUI))
-	mux.HandleFunc("GET /api/certificates", s.requireAdmin(s.handleListManagedCertificates))
+	mux.HandleFunc("GET /api/certificates", s.requireScope(service.TokenScopeReadonly, s.handleListManagedCertificates))
 	mux.HandleFunc("POST /api/certificates", s.requireAdmin(s.handleCreateManagedCertificate))
 	mux.HandleFunc("POST /api/certificates/{id}/renew", s.requireAdmin(s.handleRenewManagedCertificate))
 	mux.HandleFunc("POST /api/certificates/{id}/deploy", s.requireAdmin(s.handleDeployManagedCertificate))
 	mux.HandleFunc("DELETE /api/certificates/{id}", s.requireAdmin(s.handleDeleteManagedCertificate))
-	mux.HandleFunc("GET /api/ws", s.requireAdmin(func(w http.ResponseWriter, r *http.Request, _ *model.User) {
+	mux.HandleFunc("GET /api/ws", s.requireScope(service.TokenScopeMonitor, func(w http.ResponseWriter, r *http.Request, _ *model.User) {
 		if s.wsHub != nil {
 			s.wsHub.ServeWS(w, r)
 		}
 	}))
 
-	mux.HandleFunc("GET /api/overview", s.requireAdmin(s.handleOverview))
-	mux.HandleFunc("GET /api/overview/analytics", s.requireAdmin(s.handleOverviewAnalytics))
+	mux.HandleFunc("GET /api/overview", s.requireScope(service.TokenScopeMonitor, s.handleOverview))
+	mux.HandleFunc("GET /api/overview/analytics", s.requireScope(service.TokenScopeMonitor, s.handleOverviewAnalytics))
 
 	// Nodes & Remote Core Lifecycle
-	mux.HandleFunc("GET /api/nodes", s.requireAdmin(s.handleListNodes))
+	mux.HandleFunc("GET /api/nodes", s.requireScope(service.TokenScopeMonitor, s.handleListNodes))
 	mux.HandleFunc("POST /api/nodes", s.requireAdmin(s.handleCreateNode))
-	mux.HandleFunc("GET /api/nodes/{id}", s.requireAdmin(s.handleGetNode))
+	mux.HandleFunc("GET /api/nodes/{id}", s.requireScope(service.TokenScopeMonitor, s.handleGetNode))
 	mux.HandleFunc("PUT /api/nodes/{id}", s.requireAdmin(s.handleUpdateNode))
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.requireAdmin(s.handleDeleteNode))
 	mux.HandleFunc("POST /api/nodes/{id}/enroll-token", s.requireAdmin(s.handleRotateEnrollToken))
 	mux.HandleFunc("POST /api/nodes/{id}/reconcile", s.requireAdmin(s.handleReconcileNode))
 	mux.HandleFunc("POST /api/nodes/{id}/agent/update", s.requireAdmin(s.handleUpdateNodeAgent))
-	mux.HandleFunc("GET /api/nodes/{id}/xray-config", s.requireAdmin(s.handleGetNodeXrayConfig))
+	mux.HandleFunc("POST /api/nodes/{id}/probe-outbounds", s.requireAdmin(s.handleProbeNodeOutbounds))
+	mux.HandleFunc("GET /api/nodes/{id}/xray-config", s.requireScope(service.TokenScopeReadonly, s.handleGetNodeXrayConfig))
 	mux.HandleFunc("PUT /api/nodes/{id}/xray-config", s.requireAdmin(s.handleUpdateNodeXrayConfig))
 	mux.HandleFunc("DELETE /api/nodes/{id}/xray-config", s.requireAdmin(s.handleResetNodeXrayConfig))
-	mux.HandleFunc("GET /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleGetNodeSingboxConfig))
+	mux.HandleFunc("GET /api/nodes/{id}/singbox-config", s.requireScope(service.TokenScopeReadonly, s.handleGetNodeSingboxConfig))
 	mux.HandleFunc("PUT /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleUpdateNodeSingboxConfig))
 	mux.HandleFunc("DELETE /api/nodes/{id}/singbox-config", s.requireAdmin(s.handleResetNodeSingboxConfig))
 
-	mux.HandleFunc("GET /api/cores/{coreType}/versions", s.requireAdmin(s.handleListCoreVersions))
+	mux.HandleFunc("GET /api/cores/{coreType}/versions", s.requireScope(service.TokenScopeReadonly, s.handleListCoreVersions))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/install", s.requireAdmin(s.handleInstallNodeCore))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/uninstall", s.requireAdmin(s.handleUninstallNodeCore))
 	mux.HandleFunc("POST /api/nodes/{id}/cores/action", s.requireAdmin(s.handleNodeCoreAction))
-	mux.HandleFunc("GET /api/nodes/{id}/cores/{coreType}/logs", s.requireAdmin(s.handleNodeCoreLogs))
+	mux.HandleFunc("GET /api/nodes/{id}/cores/{coreType}/logs", s.requireScope(service.TokenScopeReadonly, s.handleNodeCoreLogs))
 
-	// Inbounds & Reality helpers
-	mux.HandleFunc("GET /api/inbounds", s.requireAdmin(s.handleListInbounds))
+	// Inbounds, Host Rules & Reality Watch helpers
+	mux.HandleFunc("GET /api/inbounds", s.requireScope(service.TokenScopeReadonly, s.handleListInbounds))
 	mux.HandleFunc("POST /api/inbounds", s.requireAdmin(s.handleCreateInbound))
+	mux.HandleFunc("PUT /api/inbounds/reorder", s.requireAdmin(s.handleReorderInbounds))
 	mux.HandleFunc("PUT /api/inbounds/{id}", s.requireAdmin(s.handleUpdateInbound))
 	mux.HandleFunc("PATCH /api/inbounds/{id}/connect-ip-family", s.requireAdmin(s.handleSetInboundConnectIPFamily))
+	mux.HandleFunc("POST /api/inbounds/{id}/clone", s.requireAdmin(s.handleCloneInbound))
+	mux.HandleFunc("POST /api/inbounds/{id}/move", s.requireAdmin(s.handleMoveInbound))
 	mux.HandleFunc("DELETE /api/inbounds/{id}", s.requireAdmin(s.handleDeleteInbound))
+	mux.HandleFunc("GET /api/inbounds/{id}/host-rules", s.requireScope(service.TokenScopeReadonly, s.handleListHostRules))
+	mux.HandleFunc("POST /api/inbounds/{id}/host-rules", s.requireAdmin(s.handleCreateHostRule))
+	mux.HandleFunc("PUT /api/inbounds/{id}/host-rules/reorder", s.requireAdmin(s.handleReorderHostRules))
+	mux.HandleFunc("PUT /api/host-rules/{id}", s.requireAdmin(s.handleUpdateHostRule))
+	mux.HandleFunc("DELETE /api/host-rules/{id}", s.requireAdmin(s.handleDeleteHostRule))
+	mux.HandleFunc("GET /api/reality-watches", s.requireScope(service.TokenScopeReadonly, s.handleListRealityWatches))
+	mux.HandleFunc("GET /api/inbounds/{id}/reality-watch", s.requireScope(service.TokenScopeReadonly, s.handleGetRealityWatch))
+	mux.HandleFunc("PUT /api/inbounds/{id}/reality-watch", s.requireAdmin(s.handleSaveRealityWatch))
+	mux.HandleFunc("POST /api/inbounds/{id}/reality-watch/check", s.requireAdmin(s.handleCheckRealityWatch))
+	mux.HandleFunc("POST /api/xray/reality-scan", s.requireAdmin(s.handleScanRealityTargets))
 	mux.HandleFunc("POST /api/xray/reality-keys", s.requireAdmin(s.handleGenerateRealityKeys))
 	mux.HandleFunc("POST /api/xray/vless-encryption", s.requireAdmin(s.handleGenerateVLESSEncryption))
 	mux.HandleFunc("POST /api/xray/shadowsocks-2022-key", s.requireAdmin(s.handleGenerateSS2022Key))
 
 	// Central Clients (multi-node inbound bindings)
-	mux.HandleFunc("GET /api/clients", s.requireAdmin(s.handleListClients))
+	mux.HandleFunc("GET /api/clients", s.requireScope(service.TokenScopeReadonly, s.handleListClients))
 	mux.HandleFunc("POST /api/clients", s.requireAdmin(s.handleCreateClient))
 	mux.HandleFunc("PUT /api/clients/{id}", s.requireAdmin(s.handleUpdateClient))
 	mux.HandleFunc("DELETE /api/clients/{id}", s.requireAdmin(s.handleDeleteClient))
 	mux.HandleFunc("POST /api/clients/{id}/reset-traffic", s.requireAdmin(s.handleResetClientTraffic))
 	mux.HandleFunc("POST /api/clients/{id}/reset-sub-id", s.requireAdmin(s.handleResetClientSubID))
-	mux.HandleFunc("GET /api/clients/{id}/sub-logs", s.requireAdmin(s.handleListClientSubLogs))
-	mux.HandleFunc("GET /api/clients/{id}/links", s.requireAdmin(s.handleGetClientLinks))
+	mux.HandleFunc("GET /api/clients/{id}/sub-logs", s.requireScope(service.TokenScopeReadonly, s.handleListClientSubLogs))
+	mux.HandleFunc("GET /api/clients/{id}/links", s.requireScope(service.TokenScopeReadonly, s.handleGetClientLinks))
 
 	// Embedded SPA fallback
 	mux.Handle("/", s.spaHandler())
@@ -582,10 +634,49 @@ func extractSessionToken(r *http.Request) string {
 }
 
 func (s *Server) requireAdmin(next adminHandler) http.HandlerFunc {
+	return s.requireScope(service.TokenScopeAdmin, next)
+}
+
+func (s *Server) requireSessionOnly(next adminHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := extractSessionToken(r)
 		if tok == "" {
 			writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: "authentication required"})
+			return
+		}
+		if service.IsAPITokenFormat(tok) {
+			writeJSON(w, http.StatusForbidden, proto.APIEnvelope[any]{Msg: "interactive admin session required for this operation"})
+			return
+		}
+		user, err := s.authSvc.VerifySession(tok)
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: err.Error()})
+			return
+		}
+		next(w, r, user)
+	}
+}
+
+func (s *Server) requireScope(requiredScope string, next adminHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := extractSessionToken(r)
+		if tok == "" {
+			writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: "authentication required"})
+			return
+		}
+		if service.IsAPITokenFormat(tok) {
+			apiTok, err := s.apiTokenSvc.Verify(tok, s.clientIP(r))
+			if err != nil {
+				writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: err.Error()})
+				return
+			}
+			if !service.ScopeSatisfies(apiTok.Scope, requiredScope) {
+				writeJSON(w, http.StatusForbidden, proto.APIEnvelope[any]{
+					Msg: fmt.Sprintf("API token scope %q does not satisfy required scope %q", apiTok.Scope, requiredScope),
+				})
+				return
+			}
+			next(w, r, &model.User{Username: "token:" + apiTok.Name})
 			return
 		}
 		user, err := s.authSvc.VerifySession(tok)
@@ -1384,10 +1475,11 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, subID
 		}
 	}
 
+	subLang := detectSubscriptionLang(r)
 	switch format {
 	case "html":
-		info := sub.BuildSubscriptionInfo(bundle, origin, subPath, r.URL.RawQuery)
-		htmlBytes, err := sub.RenderSubscriptionHTML(info)
+		info := sub.BuildSubscriptionInfoWithLang(bundle, origin, subPath, r.URL.RawQuery, subLang)
+		htmlBytes, err := sub.RenderSubscriptionHTMLWithLang(info, subLang)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -1399,7 +1491,7 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, subID
 		}
 		_, _ = w.Write(htmlBytes)
 	case "info":
-		info := sub.BuildSubscriptionInfo(bundle, origin, subPath, r.URL.RawQuery)
+		info := sub.BuildSubscriptionInfoWithLang(bundle, origin, subPath, r.URL.RawQuery, subLang)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusOK)
@@ -1454,6 +1546,23 @@ func (s *Server) subscriptionOrigin(r *http.Request, secCfg service.SecuritySett
 		return fmt.Sprintf("%s://%s", scheme, r.Host)
 	}
 	return ""
+}
+
+func detectSubscriptionLang(r *http.Request) string {
+	if r == nil {
+		return "zh"
+	}
+	if qLang := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang"))); qLang != "" {
+		if strings.HasPrefix(qLang, "en") {
+			return "en"
+		}
+		return "zh"
+	}
+	accept := strings.ToLower(r.Header.Get("Accept-Language"))
+	if accept != "" && !strings.Contains(accept, "zh") && strings.Contains(accept, "en") {
+		return "en"
+	}
+	return "zh"
 }
 
 func subscriptionFormat(r *http.Request) string {

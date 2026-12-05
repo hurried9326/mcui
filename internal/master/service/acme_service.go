@@ -123,13 +123,13 @@ func certificateView(row model.ManagedCertificate) ManagedCertificateView {
 }
 
 func (s *ACMEService) Create(ctx context.Context, req CreateManagedCertificateRequest) (ManagedCertificateView, error) {
-	domains, err := normalizeCertificateDomains(req.Domains)
-	if err != nil {
-		return ManagedCertificateView{}, err
-	}
 	challenge := strings.ToLower(strings.TrimSpace(req.Challenge))
 	if challenge != "dns-01" && challenge != "http-01" {
 		return ManagedCertificateView{}, errors.New("challenge must be dns-01 or http-01")
+	}
+	domains, _, err := normalizeCertificateIdentifiers(req.Domains, challenge)
+	if err != nil {
+		return ManagedCertificateView{}, err
 	}
 	if challenge == "http-01" {
 		for _, name := range domains {
@@ -274,7 +274,19 @@ func (s *ACMEService) obtainAndStore(ctx context.Context, row *model.ManagedCert
 	if err := json.Unmarshal([]byte(row.Domains), &domains); err != nil {
 		return err
 	}
-	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domains...))
+	authzIDs := make([]acme.AuthzID, 0, len(domains))
+	var dnsNames []string
+	var ipAddrs []net.IP
+	for _, d := range domains {
+		if ip := net.ParseIP(d); ip != nil {
+			authzIDs = append(authzIDs, acme.AuthzID{Type: "ip", Value: ip.String()})
+			ipAddrs = append(ipAddrs, ip)
+		} else {
+			authzIDs = append(authzIDs, acme.AuthzID{Type: "dns", Value: d})
+			dnsNames = append(dnsNames, d)
+		}
+	}
+	order, err := client.AuthorizeOrder(ctx, authzIDs)
 	if err != nil {
 		return fmt.Errorf("create ACME order: %w", err)
 	}
@@ -326,7 +338,14 @@ func (s *ACMEService) obtainAndStore(ctx context.Context, row *model.ManagedCert
 	if err != nil {
 		return err
 	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: strings.TrimPrefix(domains[0], "*.")}, DNSNames: domains}, key)
+	csrTpl := &x509.CertificateRequest{
+		DNSNames:    dnsNames,
+		IPAddresses: ipAddrs,
+	}
+	if len(dnsNames) > 0 {
+		csrTpl.Subject = pkix.Name{CommonName: strings.TrimPrefix(dnsNames[0], "*.")}
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, csrTpl, key)
 	if err != nil {
 		return err
 	}
@@ -534,7 +553,17 @@ func (s *ACMEService) RenewDue(ctx context.Context) {
 		return
 	}
 	for i := range rows {
-		if rows[i].NotAfter > time.Now().Add(30*24*time.Hour).UnixMilli() {
+		var ids []string
+		_ = json.Unmarshal([]byte(rows[i].Domains), &ids)
+		isIPCert := identifiersContainIP(ids)
+		renewWindow := 30 * 24 * time.Hour
+		alertWindow := 7 * 24 * time.Hour
+		if isIPCert {
+			// Short-lived IP certificates (~6 days) renew within 48h of expiry.
+			renewWindow = 48 * time.Hour
+			alertWindow = 24 * time.Hour
+		}
+		if rows[i].NotAfter > time.Now().Add(renewWindow).UnixMilli() {
 			continue
 		}
 		renewCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
@@ -552,13 +581,72 @@ func (s *ACMEService) RenewDue(ctx context.Context) {
 					fmt.Sprintf("证书 %s 自动续期失败: %v", rows[i].ID, err),
 				)
 			}
-		} else if renewed.NotAfter > 0 && renewed.NotAfter <= time.Now().Add(7*24*time.Hour).UnixMilli() && s.eventHook != nil {
+		} else if renewed.NotAfter > 0 && renewed.NotAfter <= time.Now().Add(alertWindow).UnixMilli() && s.eventHook != nil {
 			s.eventHook("cert_expiry",
 				fmt.Sprintf("ACME 证书临期提醒 (%s)", domainLabel),
-				fmt.Sprintf("证书 %s 将于 7 天内过期，请检查节点下发状态。", rows[i].ID),
+				fmt.Sprintf("证书 %s 即将过期，请检查自动续期与节点下发状态。", rows[i].ID),
 			)
 		}
 	}
+}
+
+func identifiersContainIP(items []string) bool {
+	for _, s := range items {
+		if net.ParseIP(strings.Trim(strings.TrimSpace(s), "[]")) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isPublicACMEIP(ip net.IP) bool {
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	return true
+}
+
+func normalizeCertificateIdentifiers(raw []string, challenge string) ([]string, bool, error) {
+	if challenge != "http-01" {
+		domains, err := normalizeCertificateDomains(raw)
+		return domains, false, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	hasIP := false
+	for _, input := range raw {
+		trimmed := strings.TrimSpace(input)
+		if trimmed == "" {
+			return nil, false, fmt.Errorf("invalid certificate identifier %q", input)
+		}
+		bareIP := strings.Trim(trimmed, "[]")
+		if ip := net.ParseIP(bareIP); ip != nil {
+			if !isPublicACMEIP(ip) {
+				return nil, false, fmt.Errorf("IP certificate requires a public unicast IP address: %q", input)
+			}
+			canon := ip.String()
+			hasIP = true
+			if !seen[canon] {
+				seen[canon] = true
+				out = append(out, canon)
+			}
+			continue
+		}
+		single, err := normalizeCertificateDomains([]string{trimmed})
+		if err != nil {
+			return nil, false, err
+		}
+		for _, d := range single {
+			if !seen[d] {
+				seen[d] = true
+				out = append(out, d)
+			}
+		}
+	}
+	if len(out) == 0 || len(out) > 100 {
+		return nil, false, errors.New("provide between 1 and 100 certificate domains or public IPs")
+	}
+	return out, hasIP, nil
 }
 
 func normalizeCertificateDomains(raw []string) ([]string, error) {
