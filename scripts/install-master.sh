@@ -255,7 +255,7 @@ setup_caddy_proxy() {
   if [[ -f $CADDYFILE ]]; then
     caddyfile_backup=$(mktemp)
     cp -p "$CADDYFILE" "$caddyfile_backup"
-    if ! grep -Eq '^[[:space:]]*import[[:space:]]+(/etc/caddy/)?conf\.d/\*(\.caddy)?([[:space:]]|$)' "$CADDYFILE"; then
+    if ! grep -Eq "^[[:space:]]*import[[:space:]]+[\"']?(${CADDY_CONF_DIR}/|/etc/caddy/conf\\.d/|conf\\.d/)\\*(\\.caddy)?[\"']?([[:space:]]|#|\$)" "$CADDYFILE"; then
       printf '\nimport %s/*.caddy\n' "$CADDY_CONF_DIR" >> "$CADDYFILE"
     fi
   else
