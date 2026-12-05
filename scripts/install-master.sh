@@ -7,6 +7,11 @@ BASE=/opt/mcui
 CONFIG=/etc/mcui
 DATA=/var/lib/mcui
 ACME=/var/lib/mcui-acme
+CADDY_DIR=/etc/caddy
+CADDYFILE=/etc/caddy/Caddyfile
+CADDY_CONF_DIR=/etc/caddy/conf.d
+CADDY_SITE=/etc/caddy/conf.d/mcui.caddy
+CADDY_DOMAIN_FILE=$CONFIG/caddy-domain
 
 if [[ -t 1 ]]; then
   RED=$'\033[0;31m'
@@ -63,6 +68,253 @@ port_in_use() {
     return
   fi
   return 1
+}
+
+port_owned_by_caddy() {
+  local port=$1 out
+  if command -v ss >/dev/null 2>&1; then
+    out=$(ss -H -ltnp "sport = :$port" 2>/dev/null) || return 1
+    [[ -n $out ]] || return 1
+    grep -q '"caddy"' <<<"$out" && ! grep -vq '"caddy"' <<<"$out"
+    return
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    out=$(netstat -lntp 2>/dev/null | awk -v p=":$port$" '$4 ~ p') || return 1
+    [[ -n $out ]] || return 1
+    grep -q '/caddy' <<<"$out" && ! grep -vq '/caddy' <<<"$out"
+    return
+  fi
+  return 1
+}
+
+validate_domain() {
+  local host=$1
+  [[ -n $host && $host =~ ^[A-Za-z0-9.-]+$ && $host == *.* && $host != .* && $host != *. && $host != *..* ]]
+}
+
+check_caddy_ports() {
+  local port
+  for port in 80 443; do
+    if port_in_use "$port" && ! port_owned_by_caddy "$port"; then
+      fail "端口 $port 已被其他程序占用，Caddy 自动反向代理需要占用 80 和 443 端口"
+    fi
+  done
+}
+
+caddy_domain_exists() {
+  local host=$1 adapted
+  [[ -f $CADDYFILE ]] || return 1
+
+  if command -v caddy >/dev/null 2>&1; then
+    if adapted=$(caddy adapt --config "$CADDYFILE" --adapter caddyfile 2>/dev/null); then
+      if jq -e --arg host "$host" '[.. | objects | .host? // empty | .[]?] | index($host) != null' <<<"$adapted" >/dev/null 2>&1; then
+        return 0
+      fi
+      return 1
+    fi
+  fi
+
+  local file files=("$CADDYFILE")
+  shopt -s nullglob
+  for file in "$CADDY_CONF_DIR"/*.caddy; do
+    files+=("$file")
+  done
+  shopt -u nullglob
+
+  awk -v target="$host" '
+    {
+      sub(/#.*$/, "")
+      if ($0 ~ /\{/) {
+        sub(/\{.*/, "")
+        n = split($0, parts, /[[:space:],]+/)
+        for (i = 1; i <= n; i++) {
+          h = parts[i]
+          sub(/^https?:\/\//, "", h)
+          sub(/:(80|443)$/, "", h)
+          if (h == target) {
+            found = 1
+            exit 0
+          }
+        }
+      }
+    }
+    END { exit !found }
+  ' "${files[@]}"
+}
+
+ensure_caddy_service() {
+  if systemctl list-unit-files caddy.service 2>/dev/null | grep -q '^caddy\.service'; then
+    return 0
+  fi
+  if [[ -f /etc/systemd/system/caddy.service || -f /lib/systemd/system/caddy.service || -f /usr/lib/systemd/system/caddy.service ]]; then
+    systemctl daemon-reload
+    return 0
+  fi
+
+  local caddy_bin
+  caddy_bin=$(command -v caddy) || fail '未找到 caddy 可执行文件'
+  getent group caddy >/dev/null 2>&1 || groupadd --system caddy
+  id caddy >/dev/null 2>&1 || useradd --system --gid caddy --create-home --home-dir /var/lib/caddy --shell /usr/sbin/nologin --comment 'Caddy web server' caddy
+
+  cat > /etc/systemd/system/caddy.service <<EOF
+[Unit]
+Description=Caddy
+Documentation=https://caddyserver.com/docs/
+After=network.target network-online.target
+Requires=network-online.target
+
+[Service]
+Type=notify
+User=caddy
+Group=caddy
+ExecStart=$caddy_bin run --environ --config $CADDYFILE
+ExecReload=$caddy_bin reload --config $CADDYFILE --force
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+PrivateTmp=true
+ProtectSystem=full
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 644 /etc/systemd/system/caddy.service
+  systemctl daemon-reload
+  ok '已创建 caddy.service 系统服务单元'
+}
+
+install_caddy() {
+  if command -v caddy >/dev/null 2>&1; then
+    local caddy_ver
+    caddy_ver=$(caddy version 2>/dev/null | awk 'NR==1 {print $1}') || caddy_ver=''
+    ok "检测到本地已安装 Caddy${caddy_ver:+ ($caddy_ver)}，将复用现有实例"
+    ensure_caddy_service
+    return
+  fi
+
+  info '正在安装 Caddy...'
+  if command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https gnupg >/dev/null 2>&1 || true
+    install -d -m 755 /usr/share/keyrings /etc/apt/sources.list.d
+    if curl -1fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg \
+      && curl -1fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list; then
+      chmod 644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy
+    else
+      warn '配置 Caddy 官方 apt 源失败，尝试使用系统软件源安装...'
+      rm -f /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq caddy
+    fi
+  elif command -v dnf >/dev/null 2>&1; then
+    if dnf install -y -q 'dnf-command(copr)' >/dev/null 2>&1 && dnf copr enable -y @caddy/caddy >/dev/null 2>&1; then
+      dnf install -y -q caddy
+    else
+      dnf install -y -q caddy
+    fi
+  elif command -v yum >/dev/null 2>&1; then
+    if yum install -y -q yum-plugin-copr >/dev/null 2>&1 && yum copr enable -y @caddy/caddy >/dev/null 2>&1; then
+      yum install -y -q caddy
+    else
+      yum install -y -q caddy
+    fi
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm caddy
+  else
+    fail '当前包管理器暂不支持自动安装 Caddy，请先手动安装 Caddy 后重试'
+  fi
+
+  command -v caddy >/dev/null 2>&1 || fail 'Caddy 安装失败，请手动安装后重试'
+  ensure_caddy_service
+  ok 'Caddy 安装完成'
+}
+
+write_caddy_site() {
+  local host=$1 port=$2 target=$3
+  cat > "$target" <<EOF
+$host {
+	reverse_proxy 127.0.0.1:$port
+}
+EOF
+  chmod 644 "$target"
+}
+
+setup_caddy_proxy() {
+  local host=$1 port=$2
+  check_caddy_ports
+  [[ ! -e $CADDY_SITE ]] || fail "检测到已存在 $CADDY_SITE，请先备份并清理后再运行安装"
+
+  install_caddy
+
+  if caddy_domain_exists "$host"; then
+    fail "现有 Caddy 配置中已存在域名 $host，请先处理冲突站点或更换域名"
+  fi
+
+  local created_caddyfile=0 caddyfile_backup='' validate_out=''
+  install -d -m 755 "$CADDY_DIR" "$CADDY_CONF_DIR"
+
+  if [[ -f $CADDYFILE ]]; then
+    caddyfile_backup=$(mktemp)
+    cp -p "$CADDYFILE" "$caddyfile_backup"
+    if ! grep -Eq '^[[:space:]]*import[[:space:]]+(/etc/caddy/)?conf\.d/\*(\.caddy)?([[:space:]]|$)' "$CADDYFILE"; then
+      printf '\nimport %s/*.caddy\n' "$CADDY_CONF_DIR" >> "$CADDYFILE"
+    fi
+  else
+    created_caddyfile=1
+    printf 'import %s/*.caddy\n' "$CADDY_CONF_DIR" > "$CADDYFILE"
+    chmod 644 "$CADDYFILE"
+  fi
+
+  write_caddy_site "$host" "$port" "$CADDY_SITE"
+
+  rollback_caddy() {
+    rm -f "$CADDY_SITE"
+    if ((created_caddyfile == 1)); then
+      rm -f "$CADDYFILE"
+    elif [[ -n $caddyfile_backup && -f $caddyfile_backup ]]; then
+      cp -p "$caddyfile_backup" "$CADDYFILE"
+    fi
+    rm -f "${caddyfile_backup:-}"
+  }
+
+  if ! validate_out=$(caddy validate --config "$CADDYFILE" --adapter caddyfile 2>&1); then
+    printf '%s\n' "$validate_out" >&2
+    rollback_caddy
+    fail 'Caddy 配置校验失败，已自动回滚修改'
+  fi
+
+  if systemctl is-active --quiet caddy; then
+    if ! systemctl reload caddy >/dev/null 2>&1 && ! systemctl restart caddy >/dev/null 2>&1; then
+      journalctl -u caddy -n 30 --no-pager >&2 || true
+      rollback_caddy
+      systemctl reload caddy >/dev/null 2>&1 || true
+      fail '重载 Caddy 服务失败，已自动回滚修改'
+    fi
+  else
+    if ! systemctl enable --now caddy >/dev/null 2>&1; then
+      journalctl -u caddy -n 30 --no-pager >&2 || true
+      rollback_caddy
+      fail '启动 Caddy 服务失败，已自动回滚修改'
+    fi
+  fi
+
+  rm -f "${caddyfile_backup:-}"
+  printf '%s\n' "$host" > "$CADDY_DOMAIN_FILE"
+  chmod 644 "$CADDY_DOMAIN_FILE"
+  ok "Caddy 反向代理配置完成 ($host -> 127.0.0.1:$port)"
+}
+
+wait_caddy_https() {
+  local host=$1 i
+  info "正在等待 Caddy 为 $host 签发 HTTPS 证书..."
+  for ((i=0; i<15; i++)); do
+    if curl --noproxy '*' -fsS --max-time 3 "https://$host/" -o /dev/null 2>/dev/null; then
+      ok "Caddy HTTPS 已就绪 (https://$host)"
+      return 0
+    fi
+    sleep 2
+  done
+  warn "在 30 秒内未探测到 https://$host/ 就绪（可能是 DNS 尚未生效或证书仍在签发），将继续尝试后续步骤"
+  return 0
 }
 
 acme_listen_flag() {
@@ -339,6 +591,7 @@ install_master() {
   printf '  %b2.%b 公网 IP 自动签发 %b(Let'\''s Encrypt 短期证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
   printf '  %b3.%b 使用已有证书文件\n' "$GREEN" "$PLAIN"
   printf '  %b4.%b 反向代理模式 %b(仅监听 127.0.0.1)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+  printf '  %b5.%b 自动 Caddy 反向代理 %b(复用或新装 Caddy 并自动管理证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
   ask '请选择证书方式 [默认 1]: ' 1
   mode=$REPLY
 
@@ -349,7 +602,7 @@ install_master() {
     1)
       ask '面板域名: ' ''
       host=$REPLY
-      [[ -n $host && $host =~ ^[A-Za-z0-9.-]+$ ]] || fail '域名格式无效'
+      validate_domain "$host" || fail '域名格式无效'
       printf '\n%b验证方式：%b\n' "$BOLD" "$PLAIN"
       printf '  %b1.%b HTTP-01 %b(需要公网 80 端口空闲)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
       printf '  %b2.%b Cloudflare DNS-01 %b(需要 Cloudflare API Token)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
@@ -381,6 +634,15 @@ install_master() {
       addr="127.0.0.1:$port"
       host=127.0.0.1
       cert_desc='反向代理模式 (本地 HTTP)'
+      ;;
+    5)
+      [[ $port != 80 && $port != 443 ]] || fail 'Caddy 反向代理模式需占用 80 和 443 端口，请为面板内部服务选择其他端口（如默认 2053）'
+      ask '面板域名: ' ''
+      host=$REPLY
+      validate_domain "$host" || fail '域名格式无效'
+      check_caddy_ports
+      addr="127.0.0.1:$port"
+      cert_desc="Caddy 自动反代 ($host, 自动申请并续期证书)"
       ;;
     *)
       fail '无效的证书方式'
@@ -421,7 +683,7 @@ install_master() {
   install -m 755 "$dir/mcui-agent-linux-amd64" "$dir/mcui-agent-linux-arm64" "$BASE/bin/"
   ok '程序文件部署完成'
 
-  step '4/6' '配置 TLS 证书'
+  step '4/6' '配置 TLS 证书与反向代理'
   case $mode in
     1) issue_cert domain "$host" "$validation" ;;
     2) issue_cert ip "$host" http ;;
@@ -432,8 +694,9 @@ install_master() {
       ok '已有证书已复制到配置目录'
       ;;
     4) ok '反向代理模式，跳过本地证书配置' ;;
+    5) setup_caddy_proxy "$host" "$port" ;;
   esac
-  [[ $mode == 4 ]] || tls_args="-tls-cert $CONFIG/tls/fullchain.pem -tls-key $CONFIG/tls/privkey.pem"
+  [[ $mode == 4 || $mode == 5 ]] || tls_args="-tls-cert $CONFIG/tls/fullchain.pem -tls-key $CONFIG/tls/privkey.pem"
 
   step '5/6' '启动并验证 MCUI 主控服务'
   # Credentials are passed only for initial database creation and removed after startup.
@@ -454,12 +717,15 @@ install_master() {
 
   if [[ $mode == 4 ]]; then
     url="http://127.0.0.1:$port"
+  elif [[ $mode == 5 ]]; then
+    url="https://$host"
   else
     [[ $host != *:* ]] || host="[$host]"
     url="https://$host:$port"
   fi
 
   if [[ $install_local =~ ^[Yy]([Ee][Ss])?$ ]]; then
+    [[ $mode != 5 ]] || wait_caddy_https "$host"
     install_agent "$url" "$user" "$pass"
   fi
 
@@ -467,6 +733,22 @@ install_master() {
 }
 
 show_cert_status() {
+  if [[ -f $CADDY_DOMAIN_FILE ]]; then
+    local domain caddy_state
+    domain=$(cat "$CADDY_DOMAIN_FILE")
+    if systemctl is-active --quiet caddy; then
+      caddy_state="${GREEN}运行中${PLAIN}"
+    else
+      caddy_state="${RED}已停止${PLAIN}"
+    fi
+    hr
+    printf '  %b管理方式：%b Caddy 自动反代与自动续期\n' "$BOLD" "$PLAIN"
+    printf '  %b绑定域名：%b %s\n' "$BOLD" "$PLAIN" "$domain"
+    printf '  %b反代配置：%b %s\n' "$BOLD" "$PLAIN" "$CADDY_SITE"
+    printf '  %bCaddy 状态：%b %b\n' "$BOLD" "$PLAIN" "$caddy_state"
+    hr
+    return
+  fi
   if [[ ! -f $CONFIG/tls/fullchain.pem ]]; then
     info '当前为反向代理模式，未配置本地 TLS 证书'
     return
@@ -488,6 +770,10 @@ show_cert_status() {
 }
 
 renew_cert() {
+  if [[ -f $CADDY_DOMAIN_FILE ]]; then
+    info '当前使用 Caddy 自动管理并续期 HTTPS 证书，无需手动执行续期；如需排查请查看：journalctl -u caddy'
+    return
+  fi
   [[ -f $CONFIG/acme-domain ]] || fail '当前证书由用户手动维护或使用反向代理，无法通过 acme.sh 续期'
   local domain
   domain=$(cat "$CONFIG/acme-domain")
@@ -519,23 +805,58 @@ upgrade() {
 }
 
 change_port() {
-  local raw_port port old
+  local raw_port port old old_caddy=''
   ask '请输入新面板端口 (1-65535): ' ''
   raw_port=$REPLY
   port=$(normalize_port "$raw_port") || fail "无效的端口：$raw_port"
   port_in_use "$port" && fail "端口 $port 已被占用"
+  if [[ -f $CADDY_DOMAIN_FILE ]] && [[ $port == 80 || $port == 443 ]]; then
+    fail 'Caddy 反向代理模式需占用 80 和 443 端口，请为面板内部服务选择其他端口'
+  fi
   old=$(cat "$CONFIG/master.env")
   sed -i -E "s/^(MCUI_ADDR=.*:)[0-9]+$/\1$port/" "$CONFIG/master.env"
+
+  if [[ -f $CADDY_DOMAIN_FILE && -f $CADDY_SITE ]]; then
+    local domain
+    domain=$(cat "$CADDY_DOMAIN_FILE")
+    old_caddy=$(cat "$CADDY_SITE")
+    write_caddy_site "$domain" "$port" "$CADDY_SITE"
+    if ! caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1; then
+      printf '%s\n' "$old" > "$CONFIG/master.env"
+      printf '%s\n' "$old_caddy" > "$CADDY_SITE"
+      chmod 644 "$CADDY_SITE"
+      fail 'Caddy 配置校验失败，已自动恢复原配置'
+    fi
+  fi
+
   if ! systemctl restart mcui-master || ! check_service; then
     printf '%s\n' "$old" > "$CONFIG/master.env"
+    if [[ -n $old_caddy ]]; then
+      printf '%s\n' "$old_caddy" > "$CADDY_SITE"
+      chmod 644 "$CADDY_SITE"
+    fi
     systemctl restart mcui-master || true
     fail '端口更改失败，已自动恢复原配置'
   fi
+
+  if [[ -f $CADDY_DOMAIN_FILE && -f $CADDY_SITE ]]; then
+    if ! systemctl reload caddy >/dev/null 2>&1 && ! systemctl restart caddy >/dev/null 2>&1; then
+      printf '%s\n' "$old" > "$CONFIG/master.env"
+      printf '%s\n' "$old_caddy" > "$CADDY_SITE"
+      chmod 644 "$CADDY_SITE"
+      systemctl restart mcui-master || true
+      systemctl reload caddy >/dev/null 2>&1 || true
+      fail 'Caddy 重载失败，已自动恢复原配置'
+    fi
+    ok "面板内部端口已修改为 $port，并已同步更新 Caddy 反向代理配置"
+    return
+  fi
+
   ok "端口已修改为 $port，请同步更新防火墙、反向代理与 Agent 连接地址"
 }
 
 show_status_bar() {
-  local state_text addr tls_text end_date
+  local state_text addr tls_text end_date caddy_domain caddy_state
   if systemctl is-active --quiet mcui-master; then
     state_text="${GREEN}运行中${PLAIN}"
   else
@@ -549,6 +870,14 @@ show_status_bar() {
     else
       tls_text="自定义证书 · 到期: ${end_date:-未知}"
     fi
+  elif [[ -f $CADDY_DOMAIN_FILE ]]; then
+    caddy_domain=$(cat "$CADDY_DOMAIN_FILE")
+    if systemctl is-active --quiet caddy; then
+      caddy_state='Caddy 运行中'
+    else
+      caddy_state='Caddy 未运行'
+    fi
+    tls_text="Caddy 自动反代 ($caddy_domain · $caddy_state)"
   else
     tls_text='反向代理模式 (本地 HTTP)'
   fi

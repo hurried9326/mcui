@@ -227,9 +227,11 @@ Xray 删除出站时检查引用，改名时提示影响并更新已有联动字
 
 向导可设置面板端口和管理员凭据，账号与密码支持字母、数字和 `_ . @ -`，留空时随机生成。首次凭据显示在安装输出中。脚本创建 `mcui-master.service`，程序位于 `/opt/mcui`，配置位于 `/etc/mcui`，数据库位于 `/var/lib/mcui`。HTTPS 使用域名或公网 IP 自动签发时，独立的 acme.sh 数据存于 `/var/lib/mcui-acme`，由 `mcui-acme-renew.timer` 定期检查续期。续期成功后重启主控加载证书。Cloudflare Token 由 acme.sh 保存，备份时应保护该目录。
 
-HTTP-01 使用公网 80 端口验证，要求本机 80 端口空闲。DNS-01 可使用 Cloudflare，导入已有证书时脚本复制证书文件，后续更新需同步替换 `/etc/mcui/tls` 中的文件并重启主控。选择反向代理时主控仅监听回环地址，代理需支持 WebSocket。
+HTTP-01 使用公网 80 端口验证，要求本机 80 端口空闲。DNS-01 可使用 Cloudflare，导入已有证书时脚本复制证书文件，后续更新需同步替换 `/etc/mcui/tls` 中的文件并重启主控。选择手动反向代理时主控仅监听回环地址，代理需支持 WebSocket。
 
-选择本机 Agent 时，脚本通过安装时的面板地址注册并安装，要求该地址从服务器本机也可访问。检测到已有 Agent 会保留配置。通过 `mcui` 菜单可查看服务和证书、重启、升级及更改端口。升级前将数据库备份到 `/var/lib/mcui/mcui.db.backup`。更改端口后需要同步修改现有反向代理及 Agent 的连接地址。初次安装完成后还可从面板安装代理内核。
+选择 **自动 Caddy 反向代理** 时，主控内部监听 `127.0.0.1:<面板端口>`（不可设为 `80` 或 `443`），由 Caddy 对外提供标准 HTTPS（`443`）并自动申请与续期证书（无需额外定时器）。脚本会先检查 80/443 端口是否被非 Caddy 进程占用；若本机已安装 Caddy 则直接复用，否则通过系统包管理器（`apt`/`dnf`/`yum`/`pacman`）自动安装。站点配置以独立片段写入 `/etc/caddy/conf.d/mcui.caddy`（若 `/etc/caddy/Caddyfile` 尚未导入 `conf.d/*.caddy` 则自动追加导入指令并备份原文件），写入前会检查域名冲突并通过 `caddy validate` 校验，校验或重载失败时自动回滚，并在 `/etc/mcui/caddy-domain` 记录绑定域名。
+
+选择本机 Agent 时，脚本通过安装时的面板地址注册并安装（Caddy 模式下会短暂等待 HTTPS 证书就绪后通过 `https://<域名>` 注册），要求该地址从服务器本机也可访问。检测到已有 Agent 会保留配置。通过 `mcui` 菜单可查看服务和证书（含 Caddy 反代状态）、重启、升级及更改端口。升级前将数据库备份到 `/var/lib/mcui/mcui.db.backup`。Caddy 模式下通过 `mcui port` 修改面板内部端口会自动同步更新 `/etc/caddy/conf.d/mcui.caddy` 并重载 Caddy；手动反向代理模式下更改端口后需要同步修改现有反向代理及 Agent 的连接地址。初次安装完成后还可从面板安装代理内核。
 
 ## Agent 部署与命令行参数
 

@@ -38,7 +38,10 @@ curl -fsSL https://raw.githubusercontent.com/hurried9326/mcui/master/scripts/ins
 bash /tmp/mcui-install.sh install
 ```
 
-向导支持自定义端口、自动签发域名或公网 IP 证书、使用已有证书或反向代理，并可选择安装本机 Agent。自动签发证书使用独立的 acme.sh 和 systemd 定时器续期。HTTP-01 要求公网 80 端口可达且本机 80 端口空闲，Cloudflare DNS-01 需要有 Zone Read 和 DNS Edit 权限的 API Token。IP 证书有效期约六天，请保持自动续期可用。面板端口需要在防火墙及云服务商安全组中放行。
+向导支持自定义端口、自动签发域名或公网 IP 证书、使用已有证书、手动反向代理以及 **自动 Caddy 反向代理**，并可选择安装本机 Agent：
+
+- **自动 Caddy 反向代理**：检测本机是否已有 Caddy，已有则复用现有实例并通过 `/etc/caddy/conf.d/mcui.caddy` 独立片段接入（写入前检测域名冲突与配置合法性，不覆盖既有站点配置），未安装则通过系统包管理器自动安装并托管 `caddy.service`，同时自动申请并持续续期 Let's Encrypt HTTPS 证书；要求公网 80 和 443 端口未被其他程序占用。
+- **acme.sh 自动签发**：使用独立的 `acme.sh` 和 `systemd` 定时器续期。HTTP-01 要求公网 80 端口可达且本机 80 端口空闲，Cloudflare DNS-01 需要有 Zone Read 和 DNS Edit 权限的 API Token。IP 证书有效期约六天，请保持自动续期可用。面板端口需要在防火墙及云服务商安全组中放行。
 
 安装完成后运行 `mcui` 管理服务、升级、修改端口及检查证书。安装目录、维护方式和限制见 [技术参考文档](docs/technical-reference.md#主控一键安装)。
 
