@@ -175,3 +175,44 @@ type APIEnvelope[T any] struct {
 	Msg     string `json:"msg,omitempty"`
 	Obj     T      `json:"obj,omitempty"`
 }
+
+// RealityProbeRequest instructs an Agent node to perform a real TLS 1.3 handshake probe
+// against a REALITY camouflage target from the node's own network vantage point.
+type RealityProbeRequest struct {
+	Target     string `json:"target"`
+	ServerName string `json:"serverName,omitempty"`
+	TimeoutMs  int    `json:"timeoutMs,omitempty"`
+}
+
+type RealityProbeResponse struct {
+	Target      string `json:"target"`
+	ServerName  string `json:"serverName"`
+	OK          bool   `json:"ok"`
+	LatencyMs   int    `json:"latencyMs"`
+	TLSVersion  string `json:"tlsVersion,omitempty"`
+	ALPN        string `json:"alpn,omitempty"`
+	CertSubject string `json:"certSubject,omitempty"`
+	CertIssuer  string `json:"certIssuer,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// OutboundProbeRequest instructs an Agent node to test connectivity and latency
+// for a specific Xray or sing-box outbound configuration.
+type OutboundProbeRequest struct {
+	CoreType  CoreType        `json:"coreType"`
+	Tag       string          `json:"tag"`
+	Outbound  json.RawMessage `json:"outbound"`
+	Mode      string          `json:"mode,omitempty"`      // "tcp" (default) | "http"
+	TargetURL string          `json:"targetUrl,omitempty"` // default: https://www.gstatic.com/generate_204
+	TimeoutMs int             `json:"timeoutMs,omitempty"`
+}
+
+type OutboundProbeResponse struct {
+	Tag        string `json:"tag"`
+	Mode       string `json:"mode"`
+	OK         bool   `json:"ok"`
+	LatencyMs  int    `json:"latencyMs"`
+	StatusCode int    `json:"statusCode,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Error      string `json:"error,omitempty"`
+}

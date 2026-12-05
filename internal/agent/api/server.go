@@ -64,6 +64,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/cores/logs", s.handleCoreLogs)
 	mux.HandleFunc("POST /v1/agent/update", s.handleSelfUpdate)
 	mux.HandleFunc("PUT /v1/certificates/{id}", s.handleDeployCertificate)
+	mux.HandleFunc("POST /v1/probe/reality", s.handleProbeReality)
+	mux.HandleFunc("POST /v1/probe/outbound", s.handleProbeOutbound)
 	return mux
 }
 

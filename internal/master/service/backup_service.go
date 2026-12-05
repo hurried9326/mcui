@@ -401,6 +401,9 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 		certs          []model.ManagedCertificate
 		trafficStats   []model.TrafficStat
 		uptimeStats    []model.NodeUptimeStat
+		hostRules      []model.InboundHostRule
+		realityWatches []model.RealityWatch
+		apiTokens      []model.APIToken
 	)
 	_ = snapDB.Find(&nodes).Error
 	_ = snapDB.Find(&nodeCores).Error
@@ -413,10 +416,16 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 	_ = snapDB.Find(&certs).Error
 	_ = snapDB.Find(&trafficStats).Error
 	_ = snapDB.Find(&uptimeStats).Error
+	_ = snapDB.Find(&hostRules).Error
+	_ = snapDB.Find(&realityWatches).Error
+	_ = snapDB.Find(&apiTokens).Error
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tables := []any{
 			&model.ClientInbound{},
+			&model.InboundHostRule{},
+			&model.RealityWatch{},
+			&model.APIToken{},
 			&model.NodeCore{},
 			&model.NodeXrayConfig{},
 			&model.NodeSingboxConfig{},
@@ -492,6 +501,15 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 		}
 		if len(uptimeStats) > 0 {
 			_ = tx.CreateInBatches(&uptimeStats, 200).Error
+		}
+		if len(hostRules) > 0 {
+			_ = tx.CreateInBatches(&hostRules, 200).Error
+		}
+		if len(realityWatches) > 0 {
+			_ = tx.CreateInBatches(&realityWatches, 200).Error
+		}
+		if len(apiTokens) > 0 {
+			_ = tx.CreateInBatches(&apiTokens, 200).Error
 		}
 		return nil
 	})

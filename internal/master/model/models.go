@@ -76,6 +76,7 @@ type Inbound struct {
 	Tag             string             `json:"tag" gorm:"uniqueIndex;size:128;not null"`
 	Remark          string             `json:"remark" gorm:"size:128;not null"`
 	Enable          bool               `json:"enable" gorm:"not null"`
+	SortOrder       int                `json:"sortOrder" gorm:"default:0;index"`
 	Listen          string             `json:"listen" gorm:"size:64;default:'0.0.0.0'"`
 	ConnectIPFamily string             `json:"connectIpFamily" gorm:"size:8;not null;default:'ipv4'"`
 	Port            int                `json:"port" gorm:"not null;uniqueIndex:idx_node_port,priority:2"`
@@ -86,9 +87,10 @@ type Inbound struct {
 	Up              int64              `json:"up" gorm:"default:0"`
 	Down            int64              `json:"down" gorm:"default:0"`
 
-	NodeName    string   `json:"nodeName,omitempty" gorm:"-"`
-	ClientCount int      `json:"clientCount" gorm:"-"`
-	CreatedAt   int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
+	NodeName      string   `json:"nodeName,omitempty" gorm:"-"`
+	ClientCount   int      `json:"clientCount" gorm:"-"`
+	HostRuleCount int      `json:"hostRuleCount" gorm:"-"`
+	CreatedAt     int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
 	UpdatedAt   int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 	SyncStatus  string   `json:"syncStatus,omitempty" gorm:"-"`
 	SyncErrors  []string `json:"syncErrors,omitempty" gorm:"-"`
@@ -114,8 +116,9 @@ type Client struct {
 	Enable             bool   `json:"enable" gorm:"not null"`
 	Comment            string `json:"comment" gorm:"size:255"`
 
-	InboundIDs []uint   `json:"inboundIds" gorm:"-"`
-	CreatedAt  int64    `json:"createdAt" gorm:"autoCreateTime:milli"`
+	InboundIDs    []uint          `json:"inboundIds" gorm:"-"`
+	FlowOverrides map[uint]string `json:"flowOverrides,omitempty" gorm:"-"`
+	CreatedAt     int64           `json:"createdAt" gorm:"autoCreateTime:milli"`
 	UpdatedAt  int64    `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 	SyncStatus string   `json:"syncStatus,omitempty" gorm:"-"`
 	SyncErrors []string `json:"syncErrors,omitempty" gorm:"-"`
@@ -218,4 +221,58 @@ type SubAccessLog struct {
 	Format      string `json:"format" gorm:"size:32"`
 	StatusCode  int    `json:"statusCode"`
 	CreatedAt   int64  `json:"createdAt" gorm:"index;autoCreateTime:milli"`
+}
+
+// InboundHostRule defines per-inbound subscription & CDN/relay host override entries.
+// When an inbound has one or more enabled host rules, subscription generation expands
+// those rules (instead of emitting a single default node PublicHost entry).
+type InboundHostRule struct {
+	ID              uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	InboundID       uint   `json:"inboundId" gorm:"index;not null"`
+	Enable          bool   `json:"enable" gorm:"not null;default:true"`
+	SortOrder       int    `json:"sortOrder" gorm:"default:0"`
+	Remark          string `json:"remark" gorm:"size:128"`
+	Address         string `json:"address" gorm:"type:text;not null"` // single host/IP or comma/newline-separated list
+	Port            int    `json:"port" gorm:"default:0"`             // 0 = inherit inbound port
+	Security        string `json:"security" gorm:"size:16"`           // "" | "same" | "tls" | "reality" | "none"
+	SNI             string `json:"sni" gorm:"size:255"`
+	HostHeader      string `json:"hostHeader" gorm:"size:255"`
+	Path            string `json:"path" gorm:"size:255"`
+	ALPN            string `json:"alpn" gorm:"size:128"`
+	Fingerprint     string `json:"fingerprint" gorm:"size:64"`
+	AllowInsecure   string `json:"allowInsecure" gorm:"size:16"`   // "" (inherit) | "true" | "false"
+	ExcludeSubTypes string `json:"excludeSubTypes" gorm:"size:64"` // comma-separated: raw,clash,singbox
+	CreatedAt       int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt       int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+// RealityWatch stores automated REALITY camouflage target probing & failover settings per inbound.
+type RealityWatch struct {
+	ID            uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	InboundID     uint   `json:"inboundId" gorm:"uniqueIndex;not null"`
+	Enabled       bool   `json:"enabled" gorm:"not null;default:false"`
+	AutoSwitch    bool   `json:"autoSwitch" gorm:"not null;default:true"`
+	Spares        string `json:"-" gorm:"type:text"` // JSON []string
+	FailCount     int    `json:"failCount" gorm:"default:0"`
+	LastOK        bool   `json:"lastOk" gorm:"default:false"`
+	LastLatencyMs int    `json:"lastLatencyMs" gorm:"default:0"`
+	LastReason    string `json:"lastReason" gorm:"type:text"`
+	LastCheckedAt int64  `json:"lastCheckedAt" gorm:"default:0"`
+	Events        string `json:"-" gorm:"type:text"` // JSON []RealityWatchEvent
+	UpdatedAt     int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+}
+
+// APIToken stores SHA-256 hashed scoped Bearer API tokens for automation and read-only monitoring.
+type APIToken struct {
+	ID         uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name       string `json:"name" gorm:"size:128;not null"`
+	Prefix     string `json:"prefix" gorm:"size:24;not null"`
+	TokenHash  string `json:"-" gorm:"uniqueIndex;size:64;not null"`
+	Scope      string `json:"scope" gorm:"size:24;not null;default:'readonly'"` // admin | readonly | monitor
+	Enabled    bool   `json:"enabled" gorm:"not null;default:true"`
+	ExpiresAt  int64  `json:"expiresAt" gorm:"default:0"` // unix ms; 0 = never
+	LastUsedAt int64  `json:"lastUsedAt" gorm:"default:0"`
+	LastUsedIP string `json:"lastUsedIp" gorm:"size:64"`
+	CreatedAt  int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt  int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }

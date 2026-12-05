@@ -369,6 +369,23 @@ func appendClashTransportAndSecurity(lines *[]string, sniKey, network, security 
 			if fp := strField(tlsMap, "fingerprint", ""); fp != "" {
 				addKV(1, "client-fingerprint", yamlString(fp))
 			}
+			if tlsInsecure(stream) {
+				addKV(1, "skip-cert-verify", "true")
+			}
+			if list, ok := tlsMap["alpn"].([]any); ok && len(list) > 0 {
+				var alpnVals []string
+				for _, item := range list {
+					if sv, ok := item.(string); ok && strings.TrimSpace(sv) != "" {
+						alpnVals = append(alpnVals, strings.TrimSpace(sv))
+					}
+				}
+				if len(alpnVals) > 0 {
+					*lines = append(*lines, "  alpn:")
+					for _, a := range alpnVals {
+						*lines = append(*lines, "    - "+yamlString(a))
+					}
+				}
+			}
 		}
 	case "reality":
 		if sniKey != "sni" {

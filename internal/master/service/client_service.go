@@ -34,8 +34,9 @@ type ClientInput struct {
 	TrafficReset    string `json:"trafficReset"`
 	TrafficResetDay int    `json:"trafficResetDay"`
 	Enable          *bool  `json:"enable,omitempty"`
-	Comment         string `json:"comment"`
-	InboundIDs      []uint `json:"inboundIds"`
+	Comment         string          `json:"comment"`
+	InboundIDs      []uint          `json:"inboundIds"`
+	FlowOverrides   map[uint]string `json:"flowOverrides,omitempty"`
 }
 
 func validateIdentifier(label, val string) error {
@@ -64,13 +65,23 @@ func (s *ClientService) ListClients() ([]model.Client, error) {
 		return nil, err
 	}
 	byClient := make(map[uint][]uint, len(clients))
+	flowsByClient := make(map[uint]map[uint]string, len(clients))
 	for _, lk := range links {
 		byClient[lk.ClientID] = append(byClient[lk.ClientID], lk.InboundID)
+		if lk.FlowOverride != "" {
+			if flowsByClient[lk.ClientID] == nil {
+				flowsByClient[lk.ClientID] = make(map[uint]string)
+			}
+			flowsByClient[lk.ClientID][lk.InboundID] = lk.FlowOverride
+		}
 	}
 	for i := range clients {
 		clients[i].InboundIDs = byClient[clients[i].ID]
 		if clients[i].InboundIDs == nil {
 			clients[i].InboundIDs = []uint{}
+		}
+		if len(flowsByClient[clients[i].ID]) > 0 {
+			clients[i].FlowOverrides = flowsByClient[clients[i].ID]
 		}
 	}
 	return clients, nil
@@ -81,12 +92,20 @@ func (s *ClientService) GetClient(id uint) (*model.Client, error) {
 	if err := s.db.First(&cl, id).Error; err != nil {
 		return nil, err
 	}
-	var ids []uint
-	_ = s.db.Model(&model.ClientInbound{}).Where("client_id = ?", cl.ID).Order("inbound_id ASC").Pluck("inbound_id", &ids).Error
-	if ids == nil {
-		ids = []uint{}
+	var links []model.ClientInbound
+	_ = s.db.Where("client_id = ?", cl.ID).Order("inbound_id ASC").Find(&links).Error
+	ids := make([]uint, 0, len(links))
+	flows := make(map[uint]string)
+	for _, lk := range links {
+		ids = append(ids, lk.InboundID)
+		if lk.FlowOverride != "" {
+			flows[lk.InboundID] = lk.FlowOverride
+		}
 	}
 	cl.InboundIDs = ids
+	if len(flows) > 0 {
+		cl.FlowOverrides = flows
+	}
 	return &cl, nil
 }
 
@@ -153,7 +172,8 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 			return err
 		}
 		for _, ibID := range inboundIDs {
-			if err := tx.Create(&model.ClientInbound{ClientID: cl.ID, InboundID: ibID}).Error; err != nil {
+			ov := strings.TrimSpace(in.FlowOverrides[ibID])
+			if err := tx.Create(&model.ClientInbound{ClientID: cl.ID, InboundID: ibID, FlowOverride: ov}).Error; err != nil {
 				return err
 			}
 		}
@@ -163,6 +183,17 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 		return nil, err
 	}
 	cl.InboundIDs = inboundIDs
+	if len(in.FlowOverrides) > 0 {
+		cleanFlows := make(map[uint]string)
+		for _, ibID := range inboundIDs {
+			if ov := strings.TrimSpace(in.FlowOverrides[ibID]); ov != "" {
+				cleanFlows[ibID] = ov
+			}
+		}
+		if len(cleanFlows) > 0 {
+			cl.FlowOverrides = cleanFlows
+		}
+	}
 
 	syncResult := reconcileNodes(ctx, s.db, s.reconcile, affectedNodes)
 	cl.SyncStatus = syncResult.SyncStatus
@@ -248,11 +279,30 @@ func (s *ClientService) UpdateClient(ctx context.Context, id uint, in ClientInpu
 			return gorm.ErrRecordNotFound
 		}
 		if in.InboundIDs != nil {
+			var prevLinks []model.ClientInbound
+			_ = tx.Where("client_id = ?", id).Find(&prevLinks).Error
+			prevFlows := make(map[uint]string, len(prevLinks))
+			for _, lk := range prevLinks {
+				prevFlows[lk.InboundID] = lk.FlowOverride
+			}
 			if err := tx.Where("client_id = ?", id).Delete(&model.ClientInbound{}).Error; err != nil {
 				return err
 			}
 			for _, ibID := range nextInboundIDs {
-				if err := tx.Create(&model.ClientInbound{ClientID: id, InboundID: ibID}).Error; err != nil {
+				ov := prevFlows[ibID]
+				if in.FlowOverrides != nil {
+					ov = strings.TrimSpace(in.FlowOverrides[ibID])
+				}
+				if err := tx.Create(&model.ClientInbound{ClientID: id, InboundID: ibID, FlowOverride: ov}).Error; err != nil {
+					return err
+				}
+			}
+		} else if in.FlowOverrides != nil {
+			for ibID, rawOv := range in.FlowOverrides {
+				ov := strings.TrimSpace(rawOv)
+				if err := tx.Model(&model.ClientInbound{}).
+					Where("client_id = ? AND inbound_id = ?", id, ibID).
+					Update("flow_override", ov).Error; err != nil {
 					return err
 				}
 			}
@@ -291,6 +341,13 @@ func validateClientInput(in ClientInput) error {
 	if value := strings.TrimSpace(in.UUID); value != "" {
 		if _, err := uuid.Parse(value); err != nil || len(value) != 36 {
 			return errors.New("uuid must be a valid UUID in canonical format")
+		}
+	}
+	for _, rawOv := range in.FlowOverrides {
+		switch strings.TrimSpace(rawOv) {
+		case "", "none", "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+		default:
+			return fmt.Errorf("unsupported flowOverride %q", rawOv)
 		}
 	}
 	return nil

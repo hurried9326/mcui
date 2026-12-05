@@ -75,11 +75,18 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 	}
 
 	var inbounds []model.Inbound
-	if err := s.db.Where("id IN ? AND enable = ?", ibIDs, true).Order("id ASC").Find(&inbounds).Error; err != nil {
+	if err := s.db.Where("id IN ? AND enable = ?", ibIDs, true).Order("sort_order ASC, id ASC").Find(&inbounds).Error; err != nil {
 		return nil, err
 	}
 	if len(inbounds) == 0 {
 		return bundle, nil
+	}
+
+	var hostRules []model.InboundHostRule
+	_ = s.db.Where("inbound_id IN ? AND enable = ?", ibIDs, true).Order("sort_order ASC, id ASC").Find(&hostRules).Error
+	hostRulesByInbound := make(map[uint][]model.InboundHostRule)
+	for _, hr := range hostRules {
+		hostRulesByInbound[hr.InboundID] = append(hostRulesByInbound[hr.InboundID], hr)
 	}
 
 	var nodes []model.Node
@@ -96,11 +103,92 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		}
 	}
 	usedNames := map[string]bool{"proxy": true, "auto": true, "direct": true}
+	appendEntry := func(node model.Node, ib model.Inbound, host, flow, remark string, exclude map[string]bool) {
+		base := remark
+		for suffix := 0; usedNames[remark] || usedNames[remark+" (ShadowTLS)"]; suffix++ {
+			remark = fmt.Sprintf("%s [%d-%d]", base, ib.ID, suffix)
+		}
+		usedNames[remark] = true
+		usedNames[remark+" (ShadowTLS)"] = true
+
+		uri := ""
+		if !exclude["raw"] {
+			uri = buildShareLink(ib, cl, host, flow, remark)
+		}
+		clashCfg := ""
+		if !exclude["clash"] {
+			clashCfg = buildClashConfig(ib, cl, host, flow, remark)
+		}
+		var sbItems []map[string]any
+		if !exclude["singbox"] {
+			sbItems = buildSingboxOutbounds(ib, cl, host, flow, remark)
+		}
+		if uri != "" {
+			bundle.Links = append(bundle.Links, uri)
+		}
+		if uri != "" || clashCfg != "" {
+			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
+				CoreType:      ib.CoreType,
+				NodeID:        node.ID,
+				NodeName:      node.Name,
+				InboundID:     ib.ID,
+				InboundRemark: remark,
+				Protocol:      ib.Protocol,
+				Port:          ib.Port,
+				Link:          uri,
+				ClashConfig:   clashCfg,
+			})
+		}
+		if len(sbItems) > 0 {
+			bundle.SingboxItems = append(bundle.SingboxItems, sbItems...)
+		}
+	}
+
 	for _, ib := range inbounds {
 		node, ok := nodeMap[ib.NodeID]
 		if !ok {
 			continue
 		}
+		flow := cl.Flow
+		if ov := flowByInbound[ib.ID]; ov == "none" {
+			flow = ""
+		} else if ov != "" {
+			flow = ov
+		}
+
+		rules := hostRulesByInbound[ib.ID]
+		if len(rules) > 0 {
+			for _, rule := range rules {
+				addrs := splitHostRuleAddresses(rule.Address)
+				if len(addrs) == 0 {
+					continue
+				}
+				exclude := parseExcludeSubTypes(rule.ExcludeSubTypes)
+				effIb := applyHostRuleToInbound(ib, rule)
+				for idx, addr := range addrs {
+					effHost := formatURLHost(addr)
+					if effHost == "" {
+						continue
+					}
+					baseRemark := strings.TrimSpace(rule.Remark)
+					if baseRemark == "" {
+						baseRemark = ib.Remark
+					}
+					var remark string
+					if len(addrs) > 1 {
+						remark = fmt.Sprintf("%s #%d-%s", baseRemark, idx+1, cl.Email)
+					} else {
+						remark = fmt.Sprintf("%s-%s", baseRemark, cl.Email)
+					}
+					if len(appendNode) > 0 && appendNode[0] && remarkCounts[ib.Remark] > 1 && strings.TrimSpace(rule.Remark) == "" {
+						remark += " - " + node.Name
+					}
+					appendEntry(node, effIb, effHost, flow, remark, exclude)
+				}
+			}
+			continue
+		}
+
 		family := ib.ConnectIPFamily
 		if family == "" {
 			family = "ipv4"
@@ -109,10 +197,6 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		if host == "" {
 			continue
 		}
-		flow := cl.Flow
-		if ov := flowByInbound[ib.ID]; ov != "" {
-			flow = ov
-		}
 		remark := fmt.Sprintf("%s-%s", ib.Remark, cl.Email)
 		if family == "ipv6" {
 			remark = fmt.Sprintf("[IPv6] %s-%s-%s", node.Name, ib.Remark, cl.Email)
@@ -120,28 +204,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		if len(appendNode) > 0 && appendNode[0] && remarkCounts[ib.Remark] > 1 {
 			remark += " - " + node.Name
 		}
-		base := remark
-		for suffix := 0; usedNames[remark] || usedNames[remark+" (ShadowTLS)"]; suffix++ {
-			remark = fmt.Sprintf("%s [%d-%d]", base, ib.ID, suffix)
-		}
-		usedNames[remark] = true
-		usedNames[remark+" (ShadowTLS)"] = true
-		if uri := buildShareLink(ib, cl, host, flow, remark); uri != "" {
-			clashCfg := buildClashConfig(ib, cl, host, flow, remark)
-			bundle.Links = append(bundle.Links, uri)
-			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
-				CoreType:      ib.CoreType,
-				NodeID:        node.ID,
-				NodeName:      node.Name,
-				InboundID:     ib.ID,
-				InboundRemark: ib.Remark,
-				Protocol:      ib.Protocol,
-				Port:          ib.Port,
-				Link:          uri,
-				ClashConfig:   clashCfg,
-			})
-			bundle.SingboxItems = append(bundle.SingboxItems, buildSingboxOutbounds(ib, cl, host, flow, remark)...)
-		}
+		appendEntry(node, ib, host, flow, remark, nil)
 	}
 
 	joined := strings.Join(bundle.Links, "\n")
@@ -454,6 +517,20 @@ func applyStreamQuery(q url.Values, network, security string, stream map[string]
 			if fp := strField(tlsMap, "fingerprint", ""); fp != "" {
 				q.Set("fp", fp)
 			}
+			if list, ok := tlsMap["alpn"].([]any); ok && len(list) > 0 {
+				var alpnVals []string
+				for _, item := range list {
+					if sv, ok := item.(string); ok && strings.TrimSpace(sv) != "" {
+						alpnVals = append(alpnVals, strings.TrimSpace(sv))
+					}
+				}
+				if len(alpnVals) > 0 {
+					q.Set("alpn", strings.Join(alpnVals, ","))
+				}
+			}
+			if tlsInsecure(stream) {
+				q.Set("allowInsecure", "1")
+			}
 		}
 	case "reality":
 		if rMap, ok := stream["realitySettings"].(map[string]any); ok {
@@ -534,4 +611,143 @@ func shadowtlsMap(settings, stream map[string]any) map[string]any {
 		return stMap
 	}
 	return nil
+}
+
+func splitHostRuleAddresses(raw string) []string {
+	raw = strings.ReplaceAll(raw, ",", "\n")
+	raw = strings.ReplaceAll(raw, ";", "\n")
+	parts := strings.Split(raw, "\n")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func formatURLHost(addr string) string {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return ""
+	}
+	bare := strings.Trim(trimmed, "[]")
+	if ip := net.ParseIP(bare); ip != nil && ip.To4() == nil {
+		return "[" + ip.String() + "]"
+	}
+	return bare
+}
+
+func parseExcludeSubTypes(raw string) map[string]bool {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, p := range strings.Split(raw, ",") {
+		if k := strings.ToLower(strings.TrimSpace(p)); k != "" {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func ensureSubMap(parent map[string]any, key string) map[string]any {
+	if m, ok := parent[key].(map[string]any); ok && m != nil {
+		return m
+	}
+	m := make(map[string]any)
+	parent[key] = m
+	return m
+}
+
+func applyHostRuleToInbound(ib model.Inbound, rule model.InboundHostRule) model.Inbound {
+	eff := ib
+	if rule.Port > 0 {
+		eff.Port = rule.Port
+	}
+	var stream map[string]any
+	if err := json.Unmarshal([]byte(ib.StreamSettings), &stream); err != nil || stream == nil {
+		stream = make(map[string]any)
+	}
+	sec := strings.ToLower(strings.TrimSpace(rule.Security))
+	if sec != "" && sec != "same" {
+		stream["security"] = sec
+	}
+	effSec := strings.ToLower(strField(stream, "security", "none"))
+	effNet := strings.ToLower(strField(stream, "network", "tcp"))
+
+	if sni := strings.TrimSpace(rule.SNI); sni != "" {
+		if effSec == "reality" {
+			rMap := ensureSubMap(stream, "realitySettings")
+			rMap["serverName"] = sni
+			rMap["serverNames"] = []any{sni}
+		} else {
+			tlsMap := ensureSubMap(stream, "tlsSettings")
+			tlsMap["serverName"] = sni
+		}
+	}
+	if fp := strings.TrimSpace(rule.Fingerprint); fp != "" {
+		if effSec == "reality" {
+			rMap := ensureSubMap(stream, "realitySettings")
+			rMap["fingerprint"] = fp
+		} else {
+			tlsMap := ensureSubMap(stream, "tlsSettings")
+			tlsMap["fingerprint"] = fp
+		}
+	}
+	if alpnRaw := strings.TrimSpace(rule.ALPN); alpnRaw != "" {
+		var alpnList []any
+		for _, item := range strings.Split(alpnRaw, ",") {
+			if s := strings.TrimSpace(item); s != "" {
+				alpnList = append(alpnList, s)
+			}
+		}
+		if len(alpnList) > 0 {
+			tlsMap := ensureSubMap(stream, "tlsSettings")
+			tlsMap["alpn"] = alpnList
+		}
+	}
+	if ai := strings.ToLower(strings.TrimSpace(rule.AllowInsecure)); ai == "true" || ai == "false" {
+		tlsMap := ensureSubMap(stream, "tlsSettings")
+		tlsMap["insecure"] = ai == "true"
+		if ai == "false" {
+			delete(tlsMap, "selfSigned")
+			delete(tlsMap, "self_signed")
+		}
+	}
+	if hh := strings.TrimSpace(rule.HostHeader); hh != "" {
+		switch effNet {
+		case "ws":
+			wsMap := ensureSubMap(stream, "wsSettings")
+			wsMap["host"] = hh
+			hdrs := ensureSubMap(wsMap, "headers")
+			hdrs["Host"] = hh
+		case "httpupgrade":
+			huMap := ensureSubMap(stream, "httpupgradeSettings")
+			huMap["host"] = hh
+		case "xhttp":
+			xMap := ensureSubMap(stream, "xhttpSettings")
+			xMap["host"] = hh
+		}
+	}
+	if p := strings.TrimSpace(rule.Path); p != "" {
+		switch effNet {
+		case "ws":
+			wsMap := ensureSubMap(stream, "wsSettings")
+			wsMap["path"] = p
+		case "httpupgrade":
+			huMap := ensureSubMap(stream, "httpupgradeSettings")
+			huMap["path"] = p
+		case "xhttp":
+			xMap := ensureSubMap(stream, "xhttpSettings")
+			xMap["path"] = p
+		case "grpc":
+			gMap := ensureSubMap(stream, "grpcSettings")
+			gMap["serviceName"] = p
+		}
+	}
+	if raw, err := json.Marshal(stream); err == nil {
+		eff.StreamSettings = string(raw)
+	}
+	return eff
 }

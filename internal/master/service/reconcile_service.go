@@ -123,7 +123,9 @@ func (s *ReconcileService) BuildDesiredSpec(nodeID uint, coreType proto.CoreType
 				continue
 			}
 			flow := cl.Flow
-			if lk.FlowOverride != "" {
+			if lk.FlowOverride == "none" {
+				flow = ""
+			} else if lk.FlowOverride != "" {
 				flow = lk.FlowOverride
 			}
 			users = append(users, proto.InboundUserSpec{

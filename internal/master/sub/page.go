@@ -52,6 +52,12 @@ type SubscriptionInfo struct {
 
 // BuildSubscriptionInfo computes display-ready traffic, status, and node metadata for a subscription bundle.
 func BuildSubscriptionInfo(bundle *SubscriptionBundle, originURL, subPath, rawQuery string) SubscriptionInfo {
+	return BuildSubscriptionInfoWithLang(bundle, originURL, subPath, rawQuery, "zh")
+}
+
+// BuildSubscriptionInfoWithLang computes display-ready metadata localized to "zh" or "en".
+func BuildSubscriptionInfoWithLang(bundle *SubscriptionBundle, originURL, subPath, rawQuery, lang string) SubscriptionInfo {
+	isEn := strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en")
 	cl := bundle.Client
 	now := time.Now().UnixMilli()
 
@@ -61,21 +67,40 @@ func BuildSubscriptionInfo(bundle *SubscriptionBundle, originURL, subPath, rawQu
 
 	status := "active"
 	statusText := "正常可用"
+	if isEn {
+		statusText = "Active"
+	}
 	switch {
 	case !cl.Enable:
 		status = "disabled"
-		statusText = "已禁用"
+		if isEn {
+			statusText = "Disabled"
+		} else {
+			statusText = "已禁用"
+		}
 	case cl.ExpiryTime > 0 && now >= cl.ExpiryTime:
 		status = "expired"
-		statusText = "已过期"
+		if isEn {
+			statusText = "Expired"
+		} else {
+			statusText = "已过期"
+		}
 	case cl.TotalBytes > 0 && used >= cl.TotalBytes:
 		status = "exhausted"
-		statusText = "流量已用尽"
+		if isEn {
+			statusText = "Traffic Depleted"
+		} else {
+			statusText = "流量已用尽"
+		}
 	}
 
 	remainingBytes := int64(-1)
 	totalHuman := "无限制"
 	remainingHuman := "无限制"
+	if isEn {
+		totalHuman = "Unlimited"
+		remainingHuman = "Unlimited"
+	}
 	usagePct := 0
 	if cl.TotalBytes > 0 {
 		remainingBytes = max(cl.TotalBytes-used, 0)
@@ -90,6 +115,9 @@ func BuildSubscriptionInfo(bundle *SubscriptionBundle, originURL, subPath, rawQu
 	}
 
 	expiryText := "永不过期"
+	if isEn {
+		expiryText = "Never"
+	}
 	var daysRemaining *int
 	if cl.ExpiryTime > 0 {
 		expiryText = time.UnixMilli(cl.ExpiryTime).UTC().Format("2006-01-02 15:04 UTC")
@@ -100,7 +128,7 @@ func BuildSubscriptionInfo(bundle *SubscriptionBundle, originURL, subPath, rawQu
 		daysRemaining = &days
 	}
 
-	resetPolicyText := formatResetPolicy(cl.TrafficReset, cl.TrafficResetDay)
+	resetPolicyText := formatResetPolicyLang(cl.TrafficReset, cl.TrafficResetDay, isEn)
 
 	cleanSubPath := strings.TrimRight(strings.TrimSpace(subPath), "/")
 	if cleanSubPath == "" {
@@ -121,6 +149,9 @@ func BuildSubscriptionInfo(bundle *SubscriptionBundle, originURL, subPath, rawQu
 
 	nodes := make([]SubscriptionNodeInfo, 0, len(bundle.LinkItems))
 	for _, item := range bundle.LinkItems {
+		if item.Link == "" {
+			continue
+		}
 		nodes = append(nodes, SubscriptionNodeInfo{
 			NodeName:      item.NodeName,
 			InboundRemark: item.InboundRemark,
@@ -196,10 +227,24 @@ func appendQueryParams(baseURL string, params url.Values) string {
 }
 
 func formatResetPolicy(reset string, day int) string {
+	return formatResetPolicyLang(reset, day, false)
+}
+
+func formatResetPolicyLang(reset string, day int, isEn bool) string {
 	switch strings.ToLower(strings.TrimSpace(reset)) {
 	case "daily":
+		if isEn {
+			return "Resets daily"
+		}
 		return "每日自动重置"
 	case "weekly":
+		if isEn {
+			weekdays := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+			if day >= 0 && day < len(weekdays) {
+				return "Resets weekly (" + weekdays[day] + ")"
+			}
+			return "Resets weekly"
+		}
 		weekdays := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 		if day >= 0 && day < len(weekdays) {
 			return "每周自动重置 (" + weekdays[day] + ")"
@@ -209,8 +254,14 @@ func formatResetPolicy(reset string, day int) string {
 		if day <= 0 {
 			day = 1
 		}
+		if isEn {
+			return fmt.Sprintf("Resets monthly (day %d)", day)
+		}
 		return fmt.Sprintf("每月 %d 日自动重置", day)
 	default:
+		if isEn {
+			return "No auto-reset"
+		}
 		return "不自动重置"
 	}
 }
@@ -233,12 +284,12 @@ func formatHumanBytes(b int64) string {
 }
 
 var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
-<html lang="zh-CN">
+<html lang="{{.HTMLLang}}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>{{.Email}} - 订阅详情</title>
+  <title>{{.Email}} - {{.L.TitleSuffix}}</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -502,40 +553,43 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
       <div class="header-row">
         <div>
           <h1 class="title">{{.Email}}</h1>
-          <div class="subtitle">订阅状态与节点概览 · 重置策略：{{.ResetPolicyText}}</div>
+          <div class="subtitle">{{.L.SubtitlePrefix}}{{.ResetPolicyText}}</div>
         </div>
-        <span class="badge badge-{{.Status}}">{{.StatusText}}</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <a class="btn" style="padding:4px 10px;font-size:12px;" href="?html=1&lang={{.ToggleLang}}">{{.ToggleLangLabel}}</a>
+          <span class="badge badge-{{.Status}}">{{.StatusText}}</span>
+        </div>
       </div>
 
       <div class="stats-grid">
         <div class="stat-box">
-          <div class="stat-label">剩余流量</div>
+          <div class="stat-label">{{.L.RemainingTraffic}}</div>
           <div class="stat-value">{{.RemainingHuman}}</div>
-          <div class="stat-sub">总配额：{{.TotalHuman}}</div>
+          <div class="stat-sub">{{.L.TotalQuota}}{{.TotalHuman}}</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">已用流量</div>
+          <div class="stat-label">{{.L.UsedTraffic}}</div>
           <div class="stat-value">{{.UsedHuman}}</div>
           <div class="stat-sub">↑ {{.UploadHuman}} · ↓ {{.DownloadHuman}}</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">到期时间</div>
+          <div class="stat-label">{{.L.ExpiryTime}}</div>
           <div class="stat-value" id="expiry-text">{{.ExpiryText}}</div>
           <div class="stat-sub">
-            {{- if eq .Status "expired"}}已到期{{else if .DaysRemaining}}剩余 {{.DaysRemaining}} 天{{else}}长期有效{{end -}}
+            {{- if eq .Status "expired"}}{{.L.ExpiredLabel}}{{else if .DaysRemaining}}{{.L.DaysLeftPrefix}}{{.DaysRemaining}}{{.L.DaysLeftSuffix}}{{else}}{{.L.LongTermLabel}}{{end -}}
           </div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">可用节点数</div>
+          <div class="stat-label">{{.L.AvailableNodes}}</div>
           <div class="stat-value">{{.NodeCount}}</div>
-          <div class="stat-sub">自动适配 Clash / sing-box / 通用客户端</div>
+          <div class="stat-sub">{{.L.AutoAdaptClients}}</div>
         </div>
       </div>
 
       {{if gt .TotalBytes 0}}
       <div class="progress-wrap">
         <div class="progress-head">
-          <span>流量使用进度</span>
+          <span>{{.L.UsageProgress}}</span>
           <span>{{.UsagePercent}}%</span>
         </div>
         <div class="progress-track">
@@ -546,26 +600,26 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
     </div>
 
     <div class="card">
-      <h2 class="section-title">订阅地址与客户端导入</h2>
+      <h2 class="section-title">{{.L.SubURLSection}}</h2>
       <div class="sub-url-box" id="sub-url-display">{{.SubURL}}</div>
       <div class="btn-row">
-        <button type="button" class="btn btn-primary" data-copy-key="subUrl">复制通用订阅</button>
-        <button type="button" class="btn" data-copy-key="clashUrl">复制 Clash / Mihomo 订阅</button>
-        <button type="button" class="btn" data-copy-key="singboxUrl">复制 sing-box 订阅</button>
-        <button type="button" class="btn" data-copy-key="rawUrl">复制原始节点链接</button>
+        <button type="button" class="btn btn-primary" data-copy-key="subUrl">{{.L.CopyUniversal}}</button>
+        <button type="button" class="btn" data-copy-key="clashUrl">{{.L.CopyClash}}</button>
+        <button type="button" class="btn" data-copy-key="singboxUrl">{{.L.CopySingbox}}</button>
+        <button type="button" class="btn" data-copy-key="rawUrl">{{.L.CopyRaw}}</button>
       </div>
       <div class="btn-row" style="margin-top: 10px;">
-        <a class="btn" id="open-clash" href="#">导入 Clash</a>
-        <a class="btn" id="open-singbox" href="#">导入 sing-box</a>
-        <a class="btn" id="open-hiddify" href="#">导入 Hiddify</a>
+        <a class="btn" id="open-clash" href="#">{{.L.ImportClash}}</a>
+        <a class="btn" id="open-singbox" href="#">{{.L.ImportSingbox}}</a>
+        <a class="btn" id="open-hiddify" href="#">{{.L.ImportHiddify}}</a>
       </div>
     </div>
 
     <div class="card">
-      <h2 class="section-title">可用节点列表 ({{.NodeCount}})</h2>
+      <h2 class="section-title">{{.L.NodeListTitle}} ({{.NodeCount}})</h2>
       {{if eq .NodeCount 0}}
       <div class="empty-tip">
-        {{if ne .Status "active"}}当前订阅处于「{{.StatusText}}」状态，暂不返回节点。{{else}}当前暂无可用节点，请联系管理员确认节点与入站绑定状态。{{end}}
+        {{if ne .Status "active"}}{{.L.InactivePrefix}}{{.StatusText}}{{.L.InactiveSuffix}}{{else}}{{.L.EmptyActiveTip}}{{end}}
       </div>
       {{else}}
       <div class="node-list">
@@ -575,11 +629,11 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
             <div class="node-name">{{$node.NodeName}}{{if $node.InboundRemark}} · {{$node.InboundRemark}}{{end}}</div>
             <div class="node-tags">
               <span class="pill">{{$node.Protocol}}</span>
-              {{if $node.CoreType}}<span>内核: {{$node.CoreType}}</span>{{end}}
-              {{if gt $node.Port 0}}<span>端口: {{$node.Port}}</span>{{end}}
+              {{if $node.CoreType}}<span>{{$.L.CoreLabel}}: {{$node.CoreType}}</span>{{end}}
+              {{if gt $node.Port 0}}<span>{{$.L.PortLabel}}: {{$node.Port}}</span>{{end}}
             </div>
           </div>
-          <button type="button" class="btn" data-node-idx="{{$idx}}">复制链接</button>
+          <button type="button" class="btn" data-node-idx="{{$idx}}">{{$.L.CopyLink}}</button>
         </div>
         {{end}}
       </div>
@@ -587,7 +641,7 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
     </div>
   </div>
 
-  <div class="toast" id="toast">已复制到剪贴板</div>
+  <div class="toast" id="toast">{{.L.CopiedToast}}</div>
   <script id="mcui-sub-data" type="application/json">{{.PayloadJSON}}</script>
   <script>
     (function () {
@@ -693,22 +747,140 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
 </html>
 `))
 
+type subPageLabels struct {
+	TitleSuffix      string
+	SubtitlePrefix   string
+	RemainingTraffic string
+	TotalQuota       string
+	UsedTraffic      string
+	ExpiryTime       string
+	ExpiredLabel     string
+	DaysLeftPrefix   string
+	DaysLeftSuffix   string
+	LongTermLabel    string
+	AvailableNodes   string
+	AutoAdaptClients string
+	UsageProgress    string
+	SubURLSection    string
+	CopyUniversal    string
+	CopyClash        string
+	CopySingbox      string
+	CopyRaw          string
+	ImportClash      string
+	ImportSingbox    string
+	ImportHiddify    string
+	NodeListTitle    string
+	InactivePrefix   string
+	InactiveSuffix   string
+	EmptyActiveTip   string
+	CoreLabel        string
+	PortLabel        string
+	CopyLink         string
+	CopiedToast      string
+}
+
+var (
+	subLabelsZH = subPageLabels{
+		TitleSuffix:      "订阅详情",
+		SubtitlePrefix:   "订阅状态与节点概览 · 重置策略：",
+		RemainingTraffic: "剩余流量",
+		TotalQuota:       "总配额：",
+		UsedTraffic:      "已用流量",
+		ExpiryTime:       "到期时间",
+		ExpiredLabel:     "已到期",
+		DaysLeftPrefix:   "剩余 ",
+		DaysLeftSuffix:   " 天",
+		LongTermLabel:    "长期有效",
+		AvailableNodes:   "可用节点数",
+		AutoAdaptClients: "自动适配 Clash / sing-box / 通用客户端",
+		UsageProgress:    "流量使用进度",
+		SubURLSection:    "订阅地址与客户端导入",
+		CopyUniversal:    "复制通用订阅",
+		CopyClash:        "复制 Clash / Mihomo 订阅",
+		CopySingbox:      "复制 sing-box 订阅",
+		CopyRaw:          "复制原始节点链接",
+		ImportClash:      "导入 Clash",
+		ImportSingbox:    "导入 sing-box",
+		ImportHiddify:    "导入 Hiddify",
+		NodeListTitle:    "可用节点列表",
+		InactivePrefix:   "当前订阅处于「",
+		InactiveSuffix:   "」状态，暂不返回节点。",
+		EmptyActiveTip:   "当前暂无可用节点，请联系管理员确认节点与入站绑定状态。",
+		CoreLabel:        "内核",
+		PortLabel:        "端口",
+		CopyLink:         "复制链接",
+		CopiedToast:      "已复制到剪贴板",
+	}
+	subLabelsEN = subPageLabels{
+		TitleSuffix:      "Subscription",
+		SubtitlePrefix:   "Subscription overview · Reset policy: ",
+		RemainingTraffic: "Remaining Traffic",
+		TotalQuota:       "Quota: ",
+		UsedTraffic:      "Used Traffic",
+		ExpiryTime:       "Expiration",
+		ExpiredLabel:     "Expired",
+		DaysLeftPrefix:   "",
+		DaysLeftSuffix:   " days left",
+		LongTermLabel:    "No expiration",
+		AvailableNodes:   "Available Nodes",
+		AutoAdaptClients: "Auto-adapts for Clash / sing-box / universal clients",
+		UsageProgress:    "Traffic Usage",
+		SubURLSection:    "Subscription URLs & Quick Import",
+		CopyUniversal:    "Copy Universal URL",
+		CopyClash:        "Copy Clash / Mihomo",
+		CopySingbox:      "Copy sing-box",
+		CopyRaw:          "Copy Raw Links",
+		ImportClash:      "Import to Clash",
+		ImportSingbox:    "Import to sing-box",
+		ImportHiddify:    "Import to Hiddify",
+		NodeListTitle:    "Nodes",
+		InactivePrefix:   "Subscription status is \"",
+		InactiveSuffix:   "\" — no nodes returned.",
+		EmptyActiveTip:   "No active nodes yet. Please contact your administrator.",
+		CoreLabel:        "Core",
+		PortLabel:        "Port",
+		CopyLink:         "Copy Link",
+		CopiedToast:      "Copied to clipboard",
+	}
+)
+
 type subPageView struct {
 	SubscriptionInfo
-	PayloadJSON template.JS
+	PayloadJSON     template.JS
+	HTMLLang        string
+	ToggleLang      string
+	ToggleLangLabel string
+	L               subPageLabels
 }
 
 // RenderSubscriptionHTML renders a self-contained HTML status page for browser visitors.
 func RenderSubscriptionHTML(info SubscriptionInfo) ([]byte, error) {
+	return RenderSubscriptionHTMLWithLang(info, "zh")
+}
+
+// RenderSubscriptionHTMLWithLang renders the subscription HTML status page in "zh" or "en".
+func RenderSubscriptionHTMLWithLang(info SubscriptionInfo, lang string) ([]byte, error) {
+	isEn := strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en")
 	payload, err := json.Marshal(info)
 	if err != nil {
 		payload = []byte("{}")
 	}
-	var buf bytes.Buffer
-	err = subPageTmpl.Execute(&buf, subPageView{
+	view := subPageView{
 		SubscriptionInfo: info,
 		PayloadJSON:      template.JS(payload),
-	})
+		HTMLLang:         "zh-CN",
+		ToggleLang:       "en",
+		ToggleLangLabel:  "EN",
+		L:                subLabelsZH,
+	}
+	if isEn {
+		view.HTMLLang = "en"
+		view.ToggleLang = "zh"
+		view.ToggleLangLabel = "中文"
+		view.L = subLabelsEN
+	}
+	var buf bytes.Buffer
+	err = subPageTmpl.Execute(&buf, view)
 	if err != nil {
 		return nil, err
 	}

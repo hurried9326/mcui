@@ -28,6 +28,7 @@ type InboundInput struct {
 	CoreType        proto.CoreType     `json:"coreType"`
 	Remark          string             `json:"remark"`
 	Enable          *bool              `json:"enable,omitempty"`
+	SortOrder       *int               `json:"sortOrder,omitempty"`
 	Listen          string             `json:"listen"`
 	ConnectIPFamily string             `json:"connectIpFamily"`
 	Port            int                `json:"port"`
@@ -35,6 +36,21 @@ type InboundInput struct {
 	Settings        json.RawMessage    `json:"settings,omitempty"`
 	StreamSettings  json.RawMessage    `json:"streamSettings,omitempty"`
 	Sniffing        json.RawMessage    `json:"sniffing,omitempty"`
+}
+
+type CloneInboundInput struct {
+	TargetNodeID uint   `json:"targetNodeId"`
+	Port         int    `json:"port"`
+	Remark       string `json:"remark"`
+	CopyClients  bool   `json:"copyClients"`
+	CopyHosts    *bool  `json:"copyHosts,omitempty"`
+	Enable       *bool  `json:"enable,omitempty"`
+}
+
+type MoveInboundInput struct {
+	TargetNodeID uint   `json:"targetNodeId"`
+	Port         int    `json:"port,omitempty"`
+	Remark       string `json:"remark,omitempty"`
 }
 
 func isProtocolSupportedByCore(coreType proto.CoreType, protocol proto.ProtocolType) bool {
@@ -110,6 +126,47 @@ func validateInboundInput(in InboundInput) error {
 			if err := validateSingboxInbound(in.Protocol, settings, stream); err != nil {
 				return err
 			}
+		} else if ct == proto.CoreXray {
+			if err := validateXrayInbound(in.Protocol, settings); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateXrayInbound(protocol proto.ProtocolType, settings map[string]any) error {
+	if settings == nil {
+		return nil
+	}
+	rawFallbacks, exists := settings["fallbacks"]
+	if !exists || rawFallbacks == nil {
+		return nil
+	}
+	if protocol != proto.ProtocolVLESS && protocol != proto.ProtocolTrojan {
+		return fmt.Errorf("fallbacks are only supported for VLESS and Trojan inbounds")
+	}
+	list, ok := rawFallbacks.([]any)
+	if !ok {
+		return errors.New("fallbacks must be an array")
+	}
+	for i, item := range list {
+		fb, ok := item.(map[string]any)
+		if !ok || fb == nil {
+			return fmt.Errorf("fallbacks[%d] must be an object", i)
+		}
+		dest := fb["dest"]
+		switch v := dest.(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				return fmt.Errorf("fallbacks[%d].dest is required", i)
+			}
+		case float64:
+			if v <= 0 || v > 65535 {
+				return fmt.Errorf("fallbacks[%d].dest port must be 1-65535", i)
+			}
+		default:
+			return fmt.Errorf("fallbacks[%d].dest is required", i)
 		}
 	}
 	return nil
@@ -182,7 +239,7 @@ func (s *InboundService) checkPortConflicts(in InboundInput, exclude uint) error
 
 func (s *InboundService) ListInbounds(nodeID uint) ([]model.Inbound, error) {
 	var list []model.Inbound
-	q := s.db.Order("id ASC")
+	q := s.db.Order("sort_order ASC, id ASC")
 	if nodeID > 0 {
 		q = q.Where("node_id = ?", nodeID)
 	}
@@ -214,9 +271,20 @@ func (s *InboundService) ListInbounds(nodeID uint) ([]model.Inbound, error) {
 		countMap[c.InboundID] = c.Cnt
 	}
 
+	var hostCounts []countRow
+	_ = s.db.Table("inbound_host_rules").
+		Select("inbound_id, COUNT(*) AS cnt").
+		Group("inbound_id").
+		Scan(&hostCounts).Error
+	hostCountMap := make(map[uint]int, len(hostCounts))
+	for _, c := range hostCounts {
+		hostCountMap[c.InboundID] = c.Cnt
+	}
+
 	for i := range list {
 		list[i].NodeName = nodeNames[list[i].NodeID]
 		list[i].ClientCount = countMap[list[i].ID]
+		list[i].HostRuleCount = hostCountMap[list[i].ID]
 	}
 	return list, nil
 }
@@ -275,12 +343,22 @@ func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*m
 		defaultStream = `{"network":"tcp","security":"tls"}`
 	}
 
+	sortOrder := 0
+	if in.SortOrder != nil {
+		sortOrder = *in.SortOrder
+	} else {
+		var maxOrder int
+		_ = s.db.Model(&model.Inbound{}).Select("COALESCE(MAX(sort_order), -10)").Scan(&maxOrder).Error
+		sortOrder = maxOrder + 10
+	}
+
 	ib := model.Inbound{
 		NodeID:          in.NodeID,
 		CoreType:        in.CoreType,
 		Tag:             tag,
 		Remark:          remark,
 		Enable:          enable,
+		SortOrder:       sortOrder,
 		Listen:          listen,
 		ConnectIPFamily: in.ConnectIPFamily,
 		Port:            in.Port,
@@ -350,6 +428,9 @@ func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundI
 	}
 	if in.Enable != nil {
 		updates["enable"] = *in.Enable
+	}
+	if in.SortOrder != nil {
+		updates["sort_order"] = *in.SortOrder
 	}
 	if in.ConnectIPFamily != "" {
 		updates["connect_ip_family"] = in.ConnectIPFamily
@@ -433,6 +514,205 @@ func prepareSS2022Settings(in *InboundInput, previous string) error {
 	return err
 }
 
+func (s *InboundService) ReorderInbounds(orderedIDs []uint) error {
+	if len(orderedIDs) == 0 {
+		return nil
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for idx, id := range orderedIDs {
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", id).Update("sort_order", idx*10).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *InboundService) CloneInbound(ctx context.Context, id uint, req CloneInboundInput) (*model.Inbound, error) {
+	var src model.Inbound
+	if err := s.db.First(&src, id).Error; err != nil {
+		return nil, err
+	}
+	targetNodeID := req.TargetNodeID
+	if targetNodeID == 0 {
+		targetNodeID = src.NodeID
+	}
+	port := req.Port
+	if port == 0 {
+		port = src.Port
+	}
+	if port < 1 || port > 65535 {
+		return nil, errors.New("port must be between 1 and 65535")
+	}
+
+	var targetNode model.Node
+	if err := s.db.First(&targetNode, targetNodeID).Error; err != nil {
+		return nil, fmt.Errorf("target node not found: %w", err)
+	}
+	var nc model.NodeCore
+	if err := s.db.Where("node_id = ? AND core_type = ? AND installed = ?", targetNodeID, src.CoreType, true).First(&nc).Error; err != nil {
+		return nil, fmt.Errorf("core %q is not installed on node %q", src.CoreType, targetNode.Name)
+	}
+
+	checkIn := InboundInput{
+		NodeID:         targetNodeID,
+		CoreType:       src.CoreType,
+		Port:           port,
+		Protocol:       src.Protocol,
+		Settings:       json.RawMessage(src.Settings),
+		StreamSettings: json.RawMessage(src.StreamSettings),
+	}
+	if err := s.checkPortConflicts(checkIn, 0); err != nil {
+		return nil, err
+	}
+
+	remark := strings.TrimSpace(req.Remark)
+	if remark == "" {
+		if targetNodeID == src.NodeID {
+			remark = src.Remark + "-copy"
+		} else {
+			remark = src.Remark + "-" + targetNode.Name
+		}
+	}
+	enable := src.Enable
+	if req.Enable != nil {
+		enable = *req.Enable
+	}
+	copyHosts := true
+	if req.CopyHosts != nil {
+		copyHosts = *req.CopyHosts
+	}
+
+	var maxOrder int
+	_ = s.db.Model(&model.Inbound{}).Select("COALESCE(MAX(sort_order), -10)").Scan(&maxOrder).Error
+	suffix, _ := crypto.RandomHex(4)
+	cloned := model.Inbound{
+		NodeID:          targetNodeID,
+		CoreType:        src.CoreType,
+		Tag:             fmt.Sprintf("ib-%d-%d-%s", targetNodeID, port, suffix),
+		Remark:          remark,
+		Enable:          enable,
+		SortOrder:       maxOrder + 10,
+		Listen:          src.Listen,
+		ConnectIPFamily: src.ConnectIPFamily,
+		Port:            port,
+		Protocol:        src.Protocol,
+		Settings:        src.Settings,
+		StreamSettings:  src.StreamSettings,
+		Sniffing:        src.Sniffing,
+	}
+
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&cloned).Error; err != nil {
+			return err
+		}
+		if req.CopyClients {
+			var links []model.ClientInbound
+			if err := tx.Where("inbound_id = ?", src.ID).Find(&links).Error; err != nil {
+				return err
+			}
+			for _, lk := range links {
+				if err := tx.Create(&model.ClientInbound{
+					ClientID:     lk.ClientID,
+					InboundID:    cloned.ID,
+					FlowOverride: lk.FlowOverride,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			cloned.ClientCount = len(links)
+		}
+		if copyHosts {
+			var rules []model.InboundHostRule
+			if err := tx.Where("inbound_id = ?", src.ID).Order("sort_order ASC, id ASC").Find(&rules).Error; err != nil {
+				return err
+			}
+			for _, r := range rules {
+				r.ID = 0
+				r.InboundID = cloned.ID
+				r.CreatedAt = 0
+				r.UpdatedAt = 0
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+			}
+			cloned.HostRuleCount = len(rules)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	cloned.NodeName = targetNode.Name
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{cloned.NodeID})
+	cloned.SyncStatus = syncResult.SyncStatus
+	cloned.SyncErrors = syncResult.SyncErrors
+	return &cloned, nil
+}
+
+func (s *InboundService) MoveInbound(ctx context.Context, id uint, req MoveInboundInput) (*model.Inbound, error) {
+	var ib model.Inbound
+	if err := s.db.First(&ib, id).Error; err != nil {
+		return nil, err
+	}
+	if req.TargetNodeID == 0 {
+		return nil, errors.New("targetNodeId is required")
+	}
+	if req.TargetNodeID == ib.NodeID {
+		return nil, errors.New("inbound is already on the target node")
+	}
+
+	var targetNode model.Node
+	if err := s.db.First(&targetNode, req.TargetNodeID).Error; err != nil {
+		return nil, fmt.Errorf("target node not found: %w", err)
+	}
+	var nc model.NodeCore
+	if err := s.db.Where("node_id = ? AND core_type = ? AND installed = ?", req.TargetNodeID, ib.CoreType, true).First(&nc).Error; err != nil {
+		return nil, fmt.Errorf("core %q is not installed on node %q", ib.CoreType, targetNode.Name)
+	}
+
+	nextPort := ib.Port
+	if req.Port > 0 {
+		nextPort = req.Port
+	}
+	if nextPort < 1 || nextPort > 65535 {
+		return nil, errors.New("port must be between 1 and 65535")
+	}
+
+	checkIn := InboundInput{
+		NodeID:         req.TargetNodeID,
+		CoreType:       ib.CoreType,
+		Port:           nextPort,
+		Protocol:       ib.Protocol,
+		Settings:       json.RawMessage(ib.Settings),
+		StreamSettings: json.RawMessage(ib.StreamSettings),
+	}
+	if err := s.checkPortConflicts(checkIn, ib.ID); err != nil {
+		return nil, err
+	}
+
+	oldNodeID := ib.NodeID
+	updates := map[string]any{
+		"node_id": req.TargetNodeID,
+		"port":    nextPort,
+	}
+	if remark := strings.TrimSpace(req.Remark); remark != "" {
+		updates["remark"] = remark
+	}
+	if err := s.db.Model(&model.Inbound{}).Where("id = ?", ib.ID).Updates(updates).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.First(&ib, ib.ID).Error; err != nil {
+		return nil, err
+	}
+	ib.NodeName = targetNode.Name
+	syncResult := reconcileNodes(ctx, s.db, s.reconcile, []uint{oldNodeID, ib.NodeID})
+	ib.SyncStatus = syncResult.SyncStatus
+	ib.SyncErrors = syncResult.SyncErrors
+	return &ib, nil
+}
+
 func (s *InboundService) DeleteInbound(ctx context.Context, id uint) (ConfigSyncResult, error) {
 	var ib model.Inbound
 	if err := s.db.First(&ib, id).Error; err != nil {
@@ -440,6 +720,12 @@ func (s *InboundService) DeleteInbound(ctx context.Context, id uint) (ConfigSync
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("inbound_id = ?", id).Delete(&model.ClientInbound{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.InboundHostRule{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.RealityWatch{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.Inbound{}, id).Error

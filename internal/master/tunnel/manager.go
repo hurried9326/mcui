@@ -330,3 +330,15 @@ func (m *Manager) CoreLogs(ctx context.Context, nodeID uint, coreType proto.Core
 	err := m.doJSON(ctx, nodeID, http.MethodGet, q, nil, &out)
 	return out, err
 }
+
+func (m *Manager) ProbeReality(ctx context.Context, nodeID uint, req proto.RealityProbeRequest) (proto.RealityProbeResponse, error) {
+	var out proto.RealityProbeResponse
+	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/probe/reality", req, &out)
+	return out, err
+}
+
+func (m *Manager) ProbeOutbound(ctx context.Context, nodeID uint, req proto.OutboundProbeRequest) (proto.OutboundProbeResponse, error) {
+	var out proto.OutboundProbeResponse
+	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/probe/outbound", req, &out)
+	return out, err
+}
