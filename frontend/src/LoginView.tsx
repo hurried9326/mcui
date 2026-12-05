@@ -1,7 +1,7 @@
-import { Button, Card, Form, Input, Tooltip, Typography, message } from 'antd';
-import { LockOutlined, MoonOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Form, Input, Tooltip, Typography, message } from 'antd';
+import { LockOutlined, MoonOutlined, SafetyOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { apiRequest, type User } from './api';
+import { ApiError, apiRequest, type User } from './api';
 
 interface LoginViewProps {
   isDark: boolean;
@@ -11,8 +11,9 @@ interface LoginViewProps {
 
 export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginViewProps) {
   const [loading, setLoading] = useState(false);
+  const [totpRequired, setTotpRequired] = useState(false);
 
-  const handleFinish = async (values: { username: string; password: string }) => {
+  const handleFinish = async (values: { username: string; password: string; totpCode?: string }) => {
     setLoading(true);
     try {
       const res = await apiRequest<{ user: User }>('/api/auth/login', {
@@ -21,7 +22,12 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
       });
       onSuccess(res.user);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '登录失败');
+      if (err instanceof ApiError && (err.obj as { totpRequired?: boolean } | undefined)?.totpRequired) {
+        setTotpRequired(true);
+        message.info('请输入两步验证（TOTP）6 位动态码');
+      } else {
+        message.error(err instanceof Error ? err.message : '登录失败');
+      }
     } finally {
       setLoading(false);
     }
@@ -93,6 +99,26 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
             <Input.Password size="large" prefix={<LockOutlined />} placeholder="密码" autoComplete="current-password" />
           </Form.Item>
+          {totpRequired && (
+            <>
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 14 }}
+                title="该账号已启用 2FA 两步验证，请输入身份验证器中的 6 位动态码。"
+              />
+              <Form.Item name="totpCode" rules={[{ required: true, message: '请输入 6 位动态验证码' }]}>
+                <Input
+                  size="large"
+                  prefix={<SafetyOutlined />}
+                  placeholder="6 位 TOTP 动态码"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  autoFocus
+                />
+              </Form.Item>
+            </>
+          )}
           <Button type="primary" htmlType="submit" size="large" block loading={loading} style={{ marginTop: 6, height: 42 }}>
             登 录
           </Button>

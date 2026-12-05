@@ -16,6 +16,7 @@ export type ConnectIPFamily = 'ipv4' | 'ipv6';
 export interface User {
   id: number;
   username: string;
+  totpEnabled?: boolean;
 }
 
 export interface NodeCore {
@@ -126,6 +127,9 @@ export interface ClientItem {
   up: number;
   down: number;
   expiryTime: number;
+  trafficReset?: 'never' | 'daily' | 'weekly' | 'monthly';
+  trafficResetDay?: number;
+  lastTrafficResetAt?: number;
   enable: boolean;
   comment: string;
   inboundIds: number[];
@@ -271,6 +275,125 @@ export interface OverviewStats {
   totalTrafficDn: number;
 }
 
+export interface TrafficPoint {
+  timestamp: number;
+  up: number;
+  down: number;
+}
+
+export interface EntityTrafficRank {
+  id: number;
+  name: string;
+  up: number;
+  down: number;
+  total: number;
+  uptimePct?: number;
+}
+
+export interface AnalyticsOverview {
+  range: '24h' | '7d' | '30d';
+  stepMs: number;
+  totalUp: number;
+  totalDown: number;
+  averageUptimePct: number;
+  series: TrafficPoint[];
+  topNodes: EntityTrafficRank[];
+  topClients: EntityTrafficRank[];
+}
+
+export interface BackupSettings {
+  enabled: boolean;
+  schedule: 'off' | 'daily' | 'weekly';
+  target: 's3' | 'webdav' | 'telegram';
+  encryptPassphrase?: string;
+  s3Endpoint?: string;
+  s3Region?: string;
+  s3Bucket?: string;
+  s3Prefix?: string;
+  s3AccessKey?: string;
+  s3SecretKey?: string;
+  s3PathStyle: boolean;
+  webdavUrl?: string;
+  webdavUsername?: string;
+  webdavPassword?: string;
+  telegramBotToken?: string;
+  telegramChatId?: string;
+  lastBackupAt?: number;
+  lastBackupError?: string;
+  lastBackupFile?: string;
+}
+
+export interface RestoreReport {
+  nodes: number;
+  inbounds: number;
+  clients: number;
+  certificates: number;
+  acmeRestored: boolean;
+}
+
+export interface Import3xUIReport {
+  inboundsImported: number;
+  inboundsSkipped: number;
+  clientsImported: number;
+  clientsMerged: number;
+  bindingsCreated: number;
+  warnings?: string[];
+}
+
+export interface NotificationSettings {
+  telegramEnabled: boolean;
+  telegramBotToken?: string;
+  telegramChatIds?: string;
+  telegramBotOps: boolean;
+  webhookEnabled: boolean;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  emailEnabled: boolean;
+  smtpHost?: string;
+  smtpPort: number;
+  smtpUsername?: string;
+  smtpPassword?: string;
+  smtpFrom?: string;
+  smtpTo?: string;
+  smtpUseTls: boolean;
+  onNodeOffline: boolean;
+  onCoreCrash: boolean;
+  onClientQuota: boolean;
+  onCertExpiry: boolean;
+  onLoginAlert: boolean;
+}
+
+export interface SecuritySettings {
+  panelBasePath: string;
+  panelBasePathLocked?: boolean;
+  subBaseUrl: string;
+  subRateLimitPerMin: number;
+  subLogEnabled: boolean;
+}
+
+export interface AuditLogItem {
+  id: number;
+  username: string;
+  ip: string;
+  action: string;
+  target: string;
+  detail: string;
+  success: boolean;
+  createdAt: number;
+}
+
+export interface SubAccessLogItem {
+  id: number;
+  clientId: number;
+  subId: string;
+  clientEmail: string;
+  ip: string;
+  userAgent: string;
+  format: string;
+  statusCode: number;
+  createdAt: number;
+}
+
 export interface ShareLinkItem {
   nodeId: number;
   nodeName: string;
@@ -296,8 +419,31 @@ interface APIEnvelope<T> {
   obj: T;
 }
 
+export function getBasePath(): string {
+  const raw = (window as unknown as { __MCUI_BASE_PATH__?: string }).__MCUI_BASE_PATH__;
+  if (!raw || raw === '/') return '';
+  return raw.endsWith('/') ? raw.slice(0, -1) : raw;
+}
+
+export function withBasePath(path: string): string {
+  const bp = getBasePath();
+  if (!bp) return path;
+  if (path.startsWith(bp + '/') || path === bp) return path;
+  return `${bp}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+export class ApiError extends Error {
+  status: number;
+  obj?: unknown;
+  constructor(message: string, status: number, obj?: unknown) {
+    super(message);
+    this.status = status;
+    this.obj = obj;
+  }
+}
+
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(withBasePath(path), {
     credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
@@ -311,9 +457,46 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
     window.dispatchEvent(new CustomEvent('mcui:unauthorized'));
   }
   if (!res.ok || !body.success) {
-    throw new Error(body.msg || `HTTP ${res.status}`);
+    throw new ApiError(body.msg || `HTTP ${res.status}`, res.status, body.obj);
   }
   return body.obj as T;
+}
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const res = await fetch(withBasePath(path), {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: formData,
+  });
+  const body = (await res.json().catch(() => ({}))) as Partial<APIEnvelope<T>>;
+  if (res.status === 401) {
+    window.dispatchEvent(new CustomEvent('mcui:unauthorized'));
+  }
+  if (!res.ok || !body.success) {
+    throw new ApiError(body.msg || `HTTP ${res.status}`, res.status, body.obj);
+  }
+  return body.obj as T;
+}
+
+export async function apiDownload(path: string, payload?: Record<string, unknown>): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(withBasePath(path), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
+  });
+  if (res.status === 401) {
+    window.dispatchEvent(new CustomEvent('mcui:unauthorized'));
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as Partial<APIEnvelope<unknown>>;
+    throw new Error(body.msg || `HTTP ${res.status}`);
+  }
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="?([^"]+)"?/);
+  const filename = match ? match[1] : 'mcui-backup.tar.gz';
+  const blob = await res.blob();
+  return { blob, filename };
 }
 
 export function formatBytes(bytes: number): string {

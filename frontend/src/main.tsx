@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import App from './App';
+import { getBasePath } from './api';
 import './styles.css';
 
 dayjs.locale('zh-cn');
@@ -20,7 +21,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={getBasePath() || '/'}>
       <QueryClientProvider client={queryClient}>
         <App />
       </QueryClientProvider>

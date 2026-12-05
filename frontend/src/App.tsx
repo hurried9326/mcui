@@ -29,7 +29,7 @@ import {
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { apiRequest, type NodeItem, type User } from './api';
+import { apiRequest, withBasePath, type NodeItem, type User } from './api';
 import LoginView from './LoginView';
 import OverviewPage from './OverviewPage';
 import NodesPage from './NodesPage';
@@ -234,7 +234,7 @@ export default function App() {
     const connect = () => {
       if (closed) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/api/ws`);
+      ws = new WebSocket(`${proto}//${window.location.host}${withBasePath('/api/ws')}`);
       ws.onopen = () => {
         if (!closed) setWsConnected(true);
       };
@@ -505,6 +505,7 @@ export default function App() {
                       user={user}
                       themeConfig={themeConfig}
                       onChangeTheme={setThemeConfig}
+                      onUserUpdated={setUser}
                       onPasswordChanged={() => {
                         setUser(null);
                         qc.clear();

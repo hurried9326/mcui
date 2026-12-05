@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Form, Input, Segmented, Space, Switch, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Form, Input, Segmented, Space, Switch, Tabs, Tag, Typography, message } from 'antd';
 import {
+  AuditOutlined,
+  BellOutlined,
   BgColorsOutlined,
   CheckOutlined,
   CloudDownloadOutlined,
+  CloudUploadOutlined,
   DesktopOutlined,
   MoonOutlined,
   ReloadOutlined,
@@ -13,6 +16,12 @@ import {
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type AgentUpdateSettings, type User } from './api';
+import {
+  AuditLogsPanel,
+  BackupMigrationPanel,
+  NotificationSettingsPanel,
+  SecuritySettingsPanel,
+} from './SettingsOpsPanels';
 import {
   DEFAULT_THEME_CONFIG,
   THEME_PALETTES,
@@ -26,6 +35,7 @@ interface SettingsPageProps {
   themeConfig: ThemeConfig;
   onChangeTheme: (next: ThemeConfig) => void;
   onPasswordChanged: () => void;
+  onUserUpdated?: (user: User) => void;
 }
 
 const STYLE_OPTIONS: Array<{ id: ThemeStyle; title: string; description: string }> = [
@@ -33,11 +43,20 @@ const STYLE_OPTIONS: Array<{ id: ThemeStyle; title: string; description: string 
   { id: '3d', title: '精致微立体', description: '高光描边与柔和景深，卡片与控件更具层次触感' },
 ];
 
-export default function SettingsPage({ user, themeConfig, onChangeTheme, onPasswordChanged }: SettingsPageProps) {
+export default function SettingsPage({ user, themeConfig, onChangeTheme, onPasswordChanged, onUserUpdated }: SettingsPageProps) {
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
   const [form] = Form.useForm();
+
+  const refreshMe = async () => {
+    try {
+      const updated = await apiRequest<User>('/api/auth/me');
+      onUserUpdated?.(updated);
+    } catch {
+      // ignore
+    }
+  };
 
   const { data: agentUpdateSettings, isLoading: loadingUpdateSettings } = useQuery({
     queryKey: ['agent-update-settings'],
@@ -98,19 +117,32 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
     themeConfig.palette === DEFAULT_THEME_CONFIG.palette;
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 680 }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 920 }}>
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            系统与外观设置
+            系统设置与运维中心
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            自定义面板主题外观（仅保存在当前浏览器本地），管理 Agent 更新策略与管理员凭据
+            外观主题、账号与 2FA 安全加固、告警通知与 Bot、数据备份迁移以及审计日志
           </Typography.Text>
         </div>
       </div>
 
-      <Card
+      <Tabs
+        defaultActiveKey="general"
+        items={[
+          {
+            key: 'general',
+            label: (
+              <Space size={6}>
+                <BgColorsOutlined />
+                <span>外观与常规</span>
+              </Space>
+            ),
+            children: (
+              <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 680 }}>
+                <Card
         className="mcui-card"
         size="small"
         title={
@@ -309,8 +341,21 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
           )}
         </Space>
       </Card>
-
-      <Card
+              </Space>
+            ),
+          },
+          {
+            key: 'security',
+            label: (
+              <Space size={6}>
+                <SafetyCertificateOutlined />
+                <span>账号与安全</span>
+              </Space>
+            ),
+            children: (
+              <Space orientation="vertical" size={16} style={{ width: '100%', maxWidth: 740 }}>
+                <SecuritySettingsPanel user={user} onUserRefresh={refreshMe} />
+                <Card
         className="mcui-card"
         size="small"
         title={
@@ -361,6 +406,41 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
           </Form>
         </Space>
       </Card>
+              </Space>
+            ),
+          },
+          {
+            key: 'notifications',
+            label: (
+              <Space size={6}>
+                <BellOutlined />
+                <span>告警与 Bot</span>
+              </Space>
+            ),
+            children: <NotificationSettingsPanel />,
+          },
+          {
+            key: 'backup',
+            label: (
+              <Space size={6}>
+                <CloudUploadOutlined />
+                <span>备份与迁移</span>
+              </Space>
+            ),
+            children: <BackupMigrationPanel />,
+          },
+          {
+            key: 'audit',
+            label: (
+              <Space size={6}>
+                <AuditOutlined />
+                <span>审计与日志</span>
+              </Space>
+            ),
+            children: <AuditLogsPanel />,
+          },
+        ]}
+      />
     </Space>
   );
 }

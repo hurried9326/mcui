@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
-import { Button, Card, Progress, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { useMemo, useState } from 'react';
+import { Button, Card, Empty, Progress, Segmented, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
+  BarChartOutlined,
   ClusterOutlined,
   DeploymentUnitOutlined,
   RightOutlined,
@@ -12,7 +13,16 @@ import {
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { apiRequest, formatBytes, formatSpeed, formatUptime, type NodeItem, type OverviewStats } from './api';
+import dayjs from 'dayjs';
+import {
+  apiRequest,
+  formatBytes,
+  formatSpeed,
+  formatUptime,
+  type AnalyticsOverview,
+  type NodeItem,
+  type OverviewStats,
+} from './api';
 import { NodeCoreSummary } from './CoreWidgets';
 import { compareCoreType, getCoreDescriptor, isCoreAwaitingConfig } from './cores';
 
@@ -24,11 +34,19 @@ function resourceStrokeColor(percent: number, baseColor: string): string {
 
 export default function OverviewPage() {
   const navigate = useNavigate();
+  const [analyticsRange, setAnalyticsRange] = useState<'24h' | '7d' | '30d'>('24h');
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const { data: stats } = useQuery({
     queryKey: ['overview'],
     queryFn: () => apiRequest<OverviewStats>('/api/overview'),
     refetchInterval: 4000,
+  });
+
+  const { data: analytics } = useQuery({
+    queryKey: ['overview-analytics', analyticsRange],
+    queryFn: () => apiRequest<AnalyticsOverview>(`/api/overview/analytics?range=${analyticsRange}`),
+    refetchInterval: 30000,
   });
 
   const { data: nodes = [], isLoading } = useQuery({
@@ -172,6 +190,195 @@ export default function OverviewPage() {
           </div>
         </Card>
       </div>
+
+      <Card
+        className="mcui-card"
+        size="small"
+        title={
+          <Space size={8} wrap>
+            <BarChartOutlined />
+            <span>流量历史趋势与排行</span>
+            {analytics && (
+              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                周期总计 {formatBytes(analytics.totalUp + analytics.totalDown)}
+              </Tag>
+            )}
+            {analytics && (
+              <Tag color={analytics.averageUptimePct >= 99 ? 'success' : analytics.averageUptimePct >= 95 ? 'warning' : 'error'} style={{ marginInlineEnd: 0 }}>
+                平均在线率 {analytics.averageUptimePct.toFixed(1)}%
+              </Tag>
+            )}
+          </Space>
+        }
+        extra={
+          <Segmented<'24h' | '7d' | '30d'>
+            size="small"
+            value={analyticsRange}
+            onChange={(v) => {
+              setHoveredIdx(null);
+              setAnalyticsRange(v);
+            }}
+            options={[
+              { label: '24 小时', value: '24h' },
+              { label: '7 天', value: '7d' },
+              { label: '30 天', value: '30d' },
+            ]}
+          />
+        }
+      >
+        {(() => {
+          const series = analytics?.series ?? [];
+          const maxTotal = Math.max(1, ...series.map((p) => p.up + p.down));
+          const activePoint = hoveredIdx !== null ? series[hoveredIdx] : null;
+          return (
+            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <Space size={16}>
+                  <span style={{ fontSize: 12.5 }}>
+                    <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#10b981', marginRight: 6 }} />
+                    上行 {formatBytes(analytics?.totalUp ?? 0)}
+                  </span>
+                  <span style={{ fontSize: 12.5 }}>
+                    <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#3b82f6', marginRight: 6 }} />
+                    下行 {formatBytes(analytics?.totalDown ?? 0)}
+                  </span>
+                </Space>
+                <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>
+                  {activePoint
+                    ? `${dayjs(activePoint.timestamp).format(analyticsRange === '30d' ? 'MM-DD' : 'MM-DD HH:mm')} · ↑${formatBytes(activePoint.up)} / ↓${formatBytes(activePoint.down)}`
+                    : '悬停柱状条查看各时段明细'}
+                </Typography.Text>
+              </div>
+
+              <div style={{ width: '100%', overflowX: 'auto' }}>
+                <svg viewBox="0 0 720 170" style={{ width: '100%', height: 170, display: 'block' }}>
+                  {[0, 0.5, 1].map((ratio) => {
+                    const y = 140 - ratio * 120;
+                    return (
+                      <line
+                        key={ratio}
+                        x1={0}
+                        y1={y}
+                        x2={720}
+                        y2={y}
+                        stroke="var(--mcui-border)"
+                        strokeDasharray={ratio === 0 ? undefined : '3 3'}
+                      />
+                    );
+                  })}
+                  {series.map((pt, idx) => {
+                    const slotW = 720 / Math.max(1, series.length);
+                    const barW = Math.max(4, Math.min(18, slotW * 0.62));
+                    const x = idx * slotW + (slotW - barW) / 2;
+                    const downH = (pt.down / maxTotal) * 120;
+                    const upH = (pt.up / maxTotal) * 120;
+                    const isHover = hoveredIdx === idx;
+                    const showLabel =
+                      series.length <= 12 || idx === 0 || idx === series.length - 1 || idx % Math.ceil(series.length / 6) === 0;
+                    return (
+                      <g
+                        key={pt.timestamp}
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onMouseLeave={() => setHoveredIdx(null)}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <rect x={idx * slotW} y={10} width={slotW} height={140} fill="transparent" />
+                        <rect
+                          x={x}
+                          y={140 - downH}
+                          width={barW}
+                          height={Math.max(pt.down > 0 ? 2 : 0, downH)}
+                          rx={2}
+                          fill="#3b82f6"
+                          opacity={isHover ? 1 : 0.82}
+                        />
+                        <rect
+                          x={x}
+                          y={140 - downH - upH}
+                          width={barW}
+                          height={Math.max(pt.up > 0 ? 2 : 0, upH)}
+                          rx={2}
+                          fill="#10b981"
+                          opacity={isHover ? 1 : 0.85}
+                        />
+                        {showLabel && (
+                          <text
+                            x={x + barW / 2}
+                            y={158}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fill="currentColor"
+                            opacity={0.55}
+                          >
+                            {dayjs(pt.timestamp).format(analyticsRange === '24h' ? 'HH:mm' : 'MM/DD')}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+                <div style={{ border: '1px solid var(--mcui-border)', borderRadius: 10, padding: '12px 14px' }}>
+                  <Typography.Text strong style={{ display: 'block', marginBottom: 10 }}>
+                    Top 节点排行 ({analyticsRange})
+                  </Typography.Text>
+                  {analytics && analytics.topNodes.length > 0 ? (
+                    <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                      {analytics.topNodes.slice(0, 5).map((item, idx) => (
+                        <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <Space size={6} style={{ minWidth: 0 }}>
+                            <Tag style={{ marginInlineEnd: 0 }}>#{idx + 1}</Tag>
+                            <Typography.Text ellipsis style={{ maxWidth: 140 }}>
+                              {item.name}
+                            </Typography.Text>
+                            {item.uptimePct !== undefined && (
+                              <Tag color={item.uptimePct >= 99 ? 'success' : 'warning'} style={{ marginInlineEnd: 0 }}>
+                                {item.uptimePct.toFixed(1)}%
+                              </Tag>
+                            )}
+                          </Space>
+                          <Typography.Text className="mono" style={{ fontSize: 12.5 }}>
+                            {formatBytes(item.total)}
+                          </Typography.Text>
+                        </div>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无周期节点流量记录" />
+                  )}
+                </div>
+
+                <div style={{ border: '1px solid var(--mcui-border)', borderRadius: 10, padding: '12px 14px' }}>
+                  <Typography.Text strong style={{ display: 'block', marginBottom: 10 }}>
+                    Top 客户端排行 ({analyticsRange})
+                  </Typography.Text>
+                  {analytics && analytics.topClients.length > 0 ? (
+                    <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                      {analytics.topClients.slice(0, 5).map((item, idx) => (
+                        <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <Space size={6} style={{ minWidth: 0 }}>
+                            <Tag style={{ marginInlineEnd: 0 }}>#{idx + 1}</Tag>
+                            <Typography.Text ellipsis style={{ maxWidth: 180 }}>
+                              {item.name}
+                            </Typography.Text>
+                          </Space>
+                          <Typography.Text className="mono" style={{ fontSize: 12.5 }}>
+                            {formatBytes(item.total)}
+                          </Typography.Text>
+                        </div>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无周期客户端流量记录" />
+                  )}
+                </div>
+              </div>
+            </Space>
+          );
+        })()}
+      </Card>
 
       <Card
         className="mcui-card"

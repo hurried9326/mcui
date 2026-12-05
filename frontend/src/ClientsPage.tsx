@@ -23,6 +23,8 @@ import {
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
+  HistoryOutlined,
+  KeyOutlined,
   PlusOutlined,
   QrcodeOutlined,
   RetweetOutlined,
@@ -40,7 +42,9 @@ import {
   type ConfigSyncResult,
   type ClientItem,
   type InboundItem,
+  type SecuritySettings,
   type ShareLinkItem,
+  type SubAccessLogItem,
   type SubscriptionBundle,
 } from './api';
 import { formatProtocolLabel, getCoreDescriptor } from './cores';
@@ -53,13 +57,16 @@ interface ClientFormValues {
   flow: string;
   totalGB: number;
   expiryDate?: dayjs.Dayjs | null;
+  trafficReset: 'never' | 'daily' | 'weekly' | 'monthly';
+  trafficResetDay: number;
   enable: boolean;
   comment: string;
   inboundIds: number[];
 }
 
-function subscriptionURL(subId: string): string {
-  return `${window.location.origin}/sub/${encodeURIComponent(subId)}`;
+function buildSubscriptionURL(subId: string, subBaseUrl?: string): string {
+  const base = (subBaseUrl || '').trim().replace(/\/+$/, '') || window.location.origin;
+  return `${base}/sub/${encodeURIComponent(subId)}`;
 }
 
 function showClientSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
@@ -78,9 +85,11 @@ export default function ClientsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ClientItem | null>(null);
   const [subModal, setSubModal] = useState<SubscriptionBundle | null>(null);
+  const [subLogsClient, setSubLogsClient] = useState<ClientItem | null>(null);
   const [appendNodeSuffix, setAppendNodeSuffix] = useState(false);
   const [nodeFormats, setNodeFormats] = useState<Record<string, 'link' | 'clash'>>({});
   const [form] = Form.useForm<ClientFormValues>();
+  const watchedTrafficReset = Form.useWatch('trafficReset', form) ?? 'never';
 
   const subLinkItems = useMemo<ShareLinkItem[]>(() => {
     if (!subModal) return [];
@@ -108,6 +117,19 @@ export default function ClientsPage() {
     queryKey: ['inbounds'],
     queryFn: () => apiRequest<InboundItem[]>('/api/inbounds'),
   });
+
+  const { data: securitySettings } = useQuery({
+    queryKey: ['security-settings'],
+    queryFn: () => apiRequest<SecuritySettings>('/api/settings/security'),
+  });
+
+  const { data: clientSubLogs = [], isLoading: loadingSubLogs } = useQuery({
+    queryKey: ['client-sub-logs', subLogsClient?.id],
+    queryFn: () => apiRequest<SubAccessLogItem[]>(`/api/clients/${subLogsClient!.id}/sub-logs?limit=50`),
+    enabled: !!subLogsClient,
+  });
+
+  const subscriptionURL = (subId: string) => buildSubscriptionURL(subId, securitySettings?.subBaseUrl);
 
   const inboundMap = useMemo(() => {
     const m = new Map<number, InboundItem>();
@@ -155,6 +177,8 @@ export default function ClientsPage() {
         flow: v.flow || '',
         totalBytes: v.totalGB > 0 ? Math.round(v.totalGB * 1024 * 1024 * 1024) : 0,
         expiryTime: v.expiryDate ? v.expiryDate.valueOf() : 0,
+        trafficReset: v.trafficReset || 'never',
+        trafficResetDay: v.trafficResetDay || 1,
         comment: v.comment || '',
         inboundIds: v.inboundIds || [],
         ...(!editing || form.isFieldTouched('enable') ? { enable: v.enable } : {}),
@@ -194,6 +218,15 @@ export default function ClientsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
+  const resetSubIdMutation = useMutation({
+    mutationFn: (id: number) => apiRequest<ClientItem>(`/api/clients/${id}/reset-sub-id`, { method: 'POST' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] });
+      message.success('订阅 SubID 已重置，旧订阅链接已立即失效');
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: number) => apiRequest<ConfigSyncResult>(`/api/clients/${id}`, { method: 'DELETE' }),
     onSuccess: (result) => {
@@ -220,6 +253,8 @@ export default function ClientsPage() {
       flow: 'xtls-rprx-vision',
       totalGB: 0,
       expiryDate: null,
+      trafficReset: 'never',
+      trafficResetDay: 1,
       enable: true,
       inboundIds: inbounds.map((i) => i.id),
     });
@@ -237,6 +272,8 @@ export default function ClientsPage() {
       flow: cl.flow,
       totalGB: cl.totalBytes > 0 ? Number((cl.totalBytes / 1073741824).toFixed(2)) : 0,
       expiryDate: cl.expiryTime > 0 ? dayjs(cl.expiryTime) : null,
+      trafficReset: cl.trafficReset || 'never',
+      trafficResetDay: cl.trafficResetDay || 1,
       enable: cl.enable,
       comment: cl.comment,
       inboundIds: cl.inboundIds ?? [],
@@ -447,7 +484,7 @@ export default function ClientsPage() {
             },
             {
               title: '操作',
-              width: 176,
+              width: 220,
               align: 'right',
               render: (_, r) => {
                 const subUrl = subscriptionURL(r.subId);
@@ -471,6 +508,14 @@ export default function ClientsPage() {
                     <Tooltip title="二维码与单节点链接">
                       <Button size="small" type="text" icon={<QrcodeOutlined />} onClick={() => openSubModal(r)} />
                     </Tooltip>
+                    <Tooltip title="订阅访问日志">
+                      <Button size="small" type="text" icon={<HistoryOutlined />} onClick={() => setSubLogsClient(r)} />
+                    </Tooltip>
+                    <Popconfirm title="重置后旧订阅链接将立即失效，确认重置 SubID？" onConfirm={() => resetSubIdMutation.mutate(r.id)}>
+                      <Tooltip title="重置 SubID">
+                        <Button size="small" type="text" icon={<KeyOutlined />} />
+                      </Tooltip>
+                    </Popconfirm>
                     <Tooltip title="编辑与分配节点">
                       <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
                     </Tooltip>
@@ -595,6 +640,27 @@ export default function ClientsPage() {
             <Form.Item name="expiryDate" label="到期时间 (留空长期有效)">
               <DatePicker showTime style={{ width: '100%' }} />
             </Form.Item>
+          </div>
+
+          <div className="mcui-form-grid-2">
+            <Form.Item name="trafficReset" label="流量自动重置周期 (UTC)">
+              <Select
+                options={[
+                  { label: '不自动重置', value: 'never' },
+                  { label: '每日 00:00', value: 'daily' },
+                  { label: '每周重置', value: 'weekly' },
+                  { label: '每月重置', value: 'monthly' },
+                ]}
+              />
+            </Form.Item>
+            {(watchedTrafficReset === 'monthly' || watchedTrafficReset === 'weekly') && (
+              <Form.Item
+                name="trafficResetDay"
+                label={watchedTrafficReset === 'weekly' ? '重置星期 (1=周一 ~ 7=周日)' : '每月重置日 (1 ~ 31)'}
+              >
+                <InputNumber min={1} max={watchedTrafficReset === 'weekly' ? 7 : 31} style={{ width: '100%' }} />
+              </Form.Item>
+            )}
           </div>
 
           <Form.Item name="comment" label="备注">
@@ -832,6 +898,54 @@ export default function ClientsPage() {
             </div>
           </Space>
         )}
+      </Modal>
+
+      <Modal
+        title={subLogsClient ? `订阅访问日志 — ${subLogsClient.email}` : '订阅访问日志'}
+        open={!!subLogsClient}
+        onCancel={() => setSubLogsClient(null)}
+        footer={null}
+        width={720}
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          loading={loadingSubLogs}
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          dataSource={clientSubLogs}
+          locale={{ emptyText: '暂无订阅访问记录' }}
+          columns={[
+            {
+              title: '时间',
+              dataIndex: 'createdAt',
+              width: 155,
+              render: (v: number) => <span className="mono">{dayjs(v).format('YYYY-MM-DD HH:mm:ss')}</span>,
+            },
+            {
+              title: '来源 IP',
+              dataIndex: 'ip',
+              width: 130,
+              render: (v: string) => <span className="mono">{v}</span>,
+            },
+            {
+              title: '格式',
+              dataIndex: 'format',
+              width: 90,
+              render: (v: string) => <Tag>{v || 'base64'}</Tag>,
+            },
+            {
+              title: '状态',
+              dataIndex: 'statusCode',
+              width: 80,
+              render: (v: number) => <Tag color={v === 200 ? 'success' : v === 429 ? 'warning' : 'error'}>{v}</Tag>,
+            },
+            {
+              title: 'User-Agent',
+              dataIndex: 'userAgent',
+              ellipsis: true,
+            },
+          ]}
+        />
       </Modal>
     </Space>
   );
