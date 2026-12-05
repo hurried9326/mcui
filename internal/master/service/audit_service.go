@@ -12,11 +12,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const securitySettingsKey = "security_settings"
+const (
+	securitySettingsKey = "security_settings"
+	DefaultSubPath      = "/sub"
+)
 
 type SecuritySettings struct {
 	PanelBasePath       string `json:"panelBasePath"`
 	PanelBasePathLocked bool   `json:"panelBasePathLocked,omitempty"`
+	SubPath             string `json:"subPath"`
+	SubPathLocked       bool   `json:"subPathLocked,omitempty"`
 	SubBaseURL          string `json:"subBaseUrl"`
 	SubRateLimitPerMin  int    `json:"subRateLimitPerMin"`
 	SubLogEnabled       bool   `json:"subLogEnabled"`
@@ -118,9 +123,43 @@ func (s *AuditService) PruneOldLogs(retentionDays int) {
 
 func defaultSecuritySettings() SecuritySettings {
 	return SecuritySettings{
+		SubPath:            DefaultSubPath,
 		SubRateLimitPerMin: 30,
 		SubLogEnabled:      true,
 	}
+}
+
+func NormalizeSubPath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" || p == "/" {
+		return DefaultSubPath, nil
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return DefaultSubPath, nil
+	}
+	if strings.Contains(p, "..") || strings.Contains(p, "//") || strings.ContainsAny(p, " \t\r\n?#\\") {
+		return "", errors.New("subPath contains invalid characters")
+	}
+	lower := strings.ToLower(p)
+	for _, reserved := range []string{"/api", "/dl", "/install-agent.sh", "/.well-known", "/assets"} {
+		if lower == reserved || strings.HasPrefix(lower, reserved+"/") {
+			return "", errors.New("subPath conflicts with reserved system path")
+		}
+	}
+	return p, nil
+}
+
+func PathsConflict(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	la := strings.ToLower(strings.TrimRight(a, "/"))
+	lb := strings.ToLower(strings.TrimRight(b, "/"))
+	return la == lb || strings.HasPrefix(la, lb+"/") || strings.HasPrefix(lb, la+"/")
 }
 
 func NormalizePanelBasePath(raw string) (string, error) {
@@ -132,7 +171,7 @@ func NormalizePanelBasePath(raw string) (string, error) {
 		p = "/" + p
 	}
 	p = strings.TrimRight(p, "/")
-	if strings.Contains(p, "..") || strings.ContainsAny(p, " \t\r\n?#\\") {
+	if strings.Contains(p, "..") || strings.Contains(p, "//") || strings.ContainsAny(p, " \t\r\n?#\\") {
 		return "", errors.New("panelBasePath contains invalid characters")
 	}
 	lower := strings.ToLower(p)
@@ -157,6 +196,11 @@ func (s *AuditService) GetSecuritySettings() (SecuritySettings, error) {
 	if strings.TrimSpace(row.Value) != "" {
 		_ = json.Unmarshal([]byte(row.Value), &cfg)
 	}
+	if normSub, serr := NormalizeSubPath(cfg.SubPath); serr == nil {
+		cfg.SubPath = normSub
+	} else {
+		cfg.SubPath = DefaultSubPath
+	}
 	if cfg.SubRateLimitPerMin < 0 {
 		cfg.SubRateLimitPerMin = 0
 	}
@@ -167,6 +211,13 @@ func (s *AuditService) UpdateSecuritySettings(in SecuritySettings) (SecuritySett
 	normBase, err := NormalizePanelBasePath(in.PanelBasePath)
 	if err != nil {
 		return SecuritySettings{}, err
+	}
+	normSub, err := NormalizeSubPath(in.SubPath)
+	if err != nil {
+		return SecuritySettings{}, err
+	}
+	if PathsConflict(normBase, normSub) {
+		return SecuritySettings{}, errors.New("panelBasePath conflicts with subPath")
 	}
 	subBase := strings.TrimRight(strings.TrimSpace(in.SubBaseURL), "/")
 	if subBase != "" {
@@ -182,6 +233,7 @@ func (s *AuditService) UpdateSecuritySettings(in SecuritySettings) (SecuritySett
 
 	next := SecuritySettings{
 		PanelBasePath:      normBase,
+		SubPath:            normSub,
 		SubBaseURL:         subBase,
 		SubRateLimitPerMin: rateLimit,
 		SubLogEnabled:      in.SubLogEnabled,

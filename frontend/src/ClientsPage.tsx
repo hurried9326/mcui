@@ -64,9 +64,16 @@ interface ClientFormValues {
   inboundIds: number[];
 }
 
-function buildSubscriptionURL(subId: string, subBaseUrl?: string): string {
+function normalizeClientSubPath(subPath?: string): string {
+  const trimmed = (subPath || '').trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === '/') return '/sub';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function buildSubscriptionURL(subId: string, subBaseUrl?: string, subPath?: string): string {
   const base = (subBaseUrl || '').trim().replace(/\/+$/, '') || window.location.origin;
-  return `${base}/sub/${encodeURIComponent(subId)}`;
+  const path = normalizeClientSubPath(subPath);
+  return `${base}${path}/${encodeURIComponent(subId)}`;
 }
 
 function showClientSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
@@ -129,7 +136,8 @@ export default function ClientsPage() {
     enabled: !!subLogsClient,
   });
 
-  const subscriptionURL = (subId: string) => buildSubscriptionURL(subId, securitySettings?.subBaseUrl);
+  const subscriptionURL = (subId: string) =>
+    buildSubscriptionURL(subId, securitySettings?.subBaseUrl, securitySettings?.subPath);
 
   const inboundMap = useMemo(() => {
     const m = new Map<number, InboundItem>();

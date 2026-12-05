@@ -38,6 +38,7 @@ type Config struct {
 	BinDir         string
 	DataDir        string
 	BasePath       string
+	SubPath        string
 	TrustedProxies []string
 }
 
@@ -91,6 +92,13 @@ func New(
 		}
 		cfg.BasePath = normBase
 	}
+	if strings.TrimSpace(cfg.SubPath) != "" {
+		normSub, serr := service.NormalizeSubPath(cfg.SubPath)
+		if serr != nil {
+			return nil, serr
+		}
+		cfg.SubPath = normSub
+	}
 	authSvc, err := service.NewAuthService(gdb)
 	if err != nil {
 		return nil, err
@@ -122,6 +130,20 @@ func New(
 	notifySvc := service.NewNotifyService(gdb)
 	auditSvc := service.NewAuditService(gdb)
 	secCfg, _ := auditSvc.GetSecuritySettings()
+	effectiveBase := cfg.BasePath
+	if effectiveBase == "" {
+		effectiveBase = secCfg.PanelBasePath
+	}
+	effectiveSub := cfg.SubPath
+	if effectiveSub == "" {
+		effectiveSub = secCfg.SubPath
+	}
+	if effectiveSub == "" {
+		effectiveSub = service.DefaultSubPath
+	}
+	if service.PathsConflict(effectiveBase, effectiveSub) {
+		return nil, errors.New("base-path conflicts with sub-path")
+	}
 	nodeSvc.SetEventHook(notifySvc.Notify)
 	acmeSvc.SetEventHook(notifySvc.Notify)
 
@@ -151,7 +173,7 @@ func New(
 	}
 	s.tgBotSvc = service.NewTelegramBotService(notifySvc, nodeSvc, coreSvc, clientSvc, func() string {
 		return s.getCachedSecuritySettings().SubBaseURL
-	})
+	}, s.effectiveSubPath)
 
 	if tunnels != nil {
 		tunnels.SetBinaryHandler(func(rw http.ResponseWriter, req *http.Request, _ uint) {
@@ -330,27 +352,61 @@ func (s *Server) effectiveBasePath() string {
 	return s.getCachedSecuritySettings().PanelBasePath
 }
 
+func (s *Server) effectiveSubPath() string {
+	if s.cfg.SubPath != "" {
+		return s.cfg.SubPath
+	}
+	if p := s.getCachedSecuritySettings().SubPath; p != "" {
+		return p
+	}
+	return service.DefaultSubPath
+}
+
+func (s *Server) isSubscriptionEndpointPath(p string) bool {
+	sp := s.effectiveSubPath()
+	return p == sp || strings.HasPrefix(p, sp+"/")
+}
+
+func (s *Server) matchSubscriptionPath(p string) (string, bool) {
+	sp := s.effectiveSubPath()
+	prefix := sp + "/"
+	if !strings.HasPrefix(p, prefix) {
+		return "", false
+	}
+	subID := strings.TrimPrefix(p, prefix)
+	if subID == "" || strings.Contains(subID, "/") {
+		return "", false
+	}
+	return subID, true
+}
+
 // SubscriptionHandler returns an HTTP handler that serves only end-user subscription URLs.
 // Useful when exposing subscriptions on a dedicated domain or port separate from the admin panel.
 func (s *Server) SubscriptionHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /sub/{subId}", s.handleSubscription)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		mux.ServeHTTP(w, r)
+		subID, ok := s.matchSubscriptionPath(r.URL.Path)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		s.serveSubscription(w, r, subID)
 	})
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Public: Agent bootstrap script, binary download, enrollment, tunnel, and end-user subscriptions
+	// Public: Agent bootstrap script, binary download, enrollment, tunnel, and ACME HTTP-01 challenge
 	mux.HandleFunc("GET /install-agent.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /dl/{artifact}", s.handleDownloadAgentBinary)
 	mux.HandleFunc("POST /api/agent/enroll", s.handleAgentEnroll)
 	mux.HandleFunc("GET /api/agent/tunnel", s.handleAgentTunnel)
-	mux.HandleFunc("GET /sub/{subId}", s.handleSubscription)
 	mux.HandleFunc("GET /.well-known/acme-challenge/{token}", s.handleACMEHTTPChallenge)
 
 	// Public Auth endpoints
@@ -442,8 +498,17 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 
+		if subID, ok := s.matchSubscriptionPath(r.URL.Path); ok {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+				return
+			}
+			s.serveSubscription(w, r, subID)
+			return
+		}
+
 		// Apply optional custom panel base path while keeping public machine endpoints at root.
-		if bp := s.effectiveBasePath(); bp != "" && !isPublicRootEndpoint(r.URL.Path) {
+		if bp := s.effectiveBasePath(); bp != "" && !s.isPublicRootEndpoint(r.URL.Path) {
 			if r.URL.Path == bp || strings.HasPrefix(r.URL.Path, bp+"/") {
 				r2 := r.Clone(r.Context())
 				stripped := strings.TrimPrefix(r.URL.Path, bp)
@@ -495,12 +560,12 @@ func (s *Server) Handler() http.Handler {
 	}))
 }
 
-func isPublicRootEndpoint(p string) bool {
+func (s *Server) isPublicRootEndpoint(p string) bool {
 	return p == "/install-agent.sh" ||
 		strings.HasPrefix(p, "/dl/") ||
 		p == "/api/agent/enroll" ||
 		p == "/api/agent/tunnel" ||
-		strings.HasPrefix(p, "/sub/") ||
+		s.isSubscriptionEndpointPath(p) ||
 		strings.HasPrefix(p, "/.well-known/acme-challenge/")
 }
 
@@ -1268,14 +1333,10 @@ func (s *Server) handleGetClientLinks(w http.ResponseWriter, r *http.Request, _ 
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*sub.SubscriptionBundle]{Success: true, Obj: bundle})
 }
 
-func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
-	subID := r.PathValue("subId")
+func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, subID string) {
 	ip := s.clientIP(r)
 	secCfg := s.getCachedSecuritySettings()
 	format := subscriptionFormat(r)
-	if format == "" {
-		format = "base64"
-	}
 	if !s.allowSubRequest(ip, subID, secCfg.SubRateLimitPerMin, time.Now()) {
 		if secCfg.SubLogEnabled {
 			s.auditSvc.RecordSubAccess(0, subID, "", ip, r.UserAgent(), format, http.StatusTooManyRequests)
@@ -1301,11 +1362,18 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		expireSec = cl.ExpiryTime / 1000
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Subscription-Userinfo", fmt.Sprintf(
 		"upload=%d; download=%d; total=%d; expire=%d",
 		cl.Up, cl.Down, cl.TotalBytes, expireSec,
 	))
 	w.Header().Set("Profile-Title", cl.Email)
+
+	subPath := s.effectiveSubPath()
+	origin := s.subscriptionOrigin(r, secCfg)
+	if format != "html" && format != "info" && origin != "" {
+		w.Header().Set("Profile-Web-Page-Url", origin+subPath+"/"+url.PathEscape(cl.SubID))
+	}
 
 	skipProtocols := make(map[string]bool)
 	for _, rawParam := range []string{r.URL.Query().Get("skip"), r.URL.Query().Get("exclude")} {
@@ -1316,12 +1384,41 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	switch subscriptionFormat(r) {
+	switch format {
+	case "html":
+		info := sub.BuildSubscriptionInfo(bundle, origin, subPath, r.URL.RawQuery)
+		htmlBytes, err := sub.RenderSubscriptionHTML(info)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(htmlBytes)
+	case "info":
+		info := sub.BuildSubscriptionInfo(bundle, origin, subPath, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(info)
 	case "raw":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		_, _ = w.Write([]byte(strings.Join(bundle.Links, "\n")))
 	case "clash", "mihomo":
 		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		_, _ = w.Write([]byte(sub.BuildClashYAML(bundle, skipProtocols)))
 	case "singbox", "sing-box":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1330,15 +1427,41 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		_, _ = w.Write(rawCfg)
 	default:
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		_, _ = w.Write([]byte(bundle.RawB64))
 	}
 }
 
+func (s *Server) subscriptionOrigin(r *http.Request, secCfg service.SecuritySettings) string {
+	if subBase := strings.TrimRight(strings.TrimSpace(secCfg.SubBaseURL), "/"); subBase != "" {
+		return subBase
+	}
+	if r != nil && validInstallHost(r.Host) {
+		scheme := "http"
+		if s.isHTTPS(r) {
+			scheme = "https"
+		}
+		return fmt.Sprintf("%s://%s", scheme, r.Host)
+	}
+	return ""
+}
+
 func subscriptionFormat(r *http.Request) string {
-	if format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))); format != "" {
+	q := r.URL.Query()
+	if q.Get("html") == "1" || strings.EqualFold(q.Get("view"), "html") {
+		return "html"
+	}
+	if format := strings.ToLower(strings.TrimSpace(q.Get("format"))); format != "" {
 		return format
 	}
 
@@ -1347,7 +1470,11 @@ func subscriptionFormat(r *http.Request) string {
 	case strings.Contains(userAgent, "sing-box"),
 		strings.Contains(userAgent, "singbox"),
 		strings.Contains(userAgent, "hiddify"),
-		strings.Contains(userAgent, "sfm"):
+		strings.Contains(userAgent, "sfm"),
+		strings.Contains(userAgent, "sfa"),
+		strings.Contains(userAgent, "sfi"),
+		strings.Contains(userAgent, "sft"),
+		strings.Contains(userAgent, "karing"):
 		return "singbox"
 	case strings.Contains(userAgent, "clash"),
 		strings.Contains(userAgent, "mihomo"),
@@ -1355,11 +1482,46 @@ func subscriptionFormat(r *http.Request) string {
 		strings.Contains(userAgent, "flclash"),
 		strings.Contains(userAgent, "stash"),
 		strings.Contains(userAgent, "verge"),
-		strings.Contains(userAgent, "nekobox"):
+		strings.Contains(userAgent, "nekobox"),
+		strings.Contains(userAgent, "rabbit-hole"),
+		strings.Contains(userAgent, "sparkle"),
+		strings.Contains(userAgent, "koala-clash"):
 		return "clash"
-	default:
-		return ""
+	case isBase64SubClientUA(userAgent):
+		return "base64"
 	}
+
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	switch {
+	case strings.Contains(accept, "text/html"):
+		return "html"
+	case strings.Contains(accept, "yaml"):
+		return "clash"
+	case strings.Contains(accept, "application/json"):
+		return "singbox"
+	default:
+		return "base64"
+	}
+}
+
+func isBase64SubClientUA(userAgent string) bool {
+	for _, token := range []string{
+		"v2ray",
+		"shadowrocket",
+		"quantumult",
+		"surge",
+		"loon",
+		"happ",
+		"incy",
+		"streisand",
+		"foxray",
+		"nekoray",
+	} {
+		if strings.Contains(userAgent, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
@@ -1829,7 +1991,7 @@ func (s *Server) spaHandler() http.Handler {
 			writeJSON(w, http.StatusNotFound, proto.APIEnvelope[any]{Msg: "endpoint not found"})
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/sub/") || r.URL.Path == "/sub" ||
+		if s.isSubscriptionEndpointPath(r.URL.Path) ||
 			strings.HasPrefix(r.URL.Path, "/dl/") || r.URL.Path == "/dl" {
 			http.NotFound(w, r)
 			return

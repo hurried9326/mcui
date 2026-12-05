@@ -146,6 +146,10 @@ func (s *Server) handleGetSecuritySettings(w http.ResponseWriter, _ *http.Reques
 		cfg.PanelBasePath = s.cfg.BasePath
 		cfg.PanelBasePathLocked = true
 	}
+	if s.cfg.SubPath != "" {
+		cfg.SubPath = s.cfg.SubPath
+		cfg.SubPathLocked = true
+	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.SecuritySettings]{Success: true, Obj: cfg})
 }
 
@@ -155,9 +159,36 @@ func (s *Server) handleUpdateSecuritySettings(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	if s.cfg.BasePath != "" {
+	if s.cfg.BasePath != "" || s.cfg.SubPath != "" {
 		if prev, err := s.auditSvc.GetSecuritySettings(); err == nil {
-			in.PanelBasePath = prev.PanelBasePath
+			if s.cfg.BasePath != "" {
+				in.PanelBasePath = prev.PanelBasePath
+			}
+			if s.cfg.SubPath != "" {
+				in.SubPath = prev.SubPath
+			}
+		}
+	}
+	if s.cfg.BasePath != "" {
+		normSub, serr := service.NormalizeSubPath(in.SubPath)
+		if serr != nil {
+			writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: serr.Error()})
+			return
+		}
+		if service.PathsConflict(s.cfg.BasePath, normSub) {
+			writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "subPath conflicts with panelBasePath"})
+			return
+		}
+	}
+	if s.cfg.SubPath != "" {
+		normBase, berr := service.NormalizePanelBasePath(in.PanelBasePath)
+		if berr != nil {
+			writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: berr.Error()})
+			return
+		}
+		if service.PathsConflict(normBase, s.cfg.SubPath) {
+			writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "panelBasePath conflicts with subPath"})
+			return
 		}
 	}
 	cfg, err := s.auditSvc.UpdateSecuritySettings(in)
@@ -170,8 +201,12 @@ func (s *Server) handleUpdateSecuritySettings(w http.ResponseWriter, r *http.Req
 		cfg.PanelBasePath = s.cfg.BasePath
 		cfg.PanelBasePathLocked = true
 	}
+	if s.cfg.SubPath != "" {
+		cfg.SubPath = s.cfg.SubPath
+		cfg.SubPathLocked = true
+	}
 	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.security", "security",
-		fmt.Sprintf("basePath=%q subBase=%q rateLimit=%d", cfg.PanelBasePath, cfg.SubBaseURL, cfg.SubRateLimitPerMin), true)
+		fmt.Sprintf("basePath=%q subPath=%q subBase=%q rateLimit=%d", cfg.PanelBasePath, cfg.SubPath, cfg.SubBaseURL, cfg.SubRateLimitPerMin), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.SecuritySettings]{Success: true, Obj: cfg})
 }
 

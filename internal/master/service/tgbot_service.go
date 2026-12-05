@@ -21,6 +21,7 @@ type TelegramBotService struct {
 	coreSvc     *CoreService
 	clientSvc   *ClientService
 	subBaseFunc func() string
+	subPathFunc func() string
 	httpClient  *http.Client
 	offset      int64
 }
@@ -31,6 +32,7 @@ func NewTelegramBotService(
 	coreSvc *CoreService,
 	clientSvc *ClientService,
 	subBaseFunc func() string,
+	subPathFunc func() string,
 ) *TelegramBotService {
 	return &TelegramBotService{
 		notifySvc:   notifySvc,
@@ -38,6 +40,7 @@ func NewTelegramBotService(
 		coreSvc:     coreSvc,
 		clientSvc:   clientSvc,
 		subBaseFunc: subBaseFunc,
+		subPathFunc: subPathFunc,
 		httpClient:  &http.Client{Timeout: 35 * time.Second},
 	}
 }
@@ -308,7 +311,13 @@ func (b *TelegramBotService) handleCommand(ctx context.Context, text string) str
 				if b.subBaseFunc != nil {
 					base = strings.TrimRight(strings.TrimSpace(b.subBaseFunc()), "/")
 				}
-				subPath := "/sub/" + url.PathEscape(cl.SubID)
+				subPrefix := DefaultSubPath
+				if b.subPathFunc != nil {
+					if p := strings.TrimRight(strings.TrimSpace(b.subPathFunc()), "/"); p != "" {
+						subPrefix = p
+					}
+				}
+				subPath := subPrefix + "/" + url.PathEscape(cl.SubID)
 				if base != "" {
 					return fmt.Sprintf("客户端 %s 订阅链接:\n%s%s", cl.Email, base, subPath)
 				}

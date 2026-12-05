@@ -632,3 +632,195 @@ func TestSubscriptionSubIDWithReservedPathCharacters(t *testing.T) {
 		t.Fatalf("Profile-Title = %q, want client matching encoded SubID", got)
 	}
 }
+
+func TestSubscriptionHeaderNegotiationAndCustomSubPath(t *testing.T) {
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "sub-custom.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	srv, err := server.New(gdb, tunnel.NewManager(), hub.New(), server.Config{BinDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	handler := srv.Handler()
+	subOnlyHandler := srv.SubscriptionHandler()
+
+	doAdmin := func(method, target, token string, body any) *httptest.ResponseRecorder {
+		var reader io.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, target, reader)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginRec := doAdmin(http.MethodPost, "/api/auth/login", "", map[string]string{
+		"username": "admin",
+		"password": "admin",
+	})
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login HTTP %d: %s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginEnv proto.APIEnvelope[map[string]any]
+	_ = json.NewDecoder(loginRec.Body).Decode(&loginEnv)
+	token, _ := loginEnv.Obj["token"].(string)
+
+	nodeRec := doAdmin(http.MethodPost, "/api/nodes", token, service.CreateNodeInput{
+		Name:       "sg-01",
+		PublicHost: "sg.example.com",
+	})
+	var nodeEnv proto.APIEnvelope[service.NodeWithEnroll]
+	_ = json.NewDecoder(nodeRec.Body).Decode(&nodeEnv)
+	nodeID := nodeEnv.Obj.Node.ID
+
+	if err := gdb.Create(&model.NodeCore{
+		NodeID:           nodeID,
+		CoreType:         proto.CoreXray,
+		Installed:        true,
+		InstalledVersion: "v26.10.31",
+		State:            proto.CoreStopped,
+	}).Error; err != nil {
+		t.Fatalf("seed core: %v", err)
+	}
+
+	ibRec := doAdmin(http.MethodPost, "/api/inbounds", token, service.InboundInput{
+		NodeID:   nodeID,
+		CoreType: proto.CoreXray,
+		Remark:   "SG-VLESS",
+		Port:     443,
+		Protocol: proto.ProtocolVLESS,
+	})
+	var ibEnv proto.APIEnvelope[model.Inbound]
+	_ = json.NewDecoder(ibRec.Body).Decode(&ibEnv)
+
+	clRec := doAdmin(http.MethodPost, "/api/clients", token, service.ClientInput{
+		Email:      "subuser@example.com",
+		SubID:      "subuser-01",
+		TotalBytes: 10 * 1024 * 1024 * 1024,
+		InboundIDs: []uint{ibEnv.Obj.ID},
+	})
+	if clRec.Code != http.StatusCreated {
+		t.Fatalf("create client HTTP %d: %s", clRec.Code, clRec.Body.String())
+	}
+
+	// 1. Browser Accept: text/html receives the HTML status page
+	browserReq := httptest.NewRequest(http.MethodGet, "https://panel.example.com/sub/subuser-01", nil)
+	browserReq.Host = "panel.example.com"
+	browserReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+	browserReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	browserRec := httptest.NewRecorder()
+	handler.ServeHTTP(browserRec, browserReq)
+	if browserRec.Code != http.StatusOK {
+		t.Fatalf("browser GET /sub/subuser-01 status = %d", browserRec.Code)
+	}
+	if ct := browserRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("browser Content-Type = %q, want text/html", ct)
+	}
+	if !strings.Contains(browserRec.Body.String(), "subuser@example.com") || !strings.Contains(browserRec.Body.String(), "10.00 GB") {
+		t.Fatalf("browser HTML missing user or quota info:\n%s", browserRec.Body.String())
+	}
+
+	// 2. ?format=info returns JSON summary
+	infoReq := httptest.NewRequest(http.MethodGet, "/sub/subuser-01?format=info", nil)
+	infoRec := httptest.NewRecorder()
+	handler.ServeHTTP(infoRec, infoReq)
+	if infoRec.Code != http.StatusOK || !strings.HasPrefix(infoRec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("?format=info unexpected response: %d %q", infoRec.Code, infoRec.Header().Get("Content-Type"))
+	}
+	var info sub.SubscriptionInfo
+	if err := json.NewDecoder(infoRec.Body).Decode(&info); err != nil {
+		t.Fatalf("decode info JSON: %v", err)
+	}
+	if info.Email != "subuser@example.com" || info.NodeCount != 1 || info.RemainingBytes != 10*1024*1024*1024 {
+		t.Fatalf("unexpected SubscriptionInfo: %+v", info)
+	}
+
+	// 3. Header-based negotiation: Accept yaml / json, and proxy UA overrides Accept: text/html
+	yamlReq := httptest.NewRequest(http.MethodGet, "/sub/subuser-01", nil)
+	yamlReq.Header.Set("Accept", "application/yaml")
+	yamlRec := httptest.NewRecorder()
+	handler.ServeHTTP(yamlRec, yamlReq)
+	if !strings.HasPrefix(yamlRec.Header().Get("Content-Type"), "text/yaml") || !strings.Contains(yamlRec.Body.String(), "proxies:") {
+		t.Fatalf("Accept application/yaml failed: %q %s", yamlRec.Header().Get("Content-Type"), yamlRec.Body.String())
+	}
+
+	jsonReq := httptest.NewRequest(http.MethodGet, "/sub/subuser-01", nil)
+	jsonReq.Header.Set("Accept", "application/json")
+	jsonRec := httptest.NewRecorder()
+	handler.ServeHTTP(jsonRec, jsonReq)
+	if !strings.HasPrefix(jsonRec.Header().Get("Content-Type"), "application/json") || !strings.Contains(jsonRec.Body.String(), `"outbounds"`) {
+		t.Fatalf("Accept application/json failed: %q %s", jsonRec.Header().Get("Content-Type"), jsonRec.Body.String())
+	}
+
+	clashReq := httptest.NewRequest(http.MethodGet, "/sub/subuser-01", nil)
+	clashReq.Header.Set("User-Agent", "clash-verge/v2.0")
+	clashReq.Header.Set("Accept", "text/html, */*")
+	clashRec := httptest.NewRecorder()
+	handler.ServeHTTP(clashRec, clashReq)
+	if !strings.HasPrefix(clashRec.Header().Get("Content-Type"), "text/yaml") {
+		t.Fatalf("proxy UA with text/html Accept should return text/yaml, got %q", clashRec.Header().Get("Content-Type"))
+	}
+
+	headReq := httptest.NewRequest(http.MethodHead, "/sub/subuser-01", nil)
+	headReq.Header.Set("User-Agent", "clash-verge/v2.0")
+	headRec := httptest.NewRecorder()
+	handler.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 || headRec.Header().Get("Subscription-Userinfo") == "" {
+		t.Fatalf("HEAD request unexpected: code=%d len=%d userinfo=%q", headRec.Code, headRec.Body.Len(), headRec.Header().Get("Subscription-Userinfo"))
+	}
+
+	// 4. Customize panelBasePath, subPath, and subBaseUrl together
+	secRec := doAdmin(http.MethodPut, "/api/settings/security", token, service.SecuritySettings{
+		PanelBasePath:      "/panel-sec",
+		SubPath:            "/feed/v1",
+		SubBaseURL:         "https://sub.example.com:2096",
+		SubRateLimitPerMin: 30,
+		SubLogEnabled:      true,
+	})
+	if secRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/settings/security HTTP %d: %s", secRec.Code, secRec.Body.String())
+	}
+
+	// Old /sub path must 404 on SubscriptionHandler and root panel paths must 404
+	oldSubRec := httptest.NewRequest(http.MethodGet, "/sub/subuser-01", nil)
+	oldSubW := httptest.NewRecorder()
+	subOnlyHandler.ServeHTTP(oldSubW, oldSubRec)
+	if oldSubW.Code != http.StatusNotFound {
+		t.Fatalf("old /sub path on SubscriptionHandler = %d, want 404", oldSubW.Code)
+	}
+
+	rootPanelRec := httptest.NewRecorder()
+	handler.ServeHTTP(rootPanelRec, httptest.NewRequest(http.MethodGet, "/api/auth/me", nil))
+	if rootPanelRec.Code != http.StatusNotFound {
+		t.Fatalf("unprefixed panel path when panelBasePath set = %d, want 404", rootPanelRec.Code)
+	}
+
+	// Custom subPath works on BOTH main Handler (without panelBasePath) and standalone SubscriptionHandler
+	for _, h := range []http.Handler{handler, subOnlyHandler} {
+		req := httptest.NewRequest(http.MethodGet, "/feed/v1/subuser-01", nil)
+		req.Header.Set("User-Agent", "mihomo/1.19")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/yaml") {
+			t.Fatalf("GET /feed/v1/subuser-01 unexpected: code=%d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if got := rec.Header().Get("Profile-Web-Page-Url"); got != "https://sub.example.com:2096/feed/v1/subuser-01" {
+			t.Fatalf("Profile-Web-Page-Url = %q, want dedicated domain + custom subPath", got)
+		}
+	}
+}

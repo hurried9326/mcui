@@ -74,6 +74,7 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
       }),
     onSuccess: (saved) => {
       qc.setQueryData(['security-settings'], saved);
+      secForm.setFieldsValue(saved);
       const nextBase = saved.panelBasePath || '';
       if (!saved.panelBasePathLocked && nextBase !== getBasePath()) {
         message.success('面板安全路径已更新，正在跳转至新入口...');
@@ -214,19 +215,32 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
             type="info"
             showIcon
             style={{ marginBottom: 14 }}
-            title="自定义面板安全路径（如 /panel-9a3f）生效后，未携带该前缀访问面板入口将返回 404；Agent 隧道与订阅端点不受影响。如需物理隔离端口，可在启动主控时传入 -sub-addr :2096。"
+            title="自定义面板安全路径（如 /panel-9a3f）生效后，未携带该前缀访问面板入口将返回 404；Agent 隧道与订阅端点不受影响。订阅子路径默认 /sub，无论是否配置独立订阅域名均会沿用该子路径。如需物理隔离端口，可在启动主控时传入 -sub-addr :2096。"
           />
-          <Form.Item
-            name="panelBasePath"
-            label="面板自定义安全路径 (Base Path，留空为根路径 /)"
-            extra={
-              securitySettings?.panelBasePathLocked
-                ? '当前由主控启动参数 -base-path / MCUI_BASE_PATH 锁定，如需修改请调整启动参数后重启。'
-                : undefined
-            }
-          >
-            <Input className="mono" placeholder="/panel-secret" disabled={!!securitySettings?.panelBasePathLocked} />
-          </Form.Item>
+          <div className="mcui-form-grid-2">
+            <Form.Item
+              name="panelBasePath"
+              label="面板自定义安全路径 (Base Path，留空为根路径 /)"
+              extra={
+                securitySettings?.panelBasePathLocked
+                  ? '当前由主控启动参数 -base-path / MCUI_BASE_PATH 锁定，如需修改请调整启动参数后重启。'
+                  : undefined
+              }
+            >
+              <Input className="mono" placeholder="/panel-secret" disabled={!!securitySettings?.panelBasePathLocked} />
+            </Form.Item>
+            <Form.Item
+              name="subPath"
+              label="订阅子路径 (Sub Path，默认 /sub)"
+              extra={
+                securitySettings?.subPathLocked
+                  ? '当前由主控启动参数 -sub-path / MCUI_SUB_PATH 锁定，如需修改请调整启动参数后重启。'
+                  : '无论使用当前面板域名还是独立订阅域名，均使用此子路径（如 /sub 或 /s/feed）。'
+              }
+            >
+              <Input className="mono" placeholder="/sub" disabled={!!securitySettings?.subPathLocked} />
+            </Form.Item>
+          </div>
           <Form.Item name="subBaseUrl" label="独立订阅域名 / 入口地址 (留空则使用当前面板域名)">
             <Input className="mono" placeholder="https://sub.example.com:2096" />
           </Form.Item>

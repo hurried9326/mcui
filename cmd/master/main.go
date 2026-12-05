@@ -27,12 +27,14 @@ func main() {
 		defaultTrustedProxies = v
 	}
 	defaultBasePath := os.Getenv("MCUI_BASE_PATH")
+	defaultSubPath := os.Getenv("MCUI_SUB_PATH")
 	defaultSubAddr := os.Getenv("MCUI_SUB_ADDR")
 	var (
 		dbPath         = flag.String("db", "./data/mcui.db", "Path to SQLite database")
 		addr           = flag.String("addr", "127.0.0.1:2053", "HTTP(S) listen address")
 		binDir         = flag.String("bin-dir", "./bin", "Directory holding prebuilt mcui-agent binaries")
 		basePath       = flag.String("base-path", defaultBasePath, "Optional custom panel URL base path (e.g. /panel-secret)")
+		subPath        = flag.String("sub-path", defaultSubPath, "Optional custom subscription URL subpath (default /sub)")
 		tlsCert        = flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 		tlsKey         = flag.String("tls-key", "", "Optional TLS private key PEM path")
 		subAddr        = flag.String("sub-addr", defaultSubAddr, "Optional standalone subscription HTTP(S) listen address (e.g. :2096)")
@@ -69,6 +71,7 @@ func main() {
 		BinDir:         *binDir,
 		DataDir:        filepath.Dir(*dbPath),
 		BasePath:       *basePath,
+		SubPath:        *subPath,
 		TrustedProxies: []string{*trustedProxies},
 	})
 	if err != nil {

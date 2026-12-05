@@ -291,3 +291,67 @@ func TestNormalizePanelBasePath(t *testing.T) {
 		t.Fatal("expected reserved path /api/secret to be rejected")
 	}
 }
+
+func TestNormalizeSubPathAndSecurityConflict(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"", DefaultSubPath, false},
+		{"/", DefaultSubPath, false},
+		{"sub", "/sub", false},
+		{"s/feed/", "/s/feed", false},
+		{"/api/sub", "", true},
+		{"/assets/sub", "", true},
+		{"/../sub", "", true},
+		{"/sub?a=1", "", true},
+	} {
+		got, err := NormalizeSubPath(tc.raw)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NormalizeSubPath(%q) err=%v, wantErr=%v", tc.raw, err, tc.wantErr)
+		}
+		if err == nil && got != tc.want {
+			t.Fatalf("NormalizeSubPath(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	gdb, err := db.Open(filepath.Join(t.TempDir(), "sec.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	auditSvc := NewAuditService(gdb)
+	defCfg, err := auditSvc.GetSecuritySettings()
+	if err != nil {
+		t.Fatalf("GetSecuritySettings: %v", err)
+	}
+	if defCfg.SubPath != DefaultSubPath {
+		t.Fatalf("default SubPath = %q, want %q", defCfg.SubPath, DefaultSubPath)
+	}
+
+	updated, err := auditSvc.UpdateSecuritySettings(SecuritySettings{
+		PanelBasePath:      "/panel-abc",
+		SubPath:            "feed/v1/",
+		SubBaseURL:         "https://sub.example.com:2096/",
+		SubRateLimitPerMin: 60,
+		SubLogEnabled:      true,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSecuritySettings: %v", err)
+	}
+	if updated.SubPath != "/feed/v1" || updated.SubBaseURL != "https://sub.example.com:2096" {
+		t.Fatalf("unexpected updated settings: %+v", updated)
+	}
+
+	if _, err := auditSvc.UpdateSecuritySettings(SecuritySettings{
+		PanelBasePath: "/feed",
+		SubPath:       "/feed/v1",
+	}); err == nil {
+		t.Fatal("expected conflicting panelBasePath and subPath to be rejected")
+	}
+}

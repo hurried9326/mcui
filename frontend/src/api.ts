@@ -366,6 +366,8 @@ export interface NotificationSettings {
 export interface SecuritySettings {
   panelBasePath: string;
   panelBasePathLocked?: boolean;
+  subPath: string;
+  subPathLocked?: boolean;
   subBaseUrl: string;
   subRateLimitPerMin: number;
   subLogEnabled: boolean;
