@@ -8,38 +8,126 @@ CONFIG=/etc/mcui
 DATA=/var/lib/mcui
 ACME=/var/lib/mcui-acme
 
-fail() { echo "错误：$*" >&2; exit 1; }
-ask() { local answer; read -r -p "$1" answer </dev/tty; REPLY=${answer:-$2}; }
-secret() { read -r -s -p "$1" REPLY </dev/tty; echo >/dev/tty; }
-require_root() { [[ $(id -u) == 0 ]] || fail '请以 root 运行'; }
-valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
+if [[ -t 1 ]]; then
+  RED=$'\033[0;31m'
+  GREEN=$'\033[0;32m'
+  YELLOW=$'\033[0;33m'
+  BLUE=$'\033[0;34m'
+  CYAN=$'\033[0;36m'
+  BOLD=$'\033[1m'
+  DIM=$'\033[2m'
+  PLAIN=$'\033[0m'
+else
+  RED='' GREEN='' YELLOW='' BLUE='' CYAN='' BOLD='' DIM='' PLAIN=''
+fi
+
+info() { printf '%b[信息]%b %s\n' "$CYAN" "$PLAIN" "$*"; }
+ok()   { printf '%b[成功]%b %s\n' "$GREEN" "$PLAIN" "$*"; }
+warn() { printf '%b[警告]%b %s\n' "$YELLOW" "$PLAIN" "$*" >&2; }
+fail() { printf '%b[错误]%b %s\n' "$RED" "$PLAIN" "$*" >&2; exit 1; }
+step() { printf '\n%b==> [%s]%b %b%s%b\n' "$BLUE" "$1" "$PLAIN" "$BOLD" "$2" "$PLAIN"; }
+hr()   { printf '%b──────────────────────────────────────────────────%b\n' "$DIM" "$PLAIN"; }
+
+ask() {
+  local answer
+  printf '%b?%b %s' "$CYAN" "$PLAIN" "$1" >/dev/tty
+  read -r answer </dev/tty
+  REPLY=${answer:-$2}
+}
+
+secret() {
+  printf '%b?%b %s' "$CYAN" "$PLAIN" "$1" >/dev/tty
+  read -r -s REPLY </dev/tty
+  printf '\n' >/dev/tty
+}
+
+require_root() { [[ $(id -u) == 0 ]] || fail '请以 root 权限运行此脚本'; }
+
+normalize_port() {
+  local p=$1
+  [[ $p =~ ^[0-9]+$ ]] || return 1
+  p=${p#"${p%%[!0]*}"}
+  [[ -n $p && ${#p} -le 5 ]] || return 1
+  (( 10#$p >= 1 && 10#$p <= 65535 )) || return 1
+  printf '%s\n' "$p"
+}
+
+port_in_use() {
+  local port=$1
+  if command -v ss >/dev/null 2>&1; then
+    ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
+    return
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    netstat -lnt 2>/dev/null | awk -v p=":$port$" '$4 ~ p {found=1} END {exit !found}'
+    return
+  fi
+  return 1
+}
+
+acme_listen_flag() {
+  local mode=$1 host=$2
+  if [[ $mode == ip && $host == *:* ]]; then
+    printf '%s\n' '--listen-v6'
+    return
+  fi
+  if ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
+    printf '\n'
+  else
+    printf '%s\n' '--listen-v6'
+  fi
+}
+
+detect_arch() {
+  case $(uname -m) in
+    x86_64|amd64) printf 'amd64\n' ;;
+    aarch64|arm64) printf 'arm64\n' ;;
+    *) fail "不支持的 CPU 架构：$(uname -m)" ;;
+  esac
+}
+
+latest_version() {
+  local ver
+  ver=$(curl -fsSL "$REPO/releases/latest" -o /dev/null -w '%{url_effective}' | sed 's@.*/@@') || fail '获取最新版本失败，请检查网络连接'
+  [[ $ver =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail "无法解析最新版本号（得到：$ver），请检查仓库 Release 或手动指定版本"
+  printf '%s\n' "$ver"
+}
 
 dependencies() {
   local missing=() cmd
-  for cmd in curl jq openssl sha256sum socat; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
-  ((${#missing[@]} == 0)) && return
-  echo "安装缺少的依赖：${missing[*]}"
-  if command -v apt-get >/dev/null; then
-    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl jq openssl ca-certificates coreutils socat
-  elif command -v dnf >/dev/null; then
-    dnf install -y curl jq openssl ca-certificates coreutils socat
-  elif command -v yum >/dev/null; then
-    yum install -y curl jq openssl ca-certificates coreutils socat
-  elif command -v pacman >/dev/null; then
-    pacman -Sy --noconfirm curl jq openssl ca-certificates coreutils socat
-  else
-    fail '请先安装 curl、jq、openssl、sha256sum 和 CA 根证书'
+  for cmd in curl jq openssl sha256sum socat tar; do
+    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+  done
+  if ((${#missing[@]} == 0)); then
+    ok '所需系统依赖均已就绪'
+    return
   fi
+  info "正在安装缺少的依赖：${missing[*]}"
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq openssl ca-certificates coreutils socat tar
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y -q curl jq openssl ca-certificates coreutils socat tar
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y -q curl jq openssl ca-certificates coreutils socat tar
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm curl jq openssl ca-certificates coreutils socat tar
+  else
+    fail "请先手动安装缺少的依赖：${missing[*]}"
+  fi
+  ok '系统依赖安装完成'
 }
 
 download_release() {
   local version=$1 arch=$2 dir=$3 name
-  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail '无效的版本号'
-  curl -fsSL "$REPO/releases/download/$version/SHA256SUMS" -o "$dir/SHA256SUMS"
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]] || fail "无效的版本号：$version"
+  info "正在下载 $version 校验清单..."
+  curl -fsSL "$REPO/releases/download/$version/SHA256SUMS" -o "$dir/SHA256SUMS" || fail "下载 SHA256SUMS 失败，请确认版本 $version 存在"
   for name in "mcui-master-linux-$arch" mcui-agent-linux-amd64 mcui-agent-linux-arm64; do
-    curl -fsSL "$REPO/releases/download/$version/$name" -o "$dir/$name"
+    info "正在下载 $name..."
+    curl -fsSL "$REPO/releases/download/$version/$name" -o "$dir/$name" || fail "下载 $name 失败"
     (cd "$dir" && awk -v name="$name" '$2 == name || $2 == "*" name { print }' SHA256SUMS | grep -q .) || fail "缺少 $name 的校验值"
-    (cd "$dir" && awk -v name="$name" '$2 == name || $2 == "*" name { print }' SHA256SUMS | sha256sum -c -) || fail '校验失败'
+    (cd "$dir" && awk -v name="$name" '$2 == name || $2 == "*" name { print }' SHA256SUMS | sha256sum -c --status -) || fail "$name 校验失败"
+    ok "校验通过：$name"
   done
 }
 
@@ -49,6 +137,7 @@ write_service() {
 Description=MCUI Master
 After=network-online.target
 Wants=network-online.target
+
 [Service]
 User=mcui
 Group=mcui
@@ -60,9 +149,11 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 Restart=on-failure
 RestartSec=3
+
 [Install]
 WantedBy=multi-user.target
 EOF
+  chmod 644 /etc/systemd/system/mcui-master.service
   systemctl daemon-reload
 }
 
@@ -71,8 +162,10 @@ check_service() {
   port=$(sed -nE 's/^MCUI_ADDR=.*:([0-9]+)$/\1/p' "$CONFIG/master.env")
   scheme=http
   grep -q '^MCUI_TLS_ARGS="-tls-cert ' "$CONFIG/master.env" && scheme=https
-  for i in {1..30}; do
-    if systemctl is-active --quiet mcui-master && curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/" -o /dev/null; then return 0; fi
+  for ((i=0; i<30; i++)); do
+    if systemctl is-active --quiet mcui-master && curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/" -o /dev/null; then
+      return 0
+    fi
     sleep 1
   done
   journalctl -u mcui-master -n 30 --no-pager >&2
@@ -80,35 +173,63 @@ check_service() {
 }
 
 issue_cert() {
-  local mode=$1 host=$2 validation=$3
-  if [[ ! -x $ACME/acme.sh ]]; then
-    local installer
-    installer=$(mktemp)
-    curl -fsSL https://get.acme.sh -o "$installer"
-    sh "$installer" --install --home "$ACME" --nocron
-    rm -f "$installer"
+  local mode=$1 host=$2 validation=$3 listen_flag
+  if [[ $validation == http ]] && port_in_use 80; then
+    fail '80 端口已被占用，无法使用 HTTP-01 验证，请释放 80 端口或改用 Cloudflare DNS-01'
   fi
-  local args=(--issue --server letsencrypt --home "$ACME" -d "$host")
+
+  if [[ ! -x $ACME/acme.sh ]]; then
+    local installer acme_log
+    installer=$(mktemp)
+    acme_log=$(mktemp)
+    info '正在安装 acme.sh 证书客户端...'
+    if ! curl -fsSL https://get.acme.sh -o "$installer"; then
+      rm -f "$installer" "$acme_log"
+      fail '下载 get.acme.sh 失败，请检查网络连接'
+    fi
+    if ! sh "$installer" home="$ACME" nocron >"$acme_log" 2>&1; then
+      cat "$acme_log" >&2
+      rm -f "$installer" "$acme_log"
+      fail 'acme.sh 安装失败'
+    fi
+    rm -f "$installer" "$acme_log"
+    ok 'acme.sh 安装完成'
+  fi
+
+  local args=(--issue --force --server letsencrypt --home "$ACME" -d "$host")
   if [[ $validation == dns ]]; then
-    secret 'Cloudflare API Token: '
+    secret '请输入 Cloudflare API Token: '
+    [[ -n $REPLY ]] || fail 'Cloudflare API Token 不能为空'
     export CF_Token=$REPLY
     args+=(--dns dns_cf)
   else
     args+=(--standalone --httpport 80)
+    listen_flag=$(acme_listen_flag "$mode" "$host")
+    [[ -z $listen_flag ]] || args+=("$listen_flag")
   fi
   [[ $mode != ip ]] || args+=(--certificate-profile shortlived --days 6)
-  "$ACME/acme.sh" "${args[@]}" || fail '证书申请失败，请检查域名解析、80 端口和验证信息后重试'
+
+  info "正在向 Let's Encrypt 申请证书（$host）..."
+  "$ACME/acme.sh" "${args[@]}" || fail '证书申请失败，请检查域名解析、80 端口连通性或验证凭据后重试'
+
   mkdir -p "$CONFIG/tls"
   chmod 755 "$CONFIG/tls"
   touch "$CONFIG/tls/fullchain.pem" "$CONFIG/tls/privkey.pem"
   chown mcui:mcui "$CONFIG/tls/privkey.pem"
   chmod 600 "$CONFIG/tls/privkey.pem"
   chmod 644 "$CONFIG/tls/fullchain.pem"
-  "$ACME/acme.sh" --install-cert --home "$ACME" -d "$host" --fullchain-file "$CONFIG/tls/fullchain.pem" --key-file "$CONFIG/tls/privkey.pem" --reloadcmd 'if systemctl is-active --quiet mcui-master.service; then systemctl restart mcui-master.service; fi'
+
+  "$ACME/acme.sh" --install-cert --home "$ACME" -d "$host" \
+    --fullchain-file "$CONFIG/tls/fullchain.pem" \
+    --key-file "$CONFIG/tls/privkey.pem" \
+    --reloadcmd 'if systemctl is-active --quiet mcui-master.service; then systemctl restart mcui-master.service; fi' \
+    >/dev/null
+
   printf '%s\n' "$host" > "$CONFIG/acme-domain"
   cat > /etc/systemd/system/mcui-acme-renew.service <<EOF
 [Unit]
 Description=Renew MCUI panel certificate
+
 [Service]
 Type=oneshot
 ExecStart=$ACME/acme.sh --cron --home $ACME
@@ -116,136 +237,273 @@ EOF
   cat > /etc/systemd/system/mcui-acme-renew.timer <<'EOF'
 [Unit]
 Description=Check MCUI panel certificate renewal
+
 [Timer]
 OnBootSec=10min
 OnUnitActiveSec=12h
 Persistent=true
+
 [Install]
 WantedBy=timers.target
 EOF
+  chmod 644 /etc/systemd/system/mcui-acme-renew.service /etc/systemd/system/mcui-acme-renew.timer
   systemctl daemon-reload
-  systemctl enable --now mcui-acme-renew.timer
+  systemctl enable --now mcui-acme-renew.timer >/dev/null 2>&1
+  ok "证书签发并部署完成（已启用自动续期定时器）"
 }
 
 install_agent() {
   local url=$1 user=$2 pass=$3 login token response node enroll i online
   if [[ -e /etc/mcui-agent/agent.json ]]; then
-    echo '检测到现有 Agent，保留其配置。'
+    warn '检测到现有本机 Agent，已保留其配置'
     return
   fi
+  info '正在注册并安装本机 Agent...'
   login=$(jq -n --arg username "$user" --arg password "$pass" '{username:$username,password:$password}')
-  token=$(curl --noproxy '*' -fsS -H 'Content-Type: application/json' -d "$login" "$url/api/auth/login" | jq -er '.obj.token') || { echo '本机 Agent 登录失败，请在面板添加节点。' >&2; return; }
-  response=$(curl --noproxy '*' -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"本机"}' "$url/api/nodes") || { echo '创建本机节点失败。' >&2; return; }
+  token=$(curl --noproxy '*' -fsS -H 'Content-Type: application/json' -d "$login" "$url/api/auth/login" | jq -er '.obj.token') || {
+    warn '本机 Agent 登录主控失败，请稍后在面板手动添加节点'
+    return
+  }
+  response=$(curl --noproxy '*' -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"本机"}' "$url/api/nodes") || {
+    warn '创建本机节点失败，请稍后在面板手动添加节点'
+    return
+  }
   node=$(jq -er '.obj.node.id' <<<"$response")
   enroll=$(jq -er '.obj.enrollToken' <<<"$response")
   if ! curl --noproxy '*' -fsS "$url/install-agent.sh" -o "$CONFIG/install-agent.sh" || ! sh "$CONFIG/install-agent.sh" install --token "$enroll"; then
-    echo "Agent 安装失败，请在面板检查节点 $node 并使用节点操作命令重试。" >&2
+    warn "本机 Agent 安装失败，请在面板检查节点 $node 并使用节点操作命令重试"
     return
   fi
   rm -f "$CONFIG/install-agent.sh"
   for ((i=0; i<30; i++)); do
     online=$(curl --noproxy '*' -fsS -H "Authorization: Bearer $token" "$url/api/nodes/$node" | jq -r '.obj.online') || online=false
-    [[ $online == true ]] && { echo '本机 Agent 已在线。'; return; }
+    if [[ $online == true ]]; then
+      ok '本机 Agent 已成功上线'
+      return
+    fi
     sleep 1
   done
-  echo 'Agent 已安装但尚未上线，请查看 journalctl -u mcui-agent。' >&2
+  warn '本机 Agent 已安装但尚未上线，请查看：journalctl -u mcui-agent'
+}
+
+print_install_banner() {
+  printf '%b' "$CYAN"
+  cat <<'EOF'
+╔════════════════════════════════════════════════╗
+║             MCUI 主控一键安装向导              ║
+╚════════════════════════════════════════════════╝
+EOF
+  printf '%b' "$PLAIN"
+}
+
+print_install_summary() {
+  local url=$1 user=$2 pass=$3 cert_desc=$4 version=$5
+  printf '\n%b╔══════════════════════════════════════════════════╗%b\n' "$GREEN" "$PLAIN"
+  printf '%b║%b  %bMCUI 主控安装完成并已启动%b                       %b║%b\n' "$GREEN" "$PLAIN" "$BOLD" "$PLAIN" "$GREEN" "$PLAIN"
+  printf '%b╚══════════════════════════════════════════════════╝%b\n' "$GREEN" "$PLAIN"
+  printf '  %b版本：%b %s\n' "$BOLD" "$PLAIN" "$version"
+  printf '  %b地址：%b %b%s%b\n' "$BOLD" "$PLAIN" "$CYAN" "$url" "$PLAIN"
+  printf '  %b用户：%b %b%s%b\n' "$BOLD" "$PLAIN" "$YELLOW" "$user" "$PLAIN"
+  printf '  %b密码：%b %b%s%b\n' "$BOLD" "$PLAIN" "$YELLOW" "$pass" "$PLAIN"
+  printf '  %b证书：%b %s\n' "$BOLD" "$PLAIN" "$cert_desc"
+  hr
+  printf '  %b常用命令：%b\n' "$BOLD" "$PLAIN"
+  printf '    %bmcui%b          打开交互管理菜单\n' "$GREEN" "$PLAIN"
+  printf '    %bmcui status%b   查看主控运行状态\n' "$GREEN" "$PLAIN"
+  printf '    %bmcui log%b      查看主控实时日志\n' "$GREEN" "$PLAIN"
+  printf '    %bmcui upgrade%b  一键升级到最新版本\n' "$GREEN" "$PLAIN"
+  hr
 }
 
 install_master() {
   require_root
-  [[ -d /run/systemd/system ]] || fail '需要 systemd 系统'
-  [[ ! -e $CONFIG/master.env ]] || fail '检测到已有安装，请使用 mcui 菜单升级'
-  [[ ! -e $DATA/mcui.db ]] || fail '检测到已有数据库，请先备份并处理现有安装'
-  dependencies
-  local arch version port mode host validation cert key user pass tls_args addr url dir install_local
-  case $(uname -m) in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) fail '不支持的 CPU 架构';; esac
-  version=${1:-$(curl -fsSL "$REPO/releases/latest" -o /dev/null -w '%{url_effective}' | sed 's@.*/@@')}
-  ask '面板端口 [2053]: ' 2053; port=$REPLY
-  valid_port "$port" || fail '端口无效'
-  if command -v ss >/dev/null && ss -H -ltn "sport = :$port" | grep -q .; then fail '面板端口已被占用'; fi
-  echo '证书方式：1 域名自动签发  2 公网 IP 自动签发  3 已有证书  4 反向代理'
-  ask '请选择 [1]: ' 1; mode=$REPLY
-  tls_args=; addr=":$port"
+  [[ -d /run/systemd/system ]] || fail '当前系统不支持 systemd'
+  [[ ! -e $CONFIG/master.env ]] || fail '检测到已有安装，请运行 mcui 打开管理菜单进行升级或维护'
+  [[ ! -e $DATA/mcui.db ]] || fail '检测到已有数据库文件，请先备份并处理现有安装'
+
+  print_install_banner
+
+  local arch version port raw_port mode host validation cert key user pass tls_args addr url dir install_local cert_desc
+  arch=$(detect_arch)
+
+  printf '\n%b请配置主控安装参数：%b\n' "$BOLD" "$PLAIN"
+  hr
+
+  ask '面板端口 [默认 2053]: ' 2053
+  raw_port=$REPLY
+  port=$(normalize_port "$raw_port") || fail "无效的端口：$raw_port（范围 1-65535）"
+  port_in_use "$port" && fail "端口 $port 已被占用，请更换其他端口"
+
+  printf '\n%b证书方式：%b\n' "$BOLD" "$PLAIN"
+  printf '  %b1.%b 域名自动签发 %b(Let'\''s Encrypt)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+  printf '  %b2.%b 公网 IP 自动签发 %b(Let'\''s Encrypt 短期证书)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+  printf '  %b3.%b 使用已有证书文件\n' "$GREEN" "$PLAIN"
+  printf '  %b4.%b 反向代理模式 %b(仅监听 127.0.0.1)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+  ask '请选择证书方式 [默认 1]: ' 1
+  mode=$REPLY
+
+  tls_args=''
+  addr=":$port"
+  validation=http
   case $mode in
-    1|2)
-      ask '面板域名或公网 IP: ' ''; host=$REPLY
-      [[ $host =~ ^[A-Za-z0-9.:-]+$ && -n $host ]] || fail '域名或 IP 无效'
-      validation=http
-      if [[ $mode == 1 ]]; then
-        echo '验证方式：1 HTTP-01（公网 80 端口）  2 Cloudflare DNS-01'
-        ask '请选择 [1]: ' 1
-        case $REPLY in 1) ;; 2) validation=dns;; *) fail '无效的验证方式';; esac
-      fi
+    1)
+      ask '面板域名: ' ''
+      host=$REPLY
+      [[ -n $host && $host =~ ^[A-Za-z0-9.-]+$ ]] || fail '域名格式无效'
+      printf '\n%b验证方式：%b\n' "$BOLD" "$PLAIN"
+      printf '  %b1.%b HTTP-01 %b(需要公网 80 端口空闲)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+      printf '  %b2.%b Cloudflare DNS-01 %b(需要 Cloudflare API Token)%b\n' "$GREEN" "$PLAIN" "$DIM" "$PLAIN"
+      ask '请选择验证方式 [默认 1]: ' 1
+      case $REPLY in
+        1) validation=http; cert_desc="域名自动签发 ($host, HTTP-01)" ;;
+        2) validation=dns;  cert_desc="域名自动签发 ($host, Cloudflare DNS-01)" ;;
+        *) fail '无效的验证方式' ;;
+      esac
+      ;;
+    2)
+      ask '公网 IP 地址: ' ''
+      host=$REPLY
+      [[ -n $host && $host =~ ^[0-9A-Fa-f.:]+$ ]] || fail 'IP 地址格式无效'
+      cert_desc="公网 IP 自动签发 ($host)"
       ;;
     3)
-      ask '证书完整链绝对路径: ' ''; cert=$REPLY
-      ask '私钥绝对路径: ' ''; key=$REPLY
-      [[ -f $cert && -f $key ]] || fail '证书文件不存在'
-      ask '面板域名或公网 IP: ' ''; host=$REPLY
-      [[ $host =~ ^[A-Za-z0-9.:-]+$ && -n $host ]] || fail '域名或 IP 无效'
+      ask '证书完整链绝对路径 (fullchain): ' ''
+      cert=$REPLY
+      ask '私钥绝对路径 (privkey): ' ''
+      key=$REPLY
+      [[ -f $cert && -f $key ]] || fail '指定的证书或私钥文件不存在'
+      ask '面板域名或公网 IP: ' ''
+      host=$REPLY
+      [[ -n $host && $host =~ ^[A-Za-z0-9.:-]+$ ]] || fail '域名或 IP 格式无效'
+      cert_desc="已有证书 ($host)"
       ;;
-    4) addr="127.0.0.1:$port"; host=127.0.0.1;;
-    *) fail '无效的证书方式';;
+    4)
+      addr="127.0.0.1:$port"
+      host=127.0.0.1
+      cert_desc='反向代理模式 (本地 HTTP)'
+      ;;
+    *)
+      fail '无效的证书方式'
+      ;;
   esac
-  ask '安装本机 Agent？[y/N]: ' n; install_local=$REPLY
-  ask '管理员用户名（留空随机生成）: ' ''; user=$REPLY
-  if [[ -n $user ]]; then secret '管理员密码（留空随机生成）: '; pass=$REPLY; else pass=; fi
-  [[ -n $user ]] || user="$(openssl rand -hex 6)"
-  [[ -n $pass ]] || pass="$(openssl rand -hex 12)"
+
+  printf '\n'
+  ask '是否同时安装本机 Agent？[y/N]: ' n
+  install_local=$REPLY
+
+  ask '管理员用户名（留空自动生成）: ' ''
+  user=$REPLY
+  if [[ -n $user ]]; then
+    secret '管理员密码（留空自动生成）: '
+    pass=$REPLY
+  else
+    pass=''
+  fi
+
+  step '1/6' '检查并安装系统依赖'
+  dependencies
+
+  [[ -n $user ]] || user=$(openssl rand -hex 6)
+  [[ -n $pass ]] || pass=$(openssl rand -hex 12)
   [[ $user =~ ^[a-zA-Z0-9_.@-]+$ && $pass =~ ^[a-zA-Z0-9_.@-]+$ && ${#pass} -le 72 ]] || fail '账号和密码仅支持字母、数字及 _ . @ -，密码最多 72 字节'
+
+  version=${1:-$(latest_version)}
+  step '2/6' "下载并校验发行版 ($version / linux-$arch)"
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' RETURN
   download_release "$version" "$arch" "$dir"
+
+  step '3/6' '初始化运行用户与程序目录'
   id mcui >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin mcui
   install -d -m 755 "$BASE/bin" "$CONFIG" "$DATA"
   chown mcui:mcui "$DATA"
   install -m 755 "$dir/mcui-master-linux-$arch" "$BASE/mcui-master"
   install -m 755 "$dir/mcui-agent-linux-amd64" "$dir/mcui-agent-linux-arm64" "$BASE/bin/"
+  ok '程序文件部署完成'
+
+  step '4/6' '配置 TLS 证书'
   case $mode in
-    1) issue_cert domain "$host" "$validation";;
-    2) issue_cert ip "$host" http;;
-    3) install -d -m 755 "$CONFIG/tls"; install -m 644 "$cert" "$CONFIG/tls/fullchain.pem"; install -o mcui -g mcui -m 600 "$key" "$CONFIG/tls/privkey.pem";;
+    1) issue_cert domain "$host" "$validation" ;;
+    2) issue_cert ip "$host" http ;;
+    3)
+      install -d -m 755 "$CONFIG/tls"
+      install -m 644 "$cert" "$CONFIG/tls/fullchain.pem"
+      install -o mcui -g mcui -m 600 "$key" "$CONFIG/tls/privkey.pem"
+      ok '已有证书已复制到配置目录'
+      ;;
+    4) ok '反向代理模式，跳过本地证书配置' ;;
   esac
   [[ $mode == 4 ]] || tls_args="-tls-cert $CONFIG/tls/fullchain.pem -tls-key $CONFIG/tls/privkey.pem"
+
+  step '5/6' '启动并验证 MCUI 主控服务'
   # Credentials are passed only for initial database creation and removed after startup.
-  { printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args"; printf 'MCUI_ADMIN_USER=%s\nMCUI_ADMIN_PASS=%s\n' "$user" "$pass"; } > "$CONFIG/master.env"
+  {
+    printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args"
+    printf 'MCUI_ADMIN_USER=%s\nMCUI_ADMIN_PASS=%s\n' "$user" "$pass"
+  } > "$CONFIG/master.env"
   chmod 600 "$CONFIG/master.env"
   write_service
-  systemctl enable --now mcui-master
-  check_service || fail '主控启动失败，请检查日志'
+  systemctl enable --now mcui-master >/dev/null 2>&1
+  check_service || fail '主控启动失败，请根据上方日志排查'
   printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args" > "$CONFIG/master.env"
+  ok '主控服务已就绪'
+
+  step '6/6' '安装管理命令与后续收尾'
   install -m 755 "$0" /usr/local/bin/mcui
-  if [[ $mode == 4 ]]; then url="http://127.0.0.1:$port"; else [[ $host != *:* ]] || host="[$host]"; url="https://$host:$port"; fi
-  echo "面板地址：$url"
-  echo "管理员用户名：$user"
-  echo "管理员密码：$pass"
-  echo '后续运行 mcui 打开管理菜单。'
-  if [[ $install_local =~ ^[Yy]([Ee][Ss])?$ ]]; then install_agent "$url" "$user" "$pass"; fi
+  ok '已安装管理命令 /usr/local/bin/mcui'
+
+  if [[ $mode == 4 ]]; then
+    url="http://127.0.0.1:$port"
+  else
+    [[ $host != *:* ]] || host="[$host]"
+    url="https://$host:$port"
+  fi
+
+  if [[ $install_local =~ ^[Yy]([Ee][Ss])?$ ]]; then
+    install_agent "$url" "$user" "$pass"
+  fi
+
+  print_install_summary "$url" "$user" "$pass" "$cert_desc" "$version"
 }
 
-menu() {
-  require_root
-  [[ -f $CONFIG/master.env ]] || fail '未检测到安装，请使用 install 命令'
-  echo '1 状态  2 启动  3 停止  4 重启  5 日志  6 升级  7 修改端口  8 证书状态  9 手动续期证书'
-  ask '请选择: ' ''
-  case $REPLY in
-    1) systemctl status mcui-master --no-pager || true;;
-    2) systemctl start mcui-master;; 3) systemctl stop mcui-master;; 4) systemctl restart mcui-master;;
-    5) journalctl -u mcui-master -n 100 --no-pager;;
-    6) upgrade;;
-    7) change_port;;
-    8) openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -subject -dates;;
-    9) [[ -f $CONFIG/acme-domain ]] || fail '当前证书由用户或反向代理管理'; "$ACME/acme.sh" --renew --home "$ACME" -d "$(cat "$CONFIG/acme-domain")" --force;;
-    *) fail '无效选项';;
-  esac
+show_cert_status() {
+  if [[ ! -f $CONFIG/tls/fullchain.pem ]]; then
+    info '当前为反向代理模式，未配置本地 TLS 证书'
+    return
+  fi
+  local subject not_before not_after
+  subject=$(openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -subject | sed 's/^subject=//')
+  not_before=$(openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -startdate | sed 's/^notBefore=//')
+  not_after=$(openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -enddate | sed 's/^notAfter=//')
+  hr
+  printf '  %b证书主题：%b %s\n' "$BOLD" "$PLAIN" "$subject"
+  printf '  %b生效时间：%b %s\n' "$BOLD" "$PLAIN" "$not_before"
+  printf '  %b过期时间：%b %s\n' "$BOLD" "$PLAIN" "$not_after"
+  if [[ -f $CONFIG/acme-domain ]]; then
+    printf '  %b管理方式：%b acme.sh 自动续期 (%s)\n' "$BOLD" "$PLAIN" "$(cat "$CONFIG/acme-domain")"
+  else
+    printf '  %b管理方式：%b 用户手动维护\n' "$BOLD" "$PLAIN"
+  fi
+  hr
+}
+
+renew_cert() {
+  [[ -f $CONFIG/acme-domain ]] || fail '当前证书由用户手动维护或使用反向代理，无法通过 acme.sh 续期'
+  local domain
+  domain=$(cat "$CONFIG/acme-domain")
+  info "正在强制续期证书：$domain..."
+  "$ACME/acme.sh" --renew --home "$ACME" -d "$domain" --force
+  ok '证书续期完成'
 }
 
 upgrade() {
   local arch version dir
-  case $(uname -m) in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) fail '不支持的架构';; esac
-  version=$(curl -fsSL "$REPO/releases/latest" -o /dev/null -w '%{url_effective}' | sed 's@.*/@@')
-  dir=$(mktemp -d); trap 'rm -rf "$dir"' RETURN
+  arch=$(detect_arch)
+  version=$(latest_version)
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' RETURN
   download_release "$version" "$arch" "$dir"
+  info '正在备份数据库并替换二进制文件...'
   systemctl stop mcui-master
   cp -a "$DATA/mcui.db" "$DATA/mcui.db.backup"
   cp -a "$BASE/mcui-master" "$dir/previous-master"
@@ -257,25 +515,105 @@ upgrade() {
     systemctl restart mcui-master || true
     fail "升级失败，旧程序已恢复。数据库备份位于 $DATA/mcui.db.backup"
   fi
-  echo "已升级至 $version"
+  ok "已成功升级至 $version"
 }
 
 change_port() {
-  local port old
-  ask '新面板端口: ' ''; port=$REPLY
-  valid_port "$port" || fail '端口无效'
+  local raw_port port old
+  ask '请输入新面板端口 (1-65535): ' ''
+  raw_port=$REPLY
+  port=$(normalize_port "$raw_port") || fail "无效的端口：$raw_port"
+  port_in_use "$port" && fail "端口 $port 已被占用"
   old=$(cat "$CONFIG/master.env")
   sed -i -E "s/^(MCUI_ADDR=.*:)[0-9]+$/\1$port/" "$CONFIG/master.env"
   if ! systemctl restart mcui-master || ! check_service; then
     printf '%s\n' "$old" > "$CONFIG/master.env"
     systemctl restart mcui-master || true
-    fail '端口更改失败，已恢复原配置'
+    fail '端口更改失败，已自动恢复原配置'
   fi
-  echo '端口已修改，请同步更新反向代理和 Agent 连接地址。'
+  ok "端口已修改为 $port，请同步更新防火墙、反向代理与 Agent 连接地址"
+}
+
+show_status_bar() {
+  local state_text addr tls_text end_date
+  if systemctl is-active --quiet mcui-master; then
+    state_text="${GREEN}运行中${PLAIN}"
+  else
+    state_text="${RED}已停止${PLAIN}"
+  fi
+  addr=$(sed -nE 's/^MCUI_ADDR=(.*)$/\1/p' "$CONFIG/master.env" 2>/dev/null || printf '未知')
+  if [[ -f $CONFIG/tls/fullchain.pem ]]; then
+    end_date=$(openssl x509 -in "$CONFIG/tls/fullchain.pem" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
+    if [[ -f $CONFIG/acme-domain ]]; then
+      tls_text="ACME ($(cat "$CONFIG/acme-domain")) · 到期: ${end_date:-未知}"
+    else
+      tls_text="自定义证书 · 到期: ${end_date:-未知}"
+    fi
+  else
+    tls_text='反向代理模式 (本地 HTTP)'
+  fi
+  printf '  %b服务状态：%b %b\n' "$BOLD" "$PLAIN" "$state_text"
+  printf '  %b监听地址：%b %s\n' "$BOLD" "$PLAIN" "$addr"
+  printf '  %b证书状态：%b %s\n' "$BOLD" "$PLAIN" "$tls_text"
+}
+
+pause_menu() {
+  printf '\n%b按回车键返回主菜单...%b' "$YELLOW" "$PLAIN" >/dev/tty
+  read -r _ </dev/tty
+}
+
+menu() {
+  require_root
+  [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装，请先运行 install 命令'
+  while true; do
+    printf '\n%b╔══════════════════════════════════════════════╗%b\n' "$CYAN" "$PLAIN"
+    printf '%b║%b             %bMCUI 主控管理菜单%b                %b║%b\n' "$CYAN" "$PLAIN" "$BOLD" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b╠══════════════════════════════════════════════╣%b\n' "$CYAN" "$PLAIN"
+    printf '%b║%b  %b0.%b 退出脚本                                 %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b╟──────────────────────────────────────────────╢%b\n' "$CYAN" "$PLAIN"
+    printf '%b║%b  %b1.%b 查看服务状态      %b2.%b 启动主控服务        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b║%b  %b3.%b 停止主控服务      %b4.%b 重启主控服务        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b║%b  %b5.%b 查看运行日志      %b6.%b 升级主控版本        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b╟──────────────────────────────────────────────╢%b\n' "$CYAN" "$PLAIN"
+    printf '%b║%b  %b7.%b 修改面板端口      %b8.%b 查看证书状态        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b║%b  %b9.%b 手动续期证书                             %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b╚══════════════════════════════════════════════╝%b\n' "$CYAN" "$PLAIN"
+    show_status_bar
+    printf '\n'
+    ask '请输入选项 [0-9]: ' ''
+    case $REPLY in
+      0) exit 0 ;;
+      1) systemctl status mcui-master --no-pager || true ;;
+      2) systemctl start mcui-master && ok '主控服务已启动' ;;
+      3) systemctl stop mcui-master && ok '主控服务已停止' ;;
+      4) systemctl restart mcui-master && ok '主控服务已重启' ;;
+      5) journalctl -u mcui-master -n 100 --no-pager ;;
+      6) upgrade ;;
+      7) change_port ;;
+      8) show_cert_status ;;
+      9) renew_cert ;;
+      *) warn '无效选项，请输入 0-9' ;;
+    esac
+    pause_menu
+  done
 }
 
 case ${1:-menu} in
-  install) shift; install_master "${1:-}";;
-  menu) menu;;
-  *) echo '用法：install-master.sh install [版本]，或运行 mcui 打开菜单' >&2; exit 1;;
+  install) shift; install_master "${1:-}" ;;
+  menu)    menu ;;
+  status)  require_root; systemctl status mcui-master --no-pager || true ;;
+  start)   require_root; systemctl start mcui-master && ok '主控服务已启动' ;;
+  stop)    require_root; systemctl stop mcui-master && ok '主控服务已停止' ;;
+  restart) require_root; systemctl restart mcui-master && ok '主控服务已重启' ;;
+  log)     require_root; journalctl -u mcui-master -n 100 --no-pager ;;
+  upgrade) require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; upgrade ;;
+  port)    require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; change_port ;;
+  cert)    require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; show_cert_status ;;
+  renew)   require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; renew_cert ;;
+  *)
+    printf '用法：\n' >&2
+    printf '  install-master.sh install [版本]   安装 MCUI 主控\n' >&2
+    printf '  mcui [menu|status|start|stop|restart|log|upgrade|port|cert|renew]\n' >&2
+    exit 1
+    ;;
 esac
