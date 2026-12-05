@@ -44,7 +44,7 @@ func (s *OutboundProbeService) ProbeNodeOutbounds(ctx context.Context, nodeID ui
 	var rawOutbounds []json.RawMessage
 	switch ct {
 	case proto.CoreXray:
-		view, err := s.xrayCfg.GetConfig(nodeID)
+		view, err := s.xrayCfg.GetNodeConfig(nodeID)
 		if err != nil {
 			return nil, err
 		}
@@ -52,7 +52,7 @@ func (s *OutboundProbeService) ProbeNodeOutbounds(ctx context.Context, nodeID ui
 			return nil, fmt.Errorf("parse xray outbounds: %w", err)
 		}
 	case proto.CoreSingbox:
-		view, err := s.singboxCfg.GetConfig(nodeID)
+		view, err := s.singboxCfg.GetNodeConfig(nodeID)
 		if err != nil {
 			return nil, err
 		}

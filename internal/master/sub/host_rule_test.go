@@ -73,7 +73,7 @@ func TestHostRuleExpansionAndOrdering(t *testing.T) {
 	})
 
 	svc := NewService(gdb)
-	bundle, err := svc.BuildBundle(cl.SubID)
+	bundle, err := svc.BuildBySubID(cl.SubID)
 	if err != nil {
 		t.Fatalf("build bundle: %v", err)
 	}
