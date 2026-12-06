@@ -466,22 +466,33 @@ issue_cert() {
     fail '80 端口已被占用，无法使用 HTTP-01 验证，请释放 80 端口或改用 Cloudflare DNS-01'
   fi
 
+  local acme_sh_version="3.1.7"
+  local acme_sh_tarball_sha256="1b674f31aab8844e0ed770d4a5907a777d259f58b476c5f9334cc846832081e7"
+
   if [[ ! -x $ACME/acme.sh ]]; then
-    local installer acme_log
-    installer=$(mktemp)
+    local acme_tar acme_dir acme_log actual_sha
+    acme_tar=$(mktemp)
+    acme_dir=$(mktemp -d)
     acme_log=$(mktemp)
-    info '正在安装 acme.sh 证书客户端...'
-    if ! curl -fsSL https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o "$installer"; then
-      rm -f "$installer" "$acme_log"
+    info "正在下载并校验 acme.sh v${acme_sh_version} 证书客户端..."
+    if ! curl -fsSL "https://github.com/acmesh-official/acme.sh/archive/refs/tags/${acme_sh_version}.tar.gz" -o "$acme_tar"; then
+      rm -rf "$acme_tar" "$acme_dir" "$acme_log"
       fail '下载 acme.sh 失败，请检查网络连接'
     fi
-    if ! sh "$installer" --install-online --home "$ACME" --nocron --no-profile >"$acme_log" 2>&1 || [[ ! -x $ACME/acme.sh ]]; then
+    actual_sha=$(sha256sum "$acme_tar" | awk '{print $1}')
+    if [[ "$actual_sha" != "$acme_sh_tarball_sha256" ]]; then
+      rm -rf "$acme_tar" "$acme_dir" "$acme_log"
+      fail "acme.sh 校验和不匹配 (got ${actual_sha}, want ${acme_sh_tarball_sha256})"
+    fi
+    if ! tar -xzf "$acme_tar" -C "$acme_dir" || \
+       ! (cd "${acme_dir}/acme.sh-${acme_sh_version}" && sh ./acme.sh --install --home "$ACME" --nocron --no-profile >"$acme_log" 2>&1) || \
+       [[ ! -x $ACME/acme.sh ]]; then
       cat "$acme_log" >&2
-      rm -f "$installer" "$acme_log"
+      rm -rf "$acme_tar" "$acme_dir" "$acme_log"
       fail 'acme.sh 安装失败'
     fi
-    rm -f "$installer" "$acme_log"
-    ok 'acme.sh 安装完成'
+    rm -rf "$acme_tar" "$acme_dir" "$acme_log"
+    ok "acme.sh v${acme_sh_version} 安装完成"
   fi
 
   local args=(--issue --force --server letsencrypt --home "$ACME")

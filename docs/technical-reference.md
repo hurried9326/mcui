@@ -150,7 +150,7 @@ Xray 与 sing-box 出站列表均内置 **节点侧出站连通性与延迟测�
 
 ### 数据备份、恢复与 3x-ui 迁移
 
-- **在线快照导出与恢复**：`POST /api/backup/export` 使用 SQLite `VACUUM INTO` 生成一致性数据库快照，连同 `<dataDir>/acme/` 证书密钥目录打包为 `.tar.gz`；若传入加密口令则使用 PBKDF2-HMAC-SHA256 + AES-256-GCM 封装为 `.mcui.bak`。`POST /api/backup/restore` 校验归档安全性后在事务内原子恢复数据表并同步 `acme/` 目录，同时标记节点待对账。
+- **在线快照导出与恢复**：`POST /api/backup/export` 使用 SQLite `VACUUM INTO` 生成一致性数据库快照，连同 `<dataDir>/acme/` 证书密钥目录打包为 `.tar.gz`；若传入加密口令则使用 PBKDF2-HMAC-SHA256 + AES-256-GCM 封装为 `.mcui.bak`。`POST /api/backup/restore` 校验归档安全性后在事务内原子恢复数据表并同步 `acme/` 目录，同时递增 `SessionEpoch`、重载内存会话 HMAC 密钥、断开既有 Agent 隧道重连并标记节点待对账。`POST /api/backup/export`、`POST /api/backup/restore` 与 `PUT /api/backup/settings` 均要求交互式登录会话（禁止 API Token 调用）。
 - **远程定时备份**：支持在「系统设置 → 备份与迁移」配置按日/按周自动上传至 S3 兼容对象存储（原生 AWS SigV4）、WebDAV 或 Telegram Bot 文档，并支持手动立即触发（`POST /api/backup/run`）。
 - **3x-ui 一键迁移**：`POST /api/migration/3x-ui` 接收 `x-ui.db` 与目标 `nodeId` / `coreType`，自动导入 VLESS、VMess、Trojan、Shadowsocks 入站与客户端（合并 `client_traffics` 历史用量并建立多对多绑定），端口冲突或不支持协议将跳过并在导入报告中列出。
 
@@ -163,7 +163,7 @@ Xray 与 sing-box 出站列表均内置 **节点侧出站连通性与延迟测�
 
 - **2FA（TOTP）、Scoped API Token、OpenAPI 与 LDAP 同步**：
   - 支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）与 `audit_logs` 审计日志。
-  - **分作用域 API Token**（`/api/tokens`）：支持创建 `admin`（完整运维权限，不含改密与 2FA）、`readonly`（只读全量资源与日志）与 `monitor`（仅概览与节点遥测）三种作用域的 `mcui_...` Bearer Token（仅保存 SHA-256 哈希，支持有效期、启停与最近调用追踪）。
+  - **分作用域 API Token**（`/api/tokens`）：支持创建 `admin`（完整运维权限，不含改密、2FA 与备份导出/恢复/设置）、`readonly`（只读全量资源与日志）与 `monitor`（仅概览与节点遥测）三种作用域的 `mcui_...` Bearer Token（仅保存 SHA-256 哈希，支持有效期、启停与最近调用追踪）。
   - **OpenAPI 3.0 规范**（`GET /api/openapi.json`）：设置页内置可搜索的接口速查表与一键 cURL 复制。
   - **LDAP / LDAPS 目录同步**（`/api/settings/ldap*`）：内置纯 Go RFC 4511 LDAPv3 客户端（支持明文、LDAPS 与 StartTLS 及完整 RFC 4515 过滤表达式），支持测试连接预览、手动立即同步与按周期自动建号/启停并绑定默认入站。
   - **客户端 `FlowOverride`**：客户端绑定多个 VLESS 入站时，可在客户端编辑弹窗内按入站独立设置流控覆盖（继承默认 / 强制禁用 `none` / `xtls-rprx-vision` / `xtls-rprx-vision-udp443`）。
@@ -345,17 +345,18 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 ### 配置校验与 LKG 安全撤回
 
-- **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。ApplyState 任一阶段失败时，Driver 会比较当前配置和 LKG 与期望入站；如果其中包含已撤回的入站或凭据，会停止旧进程并写入持久化 `revoked` 标记，重启恢复会拒绝该 LKG，直到 Master 下发成功配置。未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。新建或编辑入站时，Xray `settings` 必须是 JSON 对象；刚安装内核且尚未下发启用入站前，Xray 保持停止状态。
-- **sing-box 预检与安全撤回**：下发新配置时，Agent 写入临时文件 `config.candidate.json` 并调用 `sing-box check -c` 静态校验；校验通过后再切换 `config.json` 并启动，启动成功后保存 `config.lkg.json` 并清除阻止标记。若渲染、预检或启动失败且旧配置/LKG 中存在已被撤回的入站、端口、密码或用户凭据，Agent 立即停止进程并写入持久化 `revoked` 标记以防止泄露旧凭据。空期望配置（或无活跃用户的单用户 SS/ShadowTLS 入站）会停止 `sing-box` 并清理活动配置。
+- **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。ApplyState 任一阶段失败时，Driver 会比较当前配置和 LKG 与期望入站；如果其中包含已撤回的入站或凭据，会停止旧进程并写入持久化 `revoked` 标记，重启恢复会拒绝该 LKG，直到 Master 下发成功配置。未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。新建或编辑入站时，Xray `settings` 必须是 JSON 对象；刚安装内核且尚未下发启用入站前，Xray 保持停止状态。渲染器同时拒绝保留入站标签 `mcui-api` 与重复入站标签，并校验手工证书路径位于受控目录内。
+- **sing-box 预检与安全撤回**：下发新配置时，Agent 写入临时文件 `config.candidate.json` 并调用 `sing-box check -c` 静态校验；校验通过后再切换 `config.json` 并启动，启动成功后保存 `config.lkg.json` 并清除阻止标记。若渲染、预检或启动失败且旧配置/LKG 中存在已被撤回的入站、端口、密码或用户凭据，Agent 立即停止进程并写入持久化 `revoked` 标记以防止泄露旧凭据。空期望配置或无活跃用户的任意 Shadowsocks（含 SS2022、ShadowTLS 与传统 AEAD）入站会自动跳过并清理活动配置。手工证书路径与本地 `rule_set` 路径受目录白名单校验（可通过 `MCUI_ALLOWED_CERT_DIRS` / `MCUI_ALLOWED_RULESET_DIRS` 覆盖），远程 `rule_set` 强制 HTTPS 且禁止内网/回环目标，Hysteria2 `masquerade` 禁止 `file://` 与 `file` 目录暴露。
 - **Mita 安全撤回机制**：当节点没有启用 Mieru 入站或所有入站均无活跃用户时，Agent 会停止 `mita`，先写入持久化撤回标记，再清除 `config.json` 与 `config.lkg.json`。删除失败会返回错误；重启时只要标记仍在，就跳过 LKG 恢复，直到新配置成功写入。候选配置失败时，`safeRollback` 会同时核对用户密码和监听端口绑定，确保回滚不会重新开放已撤回的凭据或端口。
 - **无配置待启动提示（通用内核状态）**：对于已安装但尚未生成有效配置（`state === "stopped"`、`errorMsg` 为空且 `configHash` 为空或 `"empty"`）的任意内核（含 `Xray-core`、`Mieru (mita)` 及后续扩展内核如 `sing-box`），面板前端统一将其展示为 **「待配置」**，并在内核插槽卡片提示缺少启用入站（或 Mieru 缺少活跃客户端）、提供「去添加入站」快捷入口，同时禁用手动「启动 / 重启」按钮，避免在无配置时触发无效启动。
 - **启动即恢复**：`mcui-agent` 启动后会优先基于本地 LKG 配置立即拉起已有内核，确保节点重启时代理流量无需等待 Master 上线即可恢复。Xray 同时恢复本地 API 端口与配置哈希，端口被占用时重新分配并更新配置。
 
 ### 管理 API 与客户到期
 
-- 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。
+- 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。管理面板 HTML 响应附带按请求随机生成的 CSP Nonce，并对 `panelBasePath` 执行严格字符白名单校验与 HTML 转义。
+- 对外集成（LDAP、SMTP、Webhook、S3、WebDAV、Telegram）默认启用 SSRF 防护，在拨号阶段拦截回环、Link-Local（含云元数据地址）与未授权私网地址并禁用 HTTP 自动重定向（内网集成场景可通过 `MCUI_ALLOW_PRIVATE_INTEGRATIONS=1` 或 `MCUI_INTEGRATION_ALLOW_CIDRS` 显式放行）；修改连接目标或降低 TLS 安全等级时禁止复用已保存的掩码密钥；Telegram Bot Token 强制格式校验并对所有错误与日志中的 `/bot<TOKEN>/` 执行脱敏。
 - 登录按可信客户端来源 IP 与 `(IP + 用户名)` 分别限制每分钟最多 10 次失败尝试（登录成功立即清零对应计数，反代场景下需确保直连代理位于 `-trusted-proxies` / `MCUI_TRUSTED_PROXIES` 内并由代理传入真实客户端 IP）；不存在的用户名同样执行 bcrypt 比对。
-- REST 内核安装只接受官方版本选择（严格校验语义版本号格式，拒绝路径穿越字符），并拒绝外部覆盖 `archiveUrl` 或 `sha256`；所有内核安装都必须校验 SHA-256，Xray 与 Mita 下载上限均为 256 MiB。
+- REST 内核安装只接受官方版本选择（严格校验语义版本号格式，拒绝路径穿越字符），并拒绝外部覆盖 `archiveUrl` 或 `sha256`；`sing-box` 自定义仓库默认仅限 `hurried9326/singbox_v2ray_api` 与 `SagerNet/sing-box`，第三方仓库须在 `MCUI_ALLOWED_CUSTOM_REPOS` 白名单中显式启用并绑定 `customSha256`。所有内核安装均强制 HTTPS 与 SHA-256 校验，Xray `extractZip` 仅解压白名单普通文件并校验条目数与累计解压大小上限，Agent RPC 端点均受 `MaxBytesReader` 与端口跳跃区间合并上限保护，Agent 探测接口默认阻止内网/元数据目标并限制并发。
 - **内核版本目录**：Master 请求所选安装源的 GitHub Releases 第一页，只展示符合条件的稳定版本；sing-box 还要求版本 `>= v1.12.0`。列表响应上限为 32 MiB，成功结果在内存中缓存 15 分钟；普通查询在缓存过期且上游获取失败时使用上次成功的列表，手动刷新直接报告失败。重启 Master 后缓存清空。
 
 - **订阅重名入站**：客户端订阅详情可选择给重名入站添加节点名后缀。对应订阅地址带 `node_suffix=1`，各订阅格式均支持；名称仍冲突时追加入站 ID，确保配置中的名称唯一。
