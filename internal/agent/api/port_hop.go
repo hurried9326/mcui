@@ -5,60 +5,289 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
 type hopRule struct {
-	ports string
-	port  int
+	Ports string `json:"ports"`
+	Port  int    `json:"port"`
 }
 
-type portHopManager struct {
-	mu     sync.Mutex
-	byCore map[proto.CoreType][]hopRule
+// PortHopManager coordinates host NAT port-hopping rules across proxy cores
+// and persists desired rules so Agent restarts restore them automatically.
+type PortHopManager struct {
+	mu        sync.Mutex
+	statePath string
+	desired   map[proto.CoreType][]hopRule
+	active    map[proto.CoreType]bool
+	applyFn   func(context.Context, []hopRule) error
 }
 
-func newPortHopManager() *portHopManager {
-	return &portHopManager{byCore: make(map[proto.CoreType][]hopRule)}
+func NewPortHopManager(statePath string) *PortHopManager {
+	m := &PortHopManager{
+		statePath: statePath,
+		desired:   make(map[proto.CoreType][]hopRule),
+		active:    make(map[proto.CoreType]bool),
+	}
+	m.applyFn = m.applyPlatform
+	return m
 }
 
-func (m *portHopManager) sync(ctx context.Context, coreType proto.CoreType, spec proto.DesiredCoreSpec) error {
+func newPortHopManager() *PortHopManager {
+	return NewPortHopManager("")
+}
+
+func (m *PortHopManager) sync(ctx context.Context, coreType proto.CoreType, spec proto.DesiredCoreSpec) error {
 	rules, err := hopRulesForSpec(spec)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	next := make(map[proto.CoreType][]hopRule, len(m.byCore)+1)
-	for core, existing := range m.byCore {
-		next[core] = existing
-	}
+
+	nextDesired := cloneHopMap(m.desired)
+	nextActive := cloneBoolMap(m.active)
 	if len(rules) == 0 {
-		delete(next, coreType)
+		delete(nextDesired, coreType)
+		delete(nextActive, coreType)
 	} else {
-		next[coreType] = rules
+		nextDesired[coreType] = rules
+		nextActive[coreType] = true
 	}
-	combined, err := combineHopRules(next)
+
+	combined, err := combineHopRules(activeHopMap(nextDesired, nextActive))
 	if err != nil {
 		return err
 	}
-	if len(combined) == 0 && len(m.byCore) == 0 {
+	if len(combined) == 0 && len(activeHopMap(m.desired, m.active)) == 0 {
 		_ = m.apply(ctx, combined)
-		m.byCore = next
+		m.desired = nextDesired
+		m.active = nextActive
+		if err := m.persistLocked(); err != nil {
+			slog.Warn("persist port-hop state failed", "err", err)
+		}
 		return nil
 	}
 	if err := m.apply(ctx, combined); err != nil {
 		return err
 	}
-	m.byCore = next
+	m.desired = nextDesired
+	m.active = nextActive
+	if err := m.persistLocked(); err != nil {
+		slog.Warn("persist port-hop state failed", "err", err)
+	}
 	return nil
+}
+
+// SetCoreRunning toggles whether a core's persisted port-hopping rules are active on the host firewall.
+func (m *PortHopManager) SetCoreRunning(ctx context.Context, coreType proto.CoreType, running bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.desired[coreType]) == 0 {
+		delete(m.active, coreType)
+		return nil
+	}
+	nextActive := cloneBoolMap(m.active)
+	if running {
+		nextActive[coreType] = true
+	} else {
+		delete(nextActive, coreType)
+	}
+	combined, err := combineHopRules(activeHopMap(m.desired, nextActive))
+	if err != nil {
+		return err
+	}
+	if err := m.apply(ctx, combined); err != nil {
+		return err
+	}
+	m.active = nextActive
+	return nil
+}
+
+// ClearCore removes a core's persisted and active port-hopping rules (e.g. on uninstall).
+func (m *PortHopManager) ClearCore(ctx context.Context, coreType proto.CoreType) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.desired[coreType]) == 0 && !m.active[coreType] {
+		return nil
+	}
+	nextDesired := cloneHopMap(m.desired)
+	nextActive := cloneBoolMap(m.active)
+	delete(nextDesired, coreType)
+	delete(nextActive, coreType)
+	combined, err := combineHopRules(activeHopMap(nextDesired, nextActive))
+	if err != nil {
+		return err
+	}
+	if err := m.apply(ctx, combined); err != nil {
+		return err
+	}
+	m.desired = nextDesired
+	m.active = nextActive
+	return m.persistLocked()
+}
+
+// ClearActive removes all active firewall NAT rules on graceful shutdown while keeping LKG persistence.
+func (m *PortHopManager) ClearActive(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.active) == 0 {
+		return nil
+	}
+	if err := m.apply(ctx, nil); err != nil {
+		return err
+	}
+	m.active = make(map[proto.CoreType]bool)
+	return nil
+}
+
+// Restore loads persisted port-hopping rules and applies rules for cores that are currently running.
+func (m *PortHopManager) Restore(ctx context.Context, cores *core.Manager) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.loadLocked(); err != nil {
+		return err
+	}
+	nextActive := make(map[proto.CoreType]bool)
+	for ct, rules := range m.desired {
+		if len(rules) == 0 {
+			continue
+		}
+		if cores == nil {
+			nextActive[ct] = true
+			continue
+		}
+		drv, err := cores.Get(ct)
+		if err == nil && drv.Status().State == proto.CoreRunning {
+			nextActive[ct] = true
+		}
+	}
+	combined, err := combineHopRules(activeHopMap(m.desired, nextActive))
+	if err != nil {
+		return err
+	}
+	if len(combined) == 0 {
+		m.active = nextActive
+		return nil
+	}
+	if err := m.apply(ctx, combined); err != nil {
+		return err
+	}
+	m.active = nextActive
+	return nil
+}
+
+func (m *PortHopManager) persistLocked() error {
+	if strings.TrimSpace(m.statePath) == "" {
+		return nil
+	}
+	dir := filepath.Dir(m.statePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(m.desired, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".port-hops-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, m.statePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func (m *PortHopManager) loadLocked() error {
+	if strings.TrimSpace(m.statePath) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(m.statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		m.desired = make(map[proto.CoreType][]hopRule)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		m.desired = make(map[proto.CoreType][]hopRule)
+		return nil
+	}
+	var loaded map[proto.CoreType][]hopRule
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return err
+	}
+	if loaded == nil {
+		loaded = make(map[proto.CoreType][]hopRule)
+	}
+	m.desired = loaded
+	return nil
+}
+
+func cloneHopMap(src map[proto.CoreType][]hopRule) map[proto.CoreType][]hopRule {
+	out := make(map[proto.CoreType][]hopRule, len(src))
+	for k, v := range src {
+		cp := make([]hopRule, len(v))
+		copy(cp, v)
+		out[k] = cp
+	}
+	return out
+}
+
+func cloneBoolMap(src map[proto.CoreType]bool) map[proto.CoreType]bool {
+	out := make(map[proto.CoreType]bool, len(src))
+	for k, v := range src {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func activeHopMap(desired map[proto.CoreType][]hopRule, active map[proto.CoreType]bool) map[proto.CoreType][]hopRule {
+	out := make(map[proto.CoreType][]hopRule, len(active))
+	for ct, on := range active {
+		if on && len(desired[ct]) > 0 {
+			out[ct] = desired[ct]
+		}
+	}
+	return out
 }
 
 const maxHopRuleSegments = 64
@@ -92,7 +321,7 @@ func hopRulesForSpec(spec proto.DesiredCoreSpec) ([]hopRule, error) {
 			if err != nil {
 				return nil, fmt.Errorf("hysteria2 inbound %q hopPorts: %w", inbound.Tag, err)
 			}
-			rules = append(rules, hopRule{ports: normalized, port: inbound.Port})
+			rules = append(rules, hopRule{Ports: normalized, Port: inbound.Port})
 		}
 	}
 	return rules, nil
@@ -120,6 +349,10 @@ func normalizeHopPortRange(value string) (string, error) {
 	return fmt.Sprintf("%d-%d", start, end), nil
 }
 
+func iptablesPortRange(canonical string) string {
+	return strings.ReplaceAll(canonical, "-", ":")
+}
+
 type hopInterval struct {
 	start int
 	end   int
@@ -127,29 +360,29 @@ type hopInterval struct {
 }
 
 func parseHopRuleInterval(rule hopRule) (hopInterval, error) {
-	parts := strings.Split(rule.ports, "-")
+	parts := strings.Split(rule.Ports, "-")
 	if len(parts) < 1 || len(parts) > 2 {
-		return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
+		return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.Ports)
 	}
 	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
 	if err != nil || start < 1 || start > 65535 {
-		return hopInterval{}, fmt.Errorf("invalid hop port %q", rule.ports)
+		return hopInterval{}, fmt.Errorf("invalid hop port %q", rule.Ports)
 	}
 	end := start
 	if len(parts) == 2 {
 		end, err = strconv.Atoi(strings.TrimSpace(parts[1]))
 		if err != nil || end < start || end > 65535 {
-			return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
+			return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.Ports)
 		}
 	}
-	return hopInterval{start: start, end: end, port: rule.port}, nil
+	return hopInterval{start: start, end: end, port: rule.Port}, nil
 }
 
 func formatHopInterval(iv hopInterval) hopRule {
 	if iv.start == iv.end {
-		return hopRule{ports: strconv.Itoa(iv.start), port: iv.port}
+		return hopRule{Ports: strconv.Itoa(iv.start), Port: iv.port}
 	}
-	return hopRule{ports: fmt.Sprintf("%d-%d", iv.start, iv.end), port: iv.port}
+	return hopRule{Ports: fmt.Sprintf("%d-%d", iv.start, iv.end), Port: iv.port}
 }
 
 func combineHopRules(byCore map[proto.CoreType][]hopRule) ([]hopRule, error) {
@@ -203,12 +436,41 @@ func combineHopRules(byCore map[proto.CoreType][]hopRule) ([]hopRule, error) {
 	return rules, nil
 }
 
-func (m *portHopManager) apply(ctx context.Context, rules []hopRule) error {
+func (m *PortHopManager) apply(ctx context.Context, rules []hopRule) error {
+	if m.applyFn != nil {
+		return m.applyFn(ctx, rules)
+	}
+	return m.applyPlatform(ctx, rules)
+}
+
+func (m *PortHopManager) applyPlatform(ctx context.Context, rules []hopRule) error {
 	if runtime.GOOS != "linux" {
 		if len(rules) == 0 {
 			return nil
 		}
 		return errors.New("automatic Hysteria 2 port forwarding requires Linux")
+	}
+	if len(rules) == 0 {
+		var errs []string
+		if _, err := exec.LookPath("nft"); err == nil {
+			if err := m.applyNFT(ctx, nil); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		if _, err := exec.LookPath("iptables"); err == nil {
+			if err := m.applyIPTablesWithBinary(ctx, "iptables", nil); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		if _, err := exec.LookPath("ip6tables"); err == nil {
+			if err := m.applyIPTablesWithBinary(ctx, "ip6tables", nil); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		if len(errs) > 0 {
+			return errors.New(strings.Join(errs, "; "))
+		}
+		return nil
 	}
 	if _, err := exec.LookPath("nft"); err == nil {
 		if err := m.applyNFT(ctx, rules); err == nil {
@@ -216,19 +478,22 @@ func (m *portHopManager) apply(ctx context.Context, rules []hopRule) error {
 		}
 	}
 	if _, err := exec.LookPath("iptables"); err == nil {
-		if err := m.applyIPTables(ctx, rules); err == nil {
-			return nil
-		} else {
+		if err := m.applyIPTablesWithBinary(ctx, "iptables", rules); err != nil {
 			return fmt.Errorf("apply Hysteria 2 forwarding with iptables: %w", err)
 		}
-	}
-	if len(rules) == 0 {
+		if _, err := exec.LookPath("ip6tables"); err == nil {
+			if exec.CommandContext(ctx, "ip6tables", "-t", "nat", "-L", "-n").Run() == nil {
+				if err6 := m.applyIPTablesWithBinary(ctx, "ip6tables", rules); err6 != nil {
+					slog.Warn("failed to apply Hysteria 2 IPv6 port-hop rules via ip6tables", "err", err6)
+				}
+			}
+		}
 		return nil
 	}
 	return errors.New("automatic Hysteria 2 port forwarding requires nft or iptables")
 }
 
-func (m *portHopManager) applyNFT(ctx context.Context, rules []hopRule) error {
+func (m *PortHopManager) applyNFT(ctx context.Context, rules []hopRule) error {
 	if len(rules) == 0 {
 		if err := exec.CommandContext(ctx, "nft", "delete", "table", "inet", "mcui_hysteria_hop").Run(); err != nil {
 			return nil
@@ -246,7 +511,7 @@ func (m *portHopManager) applyNFT(ctx context.Context, rules []hopRule) error {
 	var script strings.Builder
 	script.WriteString("flush chain inet mcui_hysteria_hop prerouting\n")
 	for _, rule := range rules {
-		script.WriteString(fmt.Sprintf("add rule inet mcui_hysteria_hop prerouting udp dport %s redirect to :%d\n", rule.ports, rule.port))
+		script.WriteString(fmt.Sprintf("add rule inet mcui_hysteria_hop prerouting udp dport %s redirect to :%d\n", rule.Ports, rule.Port))
 	}
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script.String())
@@ -256,30 +521,35 @@ func (m *portHopManager) applyNFT(ctx context.Context, rules []hopRule) error {
 	return nil
 }
 
-func (m *portHopManager) applyIPTables(ctx context.Context, rules []hopRule) error {
+func (m *PortHopManager) applyIPTables(ctx context.Context, rules []hopRule) error {
+	return m.applyIPTablesWithBinary(ctx, "iptables", rules)
+}
+
+func (m *PortHopManager) applyIPTablesWithBinary(ctx context.Context, bin string, rules []hopRule) error {
 	const table = "MCUI_HYSTERIA_HOP"
 	if len(rules) == 0 {
-		if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-F", table).Run(); err != nil {
+		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-F", table).Run(); err != nil {
 			return nil
 		}
-		_ = exec.CommandContext(ctx, "iptables", "-t", "nat", "-D", "PREROUTING", "-j", table).Run()
-		return exec.CommandContext(ctx, "iptables", "-t", "nat", "-X", table).Run()
+		_ = exec.CommandContext(ctx, bin, "-t", "nat", "-D", "PREROUTING", "-j", table).Run()
+		return exec.CommandContext(ctx, bin, "-t", "nat", "-X", table).Run()
 	}
-	if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-S", table).Run(); err != nil {
-		if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-N", table).Run(); err != nil {
+	if err := exec.CommandContext(ctx, bin, "-t", "nat", "-S", table).Run(); err != nil {
+		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-N", table).Run(); err != nil {
 			return err
 		}
 	}
-	if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-C", "PREROUTING", "-j", table).Run(); err != nil {
-		if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-I", "PREROUTING", "1", "-j", table).Run(); err != nil {
+	if err := exec.CommandContext(ctx, bin, "-t", "nat", "-C", "PREROUTING", "-j", table).Run(); err != nil {
+		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-I", "PREROUTING", "1", "-j", table).Run(); err != nil {
 			return err
 		}
 	}
-	if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-F", table).Run(); err != nil {
+	if err := exec.CommandContext(ctx, bin, "-t", "nat", "-F", table).Run(); err != nil {
 		return err
 	}
 	for _, rule := range rules {
-		if err := exec.CommandContext(ctx, "iptables", "-t", "nat", "-A", table, "-p", "udp", "--dport", rule.ports, "-j", "REDIRECT", "--to-ports", strconv.Itoa(rule.port)).Run(); err != nil {
+		dport := iptablesPortRange(rule.Ports)
+		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-A", table, "-p", "udp", "--dport", dport, "-j", "REDIRECT", "--to-ports", strconv.Itoa(rule.Port)).Run(); err != nil {
 			return err
 		}
 	}

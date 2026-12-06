@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -32,22 +33,41 @@ import (
 var AgentVersion = "dev"
 
 type Client struct {
-	cfgPath   string
-	cfg       *config.Config
-	cores     *core.Manager
-	collector *sysinfo.Collector
-	triggerCh chan struct{}
-	restartCh chan struct{}
+	cfgPath         string
+	cfg             *config.Config
+	cores           *core.Manager
+	portHops        *api.PortHopManager
+	collector       *sysinfo.Collector
+	triggerCh       chan struct{}
+	restartCh       chan struct{}
+	reportMu        sync.Mutex
+	trafficMu       sync.Mutex
+	pendingUsers    map[string]proto.TrafficCounter
+	pendingInbounds map[string]proto.TrafficCounter
 }
 
 func NewClient(cfgPath string, cfg *config.Config, cores *core.Manager) *Client {
+	hopStatePath := ""
+	if cfg != nil && cfg.DataDir != "" {
+		hopStatePath = filepath.Join(cfg.DataDir, "port-hops.lkg.json")
+	}
 	return &Client{
-		cfgPath:   cfgPath,
-		cfg:       cfg,
-		cores:     cores,
-		collector: sysinfo.NewCollector(),
-		triggerCh: make(chan struct{}, 1),
-		restartCh: make(chan struct{}, 1),
+		cfgPath:         cfgPath,
+		cfg:             cfg,
+		cores:           cores,
+		portHops:        api.NewPortHopManager(hopStatePath),
+		collector:       sysinfo.NewCollector(),
+		triggerCh:       make(chan struct{}, 1),
+		restartCh:       make(chan struct{}, 1),
+		pendingUsers:    make(map[string]proto.TrafficCounter),
+		pendingInbounds: make(map[string]proto.TrafficCounter),
+	}
+}
+
+// SetPortHopManager attaches a process-wide port-hop manager shared with boot LKG restore and shutdown cleanup.
+func (c *Client) SetPortHopManager(m *api.PortHopManager) {
+	if m != nil {
+		c.portHops = m
 	}
 }
 
@@ -222,7 +242,9 @@ func (c *Client) connectOnce(ctx context.Context) error {
 		MasterClient:   binaryClient,
 		OnRestart:      c.RequestRestart,
 		CertificateDir: filepath.Join(c.cfg.DataDir, "certificates"),
+		PortHops:       c.portHops,
 	})
+	defer apiSrv.Close()
 	httpSrv := &http.Server{
 		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -267,14 +289,25 @@ func (c *Client) reportLoop(ctx context.Context, masterClient *http.Client) {
 }
 
 func (c *Client) sendReport(ctx context.Context, masterClient *http.Client) {
-	users, inbounds := c.cores.CollectAllTraffic(ctx)
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+
+	newUsers, newInbounds := c.cores.CollectAllTraffic(ctx)
+
+	c.trafficMu.Lock()
+	mergeTrafficCounters(c.pendingUsers, newUsers)
+	mergeTrafficCounters(c.pendingInbounds, newInbounds)
+	usersSnapshot := cloneTrafficCounters(c.pendingUsers)
+	inboundsSnapshot := cloneTrafficCounters(c.pendingInbounds)
+	c.trafficMu.Unlock()
+
 	report := proto.AgentReport{
 		AgentVersion:   AgentVersion,
 		CanSelfUpdate:  true,
 		System:         c.collector.Collect(ctx),
 		Cores:          c.cores.AllStatuses(),
-		UserTraffic:    users,
-		InboundTraffic: inbounds,
+		UserTraffic:    usersSnapshot,
+		InboundTraffic: inboundsSnapshot,
 		Timestamp:      time.Now().UnixMilli(),
 	}
 	raw, err := json.Marshal(report)
@@ -292,6 +325,68 @@ func (c *Client) sendReport(ctx context.Context, masterClient *http.Client) {
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return
+	}
+
+	c.trafficMu.Lock()
+	subtractTrafficCounters(c.pendingUsers, usersSnapshot)
+	subtractTrafficCounters(c.pendingInbounds, inboundsSnapshot)
+	c.trafficMu.Unlock()
+}
+
+func mergeTrafficCounters(dst, delta map[string]proto.TrafficCounter) {
+	for k, v := range delta {
+		if v.Up <= 0 && v.Down <= 0 {
+			continue
+		}
+		cur := dst[k]
+		if v.Up > 0 {
+			cur.Up += v.Up
+		}
+		if v.Down > 0 {
+			cur.Down += v.Down
+		}
+		dst[k] = cur
+	}
+}
+
+func cloneTrafficCounters(src map[string]proto.TrafficCounter) map[string]proto.TrafficCounter {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]proto.TrafficCounter, len(src))
+	for k, v := range src {
+		if v.Up > 0 || v.Down > 0 {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func subtractTrafficCounters(dst, sent map[string]proto.TrafficCounter) {
+	for k, v := range sent {
+		cur, ok := dst[k]
+		if !ok {
+			continue
+		}
+		cur.Up -= v.Up
+		cur.Down -= v.Down
+		if cur.Up <= 0 && cur.Down <= 0 {
+			delete(dst, k)
+			continue
+		}
+		if cur.Up < 0 {
+			cur.Up = 0
+		}
+		if cur.Down < 0 {
+			cur.Down = 0
+		}
+		dst[k] = cur
+	}
 }
 
 func toWebSocketURL(baseURL, path string) (string, error) {

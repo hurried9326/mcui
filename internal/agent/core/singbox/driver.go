@@ -46,6 +46,7 @@ type Driver struct {
 	clashSecret string
 	cmd         *exec.Cmd
 	stopCh      chan struct{}
+	done        chan struct{}
 	logs        *core.RingLog
 	h2cClient   *http.Client
 	httpClient  *http.Client
@@ -689,11 +690,12 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 }
 
 func (d *Driver) protectCredentialRollback(spec proto.DesiredCoreSpec, candidate []byte, cause error) error {
+	opts := d.renderOptsLocked()
 	allowed := func(old []byte) bool {
 		if len(candidate) != 0 {
 			return safeCredentialRollback(old, candidate)
 		}
-		return safeCredentialRollbackForSpec(old, spec)
+		return safeCredentialRollbackForSpec(old, spec, opts.CertDir, opts.ManagedCertDir)
 	}
 	unsafe := false
 	foundConfig := false
@@ -730,13 +732,20 @@ func (d *Driver) protectCredentialRollback(spec proto.DesiredCoreSpec, candidate
 	return errors.New(d.errorMsg)
 }
 
-func safeCredentialRollbackForSpec(old []byte, spec proto.DesiredCoreSpec) bool {
+func safeCredentialRollbackForSpec(old []byte, spec proto.DesiredCoreSpec, certDirs ...string) bool {
+	var certDir, managedCertDir string
+	if len(certDirs) > 0 {
+		certDir = certDirs[0]
+	}
+	if len(certDirs) > 1 {
+		managedCertDir = certDirs[1]
+	}
 	candidate := FullConfig{Inbounds: make([]map[string]any, 0, len(spec.Inbounds))}
 	for _, ib := range spec.Inbounds {
 		if skipInbound(ib) {
 			continue
 		}
-		entries, err := renderInbound(ib, "", "")
+		entries, err := renderInbound(ib, certDir, managedCertDir)
 		if err != nil {
 			return false
 		}
@@ -965,12 +974,15 @@ func (d *Driver) startLocked() error {
 	go d.logs.Capture(stderr)
 
 	stopCh := make(chan struct{})
+	done := make(chan struct{})
 	exitedCh := make(chan error, 1)
 	d.cmd = cmd
 	d.stopCh = stopCh
+	d.done = done
 
 	go func() {
 		waitErr := cmd.Wait()
+		close(done)
 		exitedCh <- waitErr
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -979,6 +991,8 @@ func (d *Driver) startLocked() error {
 			return
 		default:
 			if d.cmd == cmd {
+				d.cmd = nil
+				d.done = nil
 				d.state = proto.CoreError
 				if waitErr != nil {
 					d.errorMsg = waitErr.Error()
@@ -991,6 +1005,10 @@ func (d *Driver) startLocked() error {
 
 	select {
 	case err := <-exitedCh:
+		close(stopCh)
+		d.stopCh = nil
+		d.cmd = nil
+		d.done = nil
 		d.state = proto.CoreError
 		if err != nil {
 			return fmt.Errorf("sing-box exited on startup: %w", err)
@@ -1034,11 +1052,18 @@ func (d *Driver) stopLocked() {
 		close(d.stopCh)
 		d.stopCh = nil
 	}
-	if d.cmd != nil && d.cmd.Process != nil {
-		_ = d.cmd.Process.Kill()
-		_, _ = d.cmd.Process.Wait()
+	if d.cmd != nil {
+		cmd := d.cmd
+		done := d.done
+		d.cmd = nil
+		d.done = nil
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		if done != nil {
+			<-done
+		}
 	}
-	d.cmd = nil
 }
 
 func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {

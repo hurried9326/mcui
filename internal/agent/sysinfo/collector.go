@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"runtime"
@@ -20,21 +21,27 @@ import (
 )
 
 type Collector struct {
-	mu          sync.Mutex
-	cpuSample   cpu.TimesStat
-	cpuSampleAt time.Time
-	cpuPercent  float64
-	cpuReady    bool
-	lastSample  time.Time
-	lastBytesUp uint64
-	lastBytesDn uint64
-	publicIPv4  string
-	publicIPv6  string
-	ipFetchedAt time.Time
+	mu            sync.Mutex
+	cpuSample     cpu.TimesStat
+	cpuSampleAt   time.Time
+	cpuPercent    float64
+	cpuReady      bool
+	lastSample    time.Time
+	lastBytesUp   uint64
+	lastBytesDn   uint64
+	publicIPv4    string
+	publicIPv6    string
+	ipFetchedAt   time.Time
+	ipNextRetryAt time.Time
+	ipFailCount   int
+	ipRefreshing  bool
+	ipProbeFn     func(context.Context, string) string
 }
 
 func NewCollector() *Collector {
-	return &Collector{}
+	return &Collector{
+		ipProbeFn: probeIP,
+	}
 }
 
 func (c *Collector) Collect(ctx context.Context) proto.SystemMetrics {
@@ -157,29 +164,85 @@ func cpuTotals(t cpu.TimesStat) (total, busy float64) {
 	return total, total - t.Idle - t.Iowait
 }
 
-func (c *Collector) resolvePublicIPs(ctx context.Context) (string, string) {
+func (c *Collector) resolvePublicIPs(_ context.Context) (string, string) {
+	now := time.Now()
 	c.mu.Lock()
-	if time.Since(c.ipFetchedAt) < 10*time.Minute && (c.publicIPv4 != "" || c.publicIPv6 != "") {
-		v4, v6 := c.publicIPv4, c.publicIPv6
-		c.mu.Unlock()
-		return v4, v6
+	v4, v6 := c.publicIPv4, c.publicIPv6
+	shouldRefresh := !c.ipRefreshing &&
+		(c.ipNextRetryAt.IsZero() || !now.Before(c.ipNextRetryAt)) &&
+		(c.ipFetchedAt.IsZero() || now.Sub(c.ipFetchedAt) >= 10*time.Minute)
+	if shouldRefresh {
+		c.ipRefreshing = true
+		probeFn := c.ipProbeFn
+		if probeFn == nil {
+			probeFn = probeIP
+		}
+		go c.refreshPublicIPs(probeFn)
 	}
 	c.mu.Unlock()
+	return v4, v6
+}
 
-	v4 := probeIP(ctx, "https://api4.ipify.org")
-	v6 := probeIP(ctx, "https://api6.ipify.org")
+func (c *Collector) refreshPublicIPs(probeFn func(context.Context, string) string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 
+	var (
+		v4, v6 string
+		wg     sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v4 = parsePublicIP(probeFn(ctx, "https://api4.ipify.org"), false)
+	}()
+	go func() {
+		defer wg.Done()
+		v6 = parsePublicIP(probeFn(ctx, "https://api6.ipify.org"), true)
+	}()
+	wg.Wait()
+
+	now := time.Now()
 	c.mu.Lock()
-	c.ipFetchedAt = time.Now()
+	defer c.mu.Unlock()
+	c.ipRefreshing = false
 	if v4 != "" {
 		c.publicIPv4 = v4
 	}
 	if v6 != "" {
 		c.publicIPv6 = v6
 	}
-	v4, v6 = c.publicIPv4, c.publicIPv6
-	c.mu.Unlock()
-	return v4, v6
+	if v4 != "" || v6 != "" {
+		c.ipFailCount = 0
+		c.ipFetchedAt = now
+		c.ipNextRetryAt = now.Add(10 * time.Minute)
+		return
+	}
+	c.ipFailCount++
+	shift := c.ipFailCount - 1
+	if shift > 4 {
+		shift = 4
+	}
+	backoff := time.Minute << shift
+	if backoff > 10*time.Minute {
+		backoff = 10 * time.Minute
+	}
+	c.ipNextRetryAt = now.Add(backoff)
+}
+
+func parsePublicIP(raw string, wantV6 bool) string {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil {
+		return ""
+	}
+	isV4 := ip.To4() != nil
+	if wantV6 && isV4 {
+		return ""
+	}
+	if !wantV6 && !isV4 {
+		return ""
+	}
+	return ip.String()
 }
 
 func probeIP(parent context.Context, endpoint string) string {

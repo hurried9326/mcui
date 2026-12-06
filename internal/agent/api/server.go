@@ -32,11 +32,13 @@ type SelfUpdateConfig struct {
 	ExecPath       string
 	BinaryURL      string
 	CertificateDir string
+	PortHops       *PortHopManager
 }
 
 type Server struct {
 	cores         *core.Manager
-	portHops      *portHopManager
+	portHops      *PortHopManager
+	acmeHTTP01    *acmeHTTP01Responder
 	onChanged     func()
 	selfUpdate    SelfUpdateConfig
 	updateMu      sync.Mutex
@@ -49,7 +51,24 @@ func NewServer(cores *core.Manager, onChanged func(), selfUpdate ...SelfUpdateCo
 	if len(selfUpdate) > 0 {
 		cfg = selfUpdate[0]
 	}
-	return &Server{cores: cores, portHops: newPortHopManager(), onChanged: onChanged, selfUpdate: cfg}
+	portHops := cfg.PortHops
+	if portHops == nil {
+		portHops = newPortHopManager()
+	}
+	return &Server{
+		cores:      cores,
+		portHops:   portHops,
+		acmeHTTP01: newACMEHTTP01Responder(":80"),
+		onChanged:  onChanged,
+		selfUpdate: cfg,
+	}
+}
+
+// Close releases temporary resources owned by the API server (such as any ephemeral ACME HTTP-01 listener).
+func (s *Server) Close() {
+	if s.acmeHTTP01 != nil {
+		s.acmeHTTP01.Close()
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -64,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/cores/logs", s.handleCoreLogs)
 	mux.HandleFunc("POST /v1/agent/update", s.handleSelfUpdate)
 	mux.HandleFunc("PUT /v1/certificates/{id}", s.handleDeployCertificate)
+	mux.HandleFunc("PUT /v1/acme/http01", s.handleSetACMEHTTP01)
+	mux.HandleFunc("DELETE /v1/acme/http01/{token}", s.handleDeleteACMEHTTP01)
 	mux.HandleFunc("POST /v1/probe/reality", s.handleProbeReality)
 	mux.HandleFunc("POST /v1/probe/outbound", s.handleProbeOutbound)
 	return mux
@@ -194,6 +215,9 @@ func (s *Server) handleUninstallCore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	if err := s.portHops.ClearCore(r.Context(), req.CoreType); err != nil {
+		slog.Warn("failed to clear Hysteria 2 port-hop rules on uninstall", "core", req.CoreType, "err", err)
+	}
 	s.notify()
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[proto.CoreStatus]{Success: true, Obj: drv.Status()})
 }
@@ -213,10 +237,27 @@ func (s *Server) handleCoreAction(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "start":
 		err = drv.Start(r.Context())
+		if err == nil {
+			if hopErr := s.portHops.SetCoreRunning(r.Context(), req.CoreType, true); hopErr != nil {
+				slog.Warn("failed to restore Hysteria 2 port-hop rules on start", "core", req.CoreType, "err", hopErr)
+			}
+		}
 	case "stop":
 		err = drv.Stop(r.Context())
+		if err == nil {
+			if hopErr := s.portHops.SetCoreRunning(r.Context(), req.CoreType, false); hopErr != nil {
+				slog.Warn("failed to clear Hysteria 2 port-hop rules on stop", "core", req.CoreType, "err", hopErr)
+			}
+		}
 	case "restart":
 		err = drv.Restart(r.Context())
+		if err == nil {
+			if hopErr := s.portHops.SetCoreRunning(r.Context(), req.CoreType, true); hopErr != nil {
+				slog.Warn("failed to sync Hysteria 2 port-hop rules on restart", "core", req.CoreType, "err", hopErr)
+			}
+		} else if drv.Status().State != proto.CoreRunning {
+			_ = s.portHops.SetCoreRunning(r.Context(), req.CoreType, false)
+		}
 	default:
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "unknown action"})
 		return
@@ -243,6 +284,9 @@ func (s *Server) handleApplyState(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := drv.ApplyState(r.Context(), spec)
 	if err != nil {
+		if drv.Status().State != proto.CoreRunning {
+			_ = s.portHops.SetCoreRunning(r.Context(), spec.CoreType, false)
+		}
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}

@@ -216,3 +216,14 @@ type OutboundProbeResponse struct {
 	Target     string `json:"target,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
+
+// ACMEHTTP01ChallengeRequest registers or clears a temporary HTTP-01 challenge token on an Agent node.
+type ACMEHTTP01ChallengeRequest struct {
+	Token   string `json:"token"`
+	KeyAuth string `json:"keyAuth"`
+}
+
+type ACMEHTTP01ChallengeResponse struct {
+	Listening bool   `json:"listening"`
+	Message   string `json:"message,omitempty"`
+}
