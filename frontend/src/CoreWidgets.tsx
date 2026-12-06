@@ -1,6 +1,7 @@
 import { Popover, Space, Tag, Tooltip } from 'antd';
 import type { CoreState, CoreType, NodeCore } from './api';
 import { getCoreDescriptor, getCoreDisplayState, getVisibleNodeCores } from './cores';
+import { useI18n } from './i18n';
 
 interface CoreSlotEmblemProps {
   coreType: CoreType;
@@ -8,7 +9,8 @@ interface CoreSlotEmblemProps {
 }
 
 export function CoreSlotEmblem({ coreType, size = 30 }: CoreSlotEmblemProps) {
-  const meta = getCoreDescriptor(coreType);
+  const { tx } = useI18n();
+  const meta = getCoreDescriptor(coreType, tx);
   return (
     <span
       className="mcui-core-emblem"
@@ -47,18 +49,22 @@ export function CoreStatusBadge({
   configHash = '',
   showStateText = true,
 }: CoreStatusBadgeProps) {
-  const meta = getCoreDescriptor(coreType);
-  const stateMeta = getCoreDisplayState({
-    coreType,
-    installed,
-    state,
-    errorMsg: errorMsg || '',
-    configHash,
-  });
+  const { tx } = useI18n();
+  const meta = getCoreDescriptor(coreType, tx);
+  const stateMeta = getCoreDisplayState(
+    {
+      coreType,
+      installed,
+      state,
+      errorMsg: errorMsg || '',
+      configHash,
+    },
+    tx,
+  );
 
   const labelText =
     state === 'installing'
-      ? `${meta.name} 安装中 ${progressPct}%`
+      ? `${meta.name} ${tx('安装中', 'Installing')} ${progressPct}%`
       : installed
         ? showStateText
           ? `${meta.name} ${version || ''} · ${stateMeta.label}`.trim()
@@ -67,10 +73,10 @@ export function CoreStatusBadge({
 
   const tooltipTitle = [
     meta.fullName,
-    version ? `版本 ${version}` : '未安装',
-    `状态: ${stateMeta.label}${state === 'installing' ? ` (${progressPct}%)` : ''}`,
+    version ? `${tx('版本', 'Version')} ${version}` : tx('未安装', 'Uninstalled'),
+    `${tx('状态', 'State')}: ${stateMeta.label}${state === 'installing' ? ` (${progressPct}%)` : ''}`,
     stateMeta.hint || '',
-    errorMsg ? `错误: ${errorMsg}` : '',
+    errorMsg ? `${tx('错误', 'Error')}: ${errorMsg}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -94,16 +100,17 @@ interface NodeCoreSummaryProps {
 
 export function NodeCoreSummary({
   cores,
-  emptyText = '未安装内核',
+  emptyText,
   maxInline = 2,
   showStateText = true,
 }: NodeCoreSummaryProps) {
+  const { tx } = useI18n();
   const visible = getVisibleNodeCores(cores);
 
   if (visible.length === 0) {
     return (
       <Tag color="default" style={{ marginInlineEnd: 0 }}>
-        {emptyText}
+        {emptyText ?? tx('未安装内核', 'No core installed')}
       </Tag>
     );
   }
@@ -128,7 +135,7 @@ export function NodeCoreSummary({
       ))}
       {overflow.length > 0 && (
         <Popover
-          title={`全部内核 (${visible.length})`}
+          title={`${tx('全部内核', 'All Cores')} (${visible.length})`}
           content={
             <Space orientation="vertical" size={6}>
               {visible.map((c) => (

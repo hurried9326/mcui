@@ -1,4 +1,5 @@
 import type { XrayOutbound, XrayRoutingRule } from '../api';
+import { tr, type TxFn } from '../i18n';
 import { OUTBOUND_DOMAIN_STRATEGIES, STRUCTURED_OUTBOUND_PROTOCOLS } from './constants';
 import type { FreedomNoiseItem, OutboundFormValues, WireguardPeerItem } from './types';
 
@@ -606,7 +607,7 @@ export function buildOutboundFromForm(vals: OutboundFormValues, existing?: XrayO
   return out;
 }
 
-export function summarizeOutbound(ob: XrayOutbound): string {
+export function summarizeOutbound(ob: XrayOutbound, tx: TxFn = tr): string {
   const proto = (ob.protocol || '').toLowerCase();
   const s = asObj(ob.settings);
   const stream = asObj(ob.streamSettings);
@@ -622,13 +623,17 @@ export function summarizeOutbound(ob: XrayOutbound): string {
     return parts.join(' / ') + via;
   }
   if (proto === 'blackhole') {
-    return (asObj(s.response).type === 'http' ? 'HTTP 403 拦截' : '静默丢弃') + via;
+    return (
+      (asObj(s.response).type === 'http'
+        ? tx('HTTP 403 拦截', 'HTTP 403 Block')
+        : tx('静默丢弃', 'Silent Drop')) + via
+    );
   }
   if (proto === 'loopback') {
-    return `回环 -> inbound:${asStr(s.inboundTag) || '-'}`;
+    return `${tx('回环', 'Loopback')} -> inbound:${asStr(s.inboundTag) || '-'}`;
   }
   if (proto === 'dns') {
-    return `${asStr(s.network, '原始')} ${asStr(s.address, '使用DNS配置')}${s.port ? ':' + s.port : ''}`;
+    return `${asStr(s.network, tx('原始', 'original'))} ${asStr(s.address, tx('使用DNS配置', 'use DNS config'))}${s.port ? ':' + s.port : ''}`;
   }
   if (proto === 'wireguard') {
     const peers = asArr(s.peers);
@@ -653,31 +658,37 @@ export function summarizeOutbound(ob: XrayOutbound): string {
   return proto || 'custom';
 }
 
-export function summarizeRoutingRule(rule: XrayRoutingRule): string {
+export function summarizeRoutingRule(rule: XrayRoutingRule, tx: TxFn = tr): string {
   const parts: string[] = [];
-  if (rule.inboundTag?.length) parts.push(`入站:[${rule.inboundTag.join(',')}]`);
-  if (rule.domain?.length) parts.push(`域名(${rule.domain.length}): ${rule.domain.slice(0, 2).join(', ')}`);
+  if (rule.inboundTag?.length) parts.push(`${tx('入站', 'Inbound')}:[${rule.inboundTag.join(',')}]`);
+  if (rule.domain?.length) parts.push(`${tx('域名', 'Domain')}(${rule.domain.length}): ${rule.domain.slice(0, 2).join(', ')}`);
   if (rule.ip?.length) parts.push(`IP(${rule.ip.length}): ${rule.ip.slice(0, 2).join(', ')}`);
-  if (rule.port) parts.push(`端口:${rule.port}`);
-  if (rule.source?.length) parts.push(`源IP:${rule.source.join(',')}`);
-  if (rule.sourceIP?.length) parts.push(`源IP:${rule.sourceIP.join(',')}`);
-  if (rule.sourcePort) parts.push(`源端口:${rule.sourcePort}`);
-  if (rule.network) parts.push(`网络:${rule.network}`);
-  if (rule.protocol?.length) parts.push(`协议:${rule.protocol.join(',')}`);
-  if (rule.user?.length) parts.push(`用户(${rule.user.length})`);
+  if (rule.port) parts.push(`${tx('端口', 'Port')}:${rule.port}`);
+  if (rule.source?.length) parts.push(`${tx('源IP', 'SrcIP')}:${rule.source.join(',')}`);
+  if (rule.sourceIP?.length) parts.push(`${tx('源IP', 'SrcIP')}:${rule.sourceIP.join(',')}`);
+  if (rule.sourcePort) parts.push(`${tx('源端口', 'SrcPort')}:${rule.sourcePort}`);
+  if (rule.network) parts.push(`${tx('网络', 'Net')}:${rule.network}`);
+  if (rule.protocol?.length) parts.push(`${tx('协议', 'Proto')}:${rule.protocol.join(',')}`);
+  if (rule.user?.length) parts.push(`${tx('用户', 'User')}(${rule.user.length})`);
   if (rule.vlessRoute) parts.push(`vlessRoute:${rule.vlessRoute}`);
   if (rule.attrs && Object.keys(rule.attrs).length > 0) {
-    parts.push(`属性(${Object.keys(rule.attrs).length})`);
+    parts.push(`${tx('属性', 'Attrs')}(${Object.keys(rule.attrs).length})`);
   }
-  return parts.join(' | ') || '通用匹配规则';
+  return parts.join(' | ') || tx('通用匹配规则', 'General matching rule');
 }
 
-export function validateRoutingRule(rule: XrayRoutingRule): string | null {
+export function validateRoutingRule(rule: XrayRoutingRule, tx: TxFn = tr): string | null {
   if (!rule.outboundTag?.trim() && !rule.balancerTag?.trim()) {
-    return '路由规则必须指定目标 outboundTag 或 balancerTag';
+    return tx(
+      '路由规则必须指定目标 outboundTag 或 balancerTag',
+      'Routing rule must specify outboundTag or balancerTag',
+    );
   }
   if (rule.outboundTag?.trim() && rule.balancerTag?.trim()) {
-    return 'outboundTag 与 balancerTag 不能同时设置';
+    return tx(
+      'outboundTag 与 balancerTag 不能同时设置',
+      'outboundTag and balancerTag cannot both be set',
+    );
   }
   const hasMatcher = Boolean(
     rule.domain?.length ||
@@ -695,7 +706,10 @@ export function validateRoutingRule(rule: XrayRoutingRule): string | null {
       (rule.attrs && Object.keys(rule.attrs).length > 0),
   );
   if (!hasMatcher) {
-    return '路由规则至少需要设置一个匹配条件（域名/IP/端口/协议/入站/源IP等）';
+    return tx(
+      '路由规则至少需要设置一个匹配条件（域名/IP/端口/协议/入站/源IP等）',
+      'Routing rule must have at least one matcher (domain/IP/port/protocol/inbound/sourceIP, etc.)',
+    );
   }
   return null;
 }

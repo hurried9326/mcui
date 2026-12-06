@@ -29,7 +29,7 @@ import {
 } from './SettingsOpsPanels';
 import {
   DEFAULT_THEME_CONFIG,
-  THEME_PALETTES,
+  getThemePalettes,
   type ThemeConfig,
   type ThemeMode,
   type ThemeStyle,
@@ -43,13 +43,12 @@ interface SettingsPageProps {
   onUserUpdated?: (user: User) => void;
 }
 
-const STYLE_OPTIONS: Array<{ id: ThemeStyle; title: string; description: string }> = [
-  { id: 'flat', title: '经典扁平', description: '干净克制、低视觉干扰的现代扁平风格' },
-  { id: '3d', title: '精致微立体', description: '高光描边与柔和景深，卡片与控件更具层次触感' },
-];
-
 export default function SettingsPage({ user, themeConfig, onChangeTheme, onPasswordChanged, onUserUpdated }: SettingsPageProps) {
   const { lang, setLang, tx } = useI18n();
+  const styleOptions: Array<{ id: ThemeStyle; title: string; description: string }> = [
+    { id: 'flat', title: tx('经典扁平', 'Classic Flat'), description: tx('干净克制、低视觉干扰的现代扁平风格', 'Clean, restrained modern flat appearance with minimal visual noise') },
+    { id: '3d', title: tx('精致微立体', 'Subtle 3D'), description: tx('高光描边与柔和景深，卡片与控件更具层次触感', 'Crisp highlights and soft depth for layered cards and controls') },
+  ];
   const qc = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -78,7 +77,11 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
     onSuccess: (data) => {
       qc.setQueryData(['agent-update-settings'], data);
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success(data.agentUpdateCheckDev ? '已开启 Agent 开发版 (alpha) 检测' : '已切换为仅检测 Agent 稳定版');
+      message.success(
+        data.agentUpdateCheckDev
+          ? tx('已开启 Agent 开发版 (alpha) 检测', 'Enabled Agent pre-release (alpha) checks')
+          : tx('已切换为仅检测 Agent 稳定版', 'Switched to stable Agent releases only'),
+      );
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -90,12 +93,18 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
       qc.setQueryData(['agent-update-settings'], data);
       qc.invalidateQueries({ queryKey: ['nodes'] });
       if (data.checkError) {
-        message.warning(`检查完成，但获取发布信息异常: ${data.checkError}`);
+        message.warning(
+          tx(`检查完成，但获取发布信息异常: ${data.checkError}`, `Check completed with release fetch error: ${data.checkError}`),
+        );
       } else {
-        message.success(data.latestAgentVersion ? `最新可用版本: ${data.latestAgentVersion}` : '已刷新版本信息');
+        message.success(
+          data.latestAgentVersion
+            ? tx(`最新可用版本: ${data.latestAgentVersion}`, `Latest available version: ${data.latestAgentVersion}`)
+            : tx('已刷新版本信息', 'Version info refreshed'),
+        );
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '检查更新失败');
+      message.error(e instanceof Error ? e.message : tx('检查更新失败', 'Failed to check for updates'));
     } finally {
       setChecking(false);
     }
@@ -108,10 +117,10 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
         method: 'POST',
         body: JSON.stringify(values),
       });
-      message.success('管理员凭据已更新，请重新登录');
+      message.success(tx('管理员凭据已更新，请重新登录', 'Admin credentials updated, please sign in again'));
       onPasswordChanged();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '修改失败');
+      message.error(e instanceof Error ? e.message : tx('修改失败', 'Update failed'));
     } finally {
       setLoading(false);
     }
@@ -196,10 +205,10 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div>
-              <Typography.Text strong>明暗模式</Typography.Text>
+              <Typography.Text strong>{tx('明暗模式', 'Color Mode')}</Typography.Text>
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                  支持浅色、深色或自动跟随操作系统外观切换
+                  {tx('支持浅色、深色或自动跟随操作系统外观切换', 'Choose light, dark, or follow system appearance')}
                 </Typography.Text>
               </div>
             </div>
@@ -207,19 +216,19 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
               value={themeConfig.mode}
               onChange={(mode) => onChangeTheme({ ...themeConfig, mode })}
               options={[
-                { label: '浅色', value: 'light', icon: <SunOutlined /> },
-                { label: '深色', value: 'dark', icon: <MoonOutlined /> },
-                { label: '跟随系统', value: 'system', icon: <DesktopOutlined /> },
+                { label: tx('浅色', 'Light'), value: 'light', icon: <SunOutlined /> },
+                { label: tx('深色', 'Dark'), value: 'dark', icon: <MoonOutlined /> },
+                { label: tx('跟随系统', 'System'), value: 'system', icon: <DesktopOutlined /> },
               ]}
             />
           </div>
 
           <div>
             <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-              视觉风格
+              {tx('视觉风格', 'Visual Style')}
             </Typography.Text>
             <div className="mcui-theme-style-grid">
-              {STYLE_OPTIONS.map((opt) => {
+              {styleOptions.map((opt) => {
                 const active = themeConfig.style === opt.id;
                 return (
                   <button
@@ -259,7 +268,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
                         </Typography.Text>
                         {active && (
                           <Tag color="processing" style={{ marginInlineEnd: 0 }}>
-                            当前使用
+                            {tx('当前使用', 'Active')}
                           </Tag>
                         )}
                       </div>
@@ -275,10 +284,10 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
 
           <div>
             <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-              配色方案
+              {tx('配色方案', 'Color Palette')}
             </Typography.Text>
             <div className="mcui-palette-grid">
-              {THEME_PALETTES.map((p) => {
+              {getThemePalettes(tx).map((p) => {
                 const active = themeConfig.palette === p.id;
                 return (
                   <button
@@ -310,10 +319,10 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
         </Space>
       </Card>
 
-      <Card className="mcui-card" size="small" title="当前管理员信息">
+      <Card className="mcui-card" size="small" title={tx('当前管理员信息', 'Current Admin')}>
         <Descriptions className="mcui-descriptions" size="small" column={{ xs: 1, sm: 2 }}>
-          <Descriptions.Item label="账号 ID">#{user.id}</Descriptions.Item>
-          <Descriptions.Item label="当前用户名">
+          <Descriptions.Item label={tx('账号 ID', 'Account ID')}>#{user.id}</Descriptions.Item>
+          <Descriptions.Item label={tx('当前用户名', 'Username')}>
             <Typography.Text strong>{user.username}</Typography.Text>
           </Descriptions.Item>
         </Descriptions>
@@ -326,46 +335,55 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
         title={
           <Space size={8}>
             <CloudDownloadOutlined />
-            <span>Agent 更新检测设置</span>
+            <span>{tx('Agent 更新检测设置', 'Agent Update Settings')}</span>
           </Space>
         }
         extra={
           <Button size="small" icon={<SyncOutlined spin={checking} />} loading={checking} onClick={handleCheckNow}>
-            立即检查更新
+            {tx('立即检查更新', 'Check Now')}
           </Button>
         }
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
             <div>
-              <Typography.Text strong>Agent 更新是否检测开发版</Typography.Text>
+              <Typography.Text strong>{tx('Agent 更新是否检测开发版', 'Check Agent Pre-releases')}</Typography.Text>
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                  开启后将同时检测 GitHub Release 中的 <span className="mono">-alpha</span> 开发版；关闭时仅检测稳定版。
+                  {tx('开启后将同时检测 GitHub Release 中的 ', 'When enabled, also checks ')}
+                  <span className="mono">-alpha</span>
+                  {tx(' 开发版；关闭时仅检测稳定版。', ' pre-releases on GitHub Releases; otherwise checks stable releases only.')}
                 </Typography.Text>
               </div>
             </div>
             <Switch
-              aria-label="Agent 更新是否检测开发版"
+              aria-label={tx('Agent 更新是否检测开发版', 'Check Agent pre-releases')}
               checked={!!agentUpdateSettings?.agentUpdateCheckDev}
               loading={toggleDevMutation.isPending}
               onChange={(checked) => toggleDevMutation.mutate(checked)}
             />
           </div>
           <Descriptions className="mcui-descriptions" size="small" column={{ xs: 1, sm: 2 }}>
-            <Descriptions.Item label="当前检测渠道">
+            <Descriptions.Item label={tx('当前检测渠道', 'Release Channel')}>
               {agentUpdateSettings?.agentUpdateCheckDev ? (
-                <Tag color="warning">稳定版 + 开发版 (alpha)</Tag>
+                <Tag color="warning">{tx('稳定版 + 开发版 (alpha)', 'Stable + Dev (alpha)')}</Tag>
               ) : (
-                <Tag color="success">仅稳定版</Tag>
+                <Tag color="success">{tx('仅稳定版', 'Stable Only')}</Tag>
               )}
             </Descriptions.Item>
-            <Descriptions.Item label="最新可用版本">
+            <Descriptions.Item label={tx('最新可用版本', 'Latest Version')}>
               <span className="mono">{agentUpdateSettings?.latestAgentVersion || '-'}</span>
             </Descriptions.Item>
           </Descriptions>
           {agentUpdateSettings?.checkError && (
-            <Alert type="warning" showIcon title={`最近一次 GitHub Release 检查失败: ${agentUpdateSettings.checkError}`} />
+            <Alert
+              type="warning"
+              showIcon
+              title={tx(
+                `最近一次 GitHub Release 检查失败: ${agentUpdateSettings.checkError}`,
+                `Last GitHub Release check failed: ${agentUpdateSettings.checkError}`,
+              )}
+            />
           )}
         </Space>
       </Card>
@@ -377,7 +395,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             label: (
               <Space size={6}>
                 <SafetyCertificateOutlined />
-                <span>账号与安全</span>
+                <span>{tx('账号与安全', 'Account & Security')}</span>
               </Space>
             ),
             children: (
@@ -389,7 +407,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
         title={
           <Space size={8}>
             <SafetyCertificateOutlined />
-            <span>修改管理员账号与密码</span>
+            <span>{tx('修改管理员账号与密码', 'Change Admin Username & Password')}</span>
           </Space>
         }
       >
@@ -397,7 +415,10 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
           <Alert
             type="info"
             showIcon
-            title="提交后系统会签发新的凭据哈希并吊销当前 Cookie 会话，你需要使用新密码重新登录。"
+            title={tx(
+              '提交后系统会签发新的凭据哈希并吊销当前 Cookie 会话，你需要使用新密码重新登录。',
+              'Submitting issues a new credential hash and revokes the current cookie session; you will need to sign in again.',
+            )}
           />
           <Form
             form={form}
@@ -406,30 +427,38 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             initialValues={{ newUsername: user.username }}
             onFinish={onFinish}
           >
-            <Form.Item name="newUsername" label="管理员用户名" rules={[{ required: true, message: '请输入管理员用户名' }]}>
+            <Form.Item
+              name="newUsername"
+              label={tx('管理员用户名', 'Admin Username')}
+              rules={[{ required: true, message: tx('请输入管理员用户名', 'Please enter admin username') }]}
+            >
               <Input autoComplete="username" />
             </Form.Item>
-            <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: '请输入当前密码' }]}>
+            <Form.Item
+              name="currentPassword"
+              label={tx('当前密码', 'Current Password')}
+              rules={[{ required: true, message: tx('请输入当前密码', 'Please enter current password') }]}
+            >
               <Input.Password autoComplete="current-password" />
             </Form.Item>
             <Form.Item
               name="newPassword"
-              label="新密码 (至少 6 位)"
+              label={tx('新密码 (至少 6 位)', 'New Password (min 6 chars)')}
               rules={[
-                { required: true, message: '请输入新密码' },
-                { min: 6, message: '密码至少 6 位' },
+                { required: true, message: tx('请输入新密码', 'Please enter new password') },
+                { min: 6, message: tx('密码至少 6 位', 'Password must be at least 6 characters') },
                 {
                   validator: (_, value: string) =>
                     new TextEncoder().encode(value || '').length <= 72
                       ? Promise.resolve()
-                      : Promise.reject(new Error('密码不能超过 72 字节')),
+                      : Promise.reject(new Error(tx('密码不能超过 72 字节', 'Password cannot exceed 72 bytes'))),
                 },
               ]}
             >
               <Input.Password autoComplete="new-password" />
             </Form.Item>
             <Button type="primary" htmlType="submit" loading={loading}>
-              保存并吊销旧会话
+              {tx('保存并吊销旧会话', 'Save & Revoke Sessions')}
             </Button>
           </Form>
         </Space>
@@ -442,7 +471,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             label: (
               <Space size={6}>
                 <BellOutlined />
-                <span>告警与 Bot</span>
+                <span>{tx('告警与 Bot', 'Alerts & Bot')}</span>
               </Space>
             ),
             children: <NotificationSettingsPanel />,
@@ -452,7 +481,7 @@ export default function SettingsPage({ user, themeConfig, onChangeTheme, onPassw
             label: (
               <Space size={6}>
                 <CloudUploadOutlined />
-                <span>备份与迁移</span>
+                <span>{tx('备份与迁移', 'Backup & Migration')}</span>
               </Space>
             ),
             children: <BackupMigrationPanel />,

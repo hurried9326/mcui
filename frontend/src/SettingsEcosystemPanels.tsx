@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Collapse,
   Form,
   Input,
@@ -443,7 +444,7 @@ export function LDAPSyncPanel() {
 
   useEffect(() => {
     if (settings) {
-      form.setFieldsValue(settings);
+      form.setFieldsValue({ ...settings, clearBindPassword: false });
     }
   }, [settings, form]);
 
@@ -452,6 +453,7 @@ export function LDAPSyncPanel() {
       apiRequest<LDAPSettings>('/api/settings/ldap', { method: 'PUT', body: JSON.stringify(v) }),
     onSuccess: (res) => {
       qc.setQueryData(['ldap-settings'], res);
+      form.setFieldsValue({ ...res, clearBindPassword: false });
       message.success(tx('LDAP 同步配置已保存', 'LDAP settings saved'));
     },
     onError: (e: Error) => message.error(e.message),
@@ -597,10 +599,15 @@ export function LDAPSyncPanel() {
             <Form.Item name="bindDn" label="Bind DN">
               <Input placeholder="cn=readonly,dc=example,dc=com" className="mono" />
             </Form.Item>
-            <Form.Item name="bindPassword" label={tx('Bind 密码（留空保持不变）', 'Bind Password')}>
-              <Input.Password placeholder="********" />
+            <Form.Item name="bindPassword" label={tx('Bind 密码（留空保持不变）', 'Bind Password (leave blank to keep)')}>
+              <Input.Password placeholder={settings?.bindPassword ? '********' : ''} />
             </Form.Item>
           </div>
+          {settings?.bindPassword && (
+            <Form.Item name="clearBindPassword" valuePropName="checked" style={{ marginTop: -8, marginBottom: 12 }}>
+              <Checkbox>{tx('清除已保存的 Bind 密码', 'Clear saved Bind password')}</Checkbox>
+            </Form.Item>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Form.Item name="baseDn" label="Base DN">

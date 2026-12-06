@@ -46,10 +46,12 @@ import {
 import CoreSlotCard from './CoreSlotCard';
 import { NodeCoreSummary } from './CoreWidgets';
 import { getCoreDescriptor, getInstalledCores, sortNodeCores } from './cores';
+import { useI18n } from './i18n';
 
 type StatusFilter = 'all' | 'online' | 'offline';
 
 export default function NodesPage() {
+  const { tx } = useI18n();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { nodeId } = useParams<{ nodeId?: string }>();
@@ -128,7 +130,7 @@ export default function NodesPage() {
     onSuccess: () => {
       setEditingNode(null);
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success('节点信息已更新');
+      message.success(tx('节点信息已更新', 'Node updated'));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -140,7 +142,7 @@ export default function NodesPage() {
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['inbounds'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success('节点已删除');
+      message.success(tx('节点已删除', 'Node deleted'));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -149,7 +151,7 @@ export default function NodesPage() {
     mutationFn: (id: number) => apiRequest<NodeItem>(`/api/nodes/${id}/agent/update`, { method: 'POST' }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success('Agent 更新指令已下发，节点将在数秒内自动重启并重连');
+      message.success(tx('Agent 更新指令已下发，节点将在数秒内自动重启并重连', 'Agent update sent; node will restart and reconnect in a few seconds'));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -159,7 +161,7 @@ export default function NodesPage() {
       const res = await apiRequest<{ enrollToken: string }>(`/api/nodes/${node.id}/enroll-token`, { method: 'POST' });
       setEnrollModal({ nodeName: node.name, token: res.enrollToken });
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成令牌失败');
+      message.error(e instanceof Error ? e.message : tx('生成令牌失败', 'Failed to generate token'));
     }
   };
 
@@ -172,7 +174,7 @@ export default function NodesPage() {
       setLogsModal({ open: true, coreType, lines: lines ?? [], loading: false });
     } catch (e) {
       setLogsModal((prev) => ({ ...prev, loading: false }));
-      message.error(e instanceof Error ? e.message : '读取日志失败');
+      message.error(e instanceof Error ? e.message : tx('读取日志失败', 'Failed to load logs'));
     }
   };
 
@@ -189,10 +191,13 @@ export default function NodesPage() {
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            节点与内核管理
+            {tx('节点与内核管理', 'Nodes & Cores')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            先部署零端口 Agent 建立反向连接，再按需为节点安装并托管代理内核
+            {tx(
+              '先部署零端口 Agent 建立反向连接，再按需为节点安装并托管代理内核',
+              'Deploy a zero-port Agent to connect back, then install and manage proxy cores on demand',
+            )}
           </Typography.Text>
         </div>
 
@@ -201,7 +206,7 @@ export default function NodesPage() {
             allowClear
             autoComplete="off"
             prefix={<SearchOutlined />}
-            placeholder="搜索节点名 / IP / 备注"
+            placeholder={tx('搜索节点名 / IP / 备注', 'Search name / IP / remark')}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ width: 210 }}
@@ -210,35 +215,35 @@ export default function NodesPage() {
             value={statusFilter}
             onChange={(v) => setStatusFilter(v as StatusFilter)}
             options={[
-              { label: `全部 (${nodes.length})`, value: 'all' },
-              { label: `在线 (${onlineCount})`, value: 'online' },
-              { label: `离线 (${nodes.length - onlineCount})`, value: 'offline' },
+              { label: tx(`全部 (${nodes.length})`, `All (${nodes.length})`), value: 'all' },
+              { label: tx(`在线 (${onlineCount})`, `Online (${onlineCount})`), value: 'online' },
+              { label: tx(`离线 (${nodes.length - onlineCount})`, `Offline (${nodes.length - onlineCount})`), value: 'offline' },
             ]}
           />
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-            添加节点
+            {tx('添加节点', 'Add Node')}
           </Button>
         </div>
       </div>
 
       {nodes.length === 0 && !isLoading ? (
         <Card className="mcui-card">
-          <Empty description="尚未添加任何节点">
+          <Empty description={tx('尚未添加任何节点', 'No nodes yet')}>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-              创建第一台节点
+              {tx('创建第一台节点', 'Add First Node')}
             </Button>
           </Empty>
         </Card>
       ) : filteredNodes.length === 0 ? (
         <Card className="mcui-card">
-          <Empty description="没有符合当前筛选条件的节点">
+          <Empty description={tx('没有符合当前筛选条件的节点', 'No nodes match the current filter')}>
             <Button
               onClick={() => {
                 setKeyword('');
                 setStatusFilter('all');
               }}
             >
-              重置筛选
+              {tx('重置筛选', 'Reset Filters')}
             </Button>
           </Empty>
         </Card>
@@ -262,17 +267,17 @@ export default function NodesPage() {
                     </Tooltip>
                     {n.configDirty && (
                       <Tag color="warning" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                        待同步
+                        {tx('待同步', 'Pending Sync')}
                       </Tag>
                     )}
                     {n.agentUpdateState === 'updating' ? (
                       <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                        更新中
+                        {tx('更新中', 'Updating')}
                       </Tag>
                     ) : n.agentUpdateAvailable ? (
-                      <Tooltip title={`Agent 可更新: ${n.agentVersion || '-'} → ${n.latestAgentVersion}`}>
+                      <Tooltip title={tx(`Agent 可更新: ${n.agentVersion || '-'} → ${n.latestAgentVersion}`, `Agent update available: ${n.agentVersion || '-'} → ${n.latestAgentVersion}`)}>
                         <Tag color="processing" style={{ marginInlineEnd: 0, flexShrink: 0 }}>
-                          可更新
+                          {tx('可更新', 'Update')}
                         </Tag>
                       </Tooltip>
                     ) : null}
@@ -283,12 +288,12 @@ export default function NodesPage() {
                     {n.agentUpdateAvailable && n.online && (
                       n.agentCanSelfUpdate ? (
                         <Popconfirm
-                          title={`更新 Agent 至 ${n.latestAgentVersion}？`}
-                          description="更新期间 Agent 将短暂重启约 3 秒"
+                          title={tx(`更新 Agent 至 ${n.latestAgentVersion}？`, `Update Agent to ${n.latestAgentVersion}?`)}
+                          description={tx('更新期间 Agent 将短暂重启约 3 秒', 'Agent will restart briefly (~3s) during update')}
                           onConfirm={() => updateAgentMutation.mutate(n.id)}
                           disabled={n.agentUpdateState === 'updating' || updateAgentMutation.isPending}
                         >
-                          <Tooltip title={`一键更新 Agent (${n.latestAgentVersion})`}>
+                          <Tooltip title={tx(`一键更新 Agent (${n.latestAgentVersion})`, `Update Agent (${n.latestAgentVersion})`)}>
                             <Button
                               size="small"
                               type="text"
@@ -299,7 +304,7 @@ export default function NodesPage() {
                           </Tooltip>
                         </Popconfirm>
                       ) : (
-                        <Tooltip title="当前 Agent 版本不支持远程一键更新，点击查看手动更新命令">
+                        <Tooltip title={tx('当前 Agent 版本不支持远程一键更新，点击查看手动更新命令', 'This Agent version does not support remote self-update; click to view manual update command')}>
                           <Button
                             size="small"
                             type="text"
@@ -309,7 +314,7 @@ export default function NodesPage() {
                         </Tooltip>
                       )
                     )}
-                    <Tooltip title="查看该节点入站">
+                    <Tooltip title={tx('查看该节点入站', 'View node inbounds')}>
                       <Button
                         size="small"
                         type="text"
@@ -317,10 +322,10 @@ export default function NodesPage() {
                         onClick={() => navigate(`/inbounds?node=${n.id}`)}
                       />
                     </Tooltip>
-                    <Tooltip title="操作命令">
+                    <Tooltip title={tx('操作命令', 'Agent commands')}>
                       <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => rotateToken(n)} />
                     </Tooltip>
-                    <Tooltip title="编辑节点">
+                    <Tooltip title={tx('编辑节点', 'Edit node')}>
                       <Button
                         size="small"
                         type="text"
@@ -341,21 +346,21 @@ export default function NodesPage() {
                 <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                   <div className="mcui-kv-row">
                     <Typography.Text type="secondary" className="mcui-kv-label">
-                      出口地址
+                      {tx('出口地址', 'Endpoint')}
                     </Typography.Text>
-                    <Tooltip title={n.publicHost || n.publicIpv4 || '等待上报'}>
-                      <span className="mono mcui-kv-value">{n.publicHost || n.publicIpv4 || '等待上报...'}</span>
+                    <Tooltip title={n.publicHost || n.publicIpv4 || tx('等待上报', 'Pending')}>
+                      <span className="mono mcui-kv-value">{n.publicHost || n.publicIpv4 || tx('等待上报...', 'Pending...')}</span>
                     </Tooltip>
                   </div>
 
                   <div className="mcui-kv-row">
                     <Typography.Text type="secondary" className="mcui-kv-label">
-                      代理内核
+                      {tx('代理内核', 'Proxy Cores')}
                     </Typography.Text>
                     <div style={{ textAlign: 'right', minWidth: 0 }}>
                       <NodeCoreSummary
                         cores={n.cores}
-                        emptyText="未安装 · 点击部署"
+                        emptyText={tx('未安装 · 点击部署', 'Not installed · Click to deploy')}
                         maxInline={2}
                         showStateText={false}
                       />
@@ -372,7 +377,7 @@ export default function NodesPage() {
                     </div>
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                        <Typography.Text type="secondary">内存</Typography.Text>
+                        <Typography.Text type="secondary">{tx('内存', 'Memory')}</Typography.Text>
                         <span className="mono">{memPct}%</span>
                       </div>
                       <Progress percent={memPct} size="small" showInfo={false} strokeColor="#10b981" />
@@ -393,7 +398,7 @@ export default function NodesPage() {
                   >
                     <span className="mcui-nowrap">↑ {formatSpeed(n.netUpRate)}</span>
                     <span className="mcui-nowrap">↓ {formatSpeed(n.netDownRate)}</span>
-                    <span className="mcui-nowrap">{n.online ? formatUptime(n.uptime) : '离线'}</span>
+                    <span className="mcui-nowrap">{n.online ? formatUptime(n.uptime) : tx('离线', 'Offline')}</span>
                   </div>
                 </Space>
               </Card>
@@ -404,32 +409,32 @@ export default function NodesPage() {
 
       {/* Create Node Modal */}
       <Modal
-        title="添加 Agent 节点"
+        title={tx('添加 Agent 节点', 'Add Agent Node')}
         open={createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
         confirmLoading={createMutation.isPending}
       >
         <Form form={form} layout="vertical" autoComplete="off" onFinish={(v) => createMutation.mutate(v)}>
-          <Form.Item name="name" label="节点名称" rules={[{ required: true, message: '请输入节点名称' }]}>
-            <Input placeholder="例如: HK-BGP-01 / Tokyo-CN2" />
+          <Form.Item name="name" label={tx('节点名称', 'Node Name')} rules={[{ required: true, message: tx('请输入节点名称', 'Please enter node name') }]}>
+            <Input placeholder={tx('例如: HK-BGP-01 / Tokyo-CN2', 'e.g. HK-BGP-01 / Tokyo-CN2')} />
           </Form.Item>
           <Form.Item
             name="publicHost"
-            label="客户端连接域名或公网 IP (选填)"
-            extra="留空时订阅链接自动使用 Agent 探测上报的公网 IP"
+            label={tx('客户端连接域名或公网 IP (选填)', 'Public Host / IP (optional)')}
+            extra={tx('留空时订阅链接自动使用 Agent 探测上报的公网 IP', 'Leave blank to use the public IP reported by the Agent in subscriptions')}
           >
-            <Input placeholder="例如: hk1.example.com 或 203.0.113.8" />
+            <Input placeholder={tx('例如: hk1.example.com 或 203.0.113.8', 'e.g. hk1.example.com or 203.0.113.8')} />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input placeholder="机房 / 带宽备注" />
+          <Form.Item name="remark" label={tx('备注', 'Remark')}>
+            <Input placeholder={tx('机房 / 带宽备注', 'Datacenter / bandwidth note')} />
           </Form.Item>
         </Form>
       </Modal>
 
       {/* Edit Node Modal */}
       <Modal
-        title="编辑节点"
+        title={tx('编辑节点', 'Edit Node')}
         open={!!editingNode}
         onCancel={() => setEditingNode(null)}
         onOk={() => editForm.submit()}
@@ -441,13 +446,13 @@ export default function NodesPage() {
           autoComplete="off"
           onFinish={(v) => editingNode && updateMutation.mutate({ id: editingNode.id, ...v })}
         >
-          <Form.Item name="name" label="节点名称" rules={[{ required: true }]}>
+          <Form.Item name="name" label={tx('节点名称', 'Node Name')} rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="publicHost" label="连接域名 / 公网 IP">
+          <Form.Item name="publicHost" label={tx('连接域名 / 公网 IP', 'Public Host / IP')}>
             <Input />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
+          <Form.Item name="remark" label={tx('备注', 'Remark')}>
             <Input />
           </Form.Item>
         </Form>
@@ -455,7 +460,7 @@ export default function NodesPage() {
 
       {/* Agent operation commands */}
       <Modal
-        title={`Agent 操作命令 — ${enrollModal?.nodeName ?? ''}`}
+        title={tx(`Agent 操作命令 — ${enrollModal?.nodeName ?? ''}`, `Agent Commands — ${enrollModal?.nodeName ?? ''}`)}
         open={!!enrollModal}
         onCancel={() => {
           setEnrollModal(null);
@@ -466,20 +471,23 @@ export default function NodesPage() {
       >
         <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <div>
-            <Typography.Text strong>配置选项</Typography.Text>
+            <Typography.Text strong>{tx('配置选项', 'Options')}</Typography.Text>
             <div style={{ marginTop: 8 }}>
               <Space>
-                <Switch checked={insecure} onChange={setInsecure} aria-label="关闭证书校验" />
-                <Typography.Text>关闭证书校验（insecure）</Typography.Text>
+                <Switch checked={insecure} onChange={setInsecure} aria-label={tx('关闭证书校验', 'Skip TLS verification')} />
+                <Typography.Text>{tx('关闭证书校验（insecure）', 'Skip TLS certificate verification (insecure)')}</Typography.Text>
               </Space>
             </div>
           </div>
           <Alert
             type="info"
             showIcon
-            title="请在节点服务器上以 root 身份执行。Agent 主动连接主控，默认不安装代理内核。"
+            title={tx(
+              '请在节点服务器上以 root 身份执行。Agent 主动连接主控，默认不安装代理内核。',
+              'Run as root on the node server. The Agent connects outbound to the master and installs no proxy cores by default.',
+            )}
           />
-          {([['install', '安装'], ['update', '更新'], ['uninstall', '卸载']] as const).map(([action, label]) => (
+          {([['install', tx('安装', 'Install')], ['update', tx('更新', 'Update')], ['uninstall', tx('卸载', 'Uninstall')]] as const).map(([action, label]) => (
             <div key={action}>
               <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}>
                 <Typography.Text strong>{label} Agent</Typography.Text>
@@ -490,20 +498,23 @@ export default function NodesPage() {
                     if (!enrollModal) return;
                     try {
                       await copyToClipboard(buildAgentCmd(action, enrollModal.token));
-                      message.success(`${label}命令已复制`);
+                      message.success(tx(`${label}命令已复制`, `${label} command copied`));
                     } catch (e) {
-                      message.error(e instanceof Error ? e.message : '复制失败，请手动复制命令');
+                      message.error(e instanceof Error ? e.message : tx('复制失败，请手动复制命令', 'Copy failed, please copy manually'));
                     }
                   }}
                 >
-                  复制
+                  {tx('复制', 'Copy')}
                 </Button>
               </Space>
               <div className="code-box mono">{enrollModal ? buildAgentCmd(action, enrollModal.token) : ''}</div>
             </div>
           ))}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            安装令牌仅可使用一次，有效期 24 小时。更新保留节点配置和凭证；卸载会删除 Agent 程序、服务、配置以及节点上的全部 Agent 数据和内核文件。支持 systemd（Debian / Ubuntu / RHEL 等）与 OpenRC（Alpine Linux）；若无 curl 可先安装 curl 或改用 wget -qO- 拉取脚本。
+            {tx(
+              '安装令牌仅可使用一次，有效期 24 小时。更新保留节点配置和凭证；卸载会删除 Agent 程序、服务、配置以及节点上的全部 Agent 数据和内核文件。支持 systemd（Debian / Ubuntu / RHEL 等）与 OpenRC（Alpine Linux）；若无 curl 可先安装 curl 或改用 wget -qO- 拉取脚本。',
+              'Enroll tokens are single-use and valid for 24 hours. Update preserves node config and credentials; uninstall removes the Agent binary, service, config, and all core data on the node. Supports systemd (Debian / Ubuntu / RHEL, etc.) and OpenRC (Alpine Linux); if curl is missing, install curl or use wget -qO- to fetch the script.',
+            )}
           </Typography.Text>
         </Space>
       </Modal>
@@ -515,10 +526,10 @@ export default function NodesPage() {
             <Space>
               <Badge status={activeNode.online ? 'success' : 'default'} />
               <span>{activeNode.name}</span>
-              <Tag>{activeNode.online ? '在线' : '离线'}</Tag>
+              <Tag>{activeNode.online ? tx('在线', 'Online') : tx('离线', 'Offline')}</Tag>
             </Space>
           ) : (
-            '节点详情'
+            tx('节点详情', 'Node Details')
           )
         }
         size="large"
@@ -539,29 +550,29 @@ export default function NodesPage() {
                   });
                 }}
               >
-                编辑
+                {tx('编辑', 'Edit')}
               </Button>
               <Button
                 size="small"
                 icon={<ApartmentOutlined />}
                 onClick={() => navigate(`/inbounds?node=${activeNode.id}`)}
               >
-                入站列表
+                {tx('入站列表', 'Inbounds')}
               </Button>
               <Button
                 size="small"
                 icon={<SyncOutlined />}
                 onClick={() =>
                   apiRequest(`/api/nodes/${activeNode.id}/reconcile`, { method: 'POST' })
-                    .then(() => message.success('节点状态已同步'))
+                    .then(() => message.success(tx('节点状态已同步', 'Node state reconciled')))
                     .catch((e: Error) => message.error(e.message))
                 }
               >
-                强制同步
+                {tx('强制同步', 'Reconcile')}
               </Button>
-              <Popconfirm title="确认删除该节点及其关联入站？" onConfirm={() => deleteMutation.mutate(activeNode.id)}>
+              <Popconfirm title={tx('确认删除该节点及其关联入站？', 'Delete this node and its associated inbounds?')} onConfirm={() => deleteMutation.mutate(activeNode.id)}>
                 <Button size="small" danger icon={<DeleteOutlined />}>
-                  删除
+                  {tx('删除', 'Delete')}
                 </Button>
               </Popconfirm>
             </Space>
@@ -574,39 +585,39 @@ export default function NodesPage() {
               <Spin />
             </div>
           ) : (
-            <Empty description="未找到该节点，可能已被删除或路径无效">
+            <Empty description={tx('未找到该节点，可能已被删除或路径无效', 'Node not found; it may have been deleted or the path is invalid')}>
               <Button type="primary" onClick={() => navigate('/nodes', { replace: true })}>
-                返回节点列表
+                {tx('返回节点列表', 'Back to Nodes')}
               </Button>
             </Empty>
           )
         ) : (
           <Space orientation="vertical" size={20} style={{ width: '100%' }}>
             <Descriptions className="mcui-descriptions" size="small" bordered column={{ xs: 1, sm: 2 }}>
-              <Descriptions.Item label="主机名">{activeNode.hostname || '-'}</Descriptions.Item>
-              <Descriptions.Item label="系统架构">
+              <Descriptions.Item label={tx('主机名', 'Hostname')}>{activeNode.hostname || '-'}</Descriptions.Item>
+              <Descriptions.Item label={tx('系统架构', 'OS / Arch')}>
                 {activeNode.os ? `${activeNode.os} / ${activeNode.arch}` : '-'}
               </Descriptions.Item>
-              <Descriptions.Item label="公网 IPv4">{activeNode.publicIpv4 || '-'}</Descriptions.Item>
-              <Descriptions.Item label="连接地址">{activeNode.publicHost || '自动使用公网 IP'}</Descriptions.Item>
-              <Descriptions.Item label="内存占用">
+              <Descriptions.Item label={tx('公网 IPv4', 'Public IPv4')}>{activeNode.publicIpv4 || '-'}</Descriptions.Item>
+              <Descriptions.Item label={tx('连接地址', 'Endpoint')}>{activeNode.publicHost || tx('自动使用公网 IP', 'Auto (public IP)')}</Descriptions.Item>
+              <Descriptions.Item label={tx('内存占用', 'Memory')}>
                 {activeNode.memTotal > 0
                   ? `${formatBytes(activeNode.memUsed)} / ${formatBytes(activeNode.memTotal)}`
                   : '-'}
               </Descriptions.Item>
-              <Descriptions.Item label="Agent 版本">
+              <Descriptions.Item label={tx('Agent 版本', 'Agent Version')}>
                 <Space size={8} wrap>
                   <span className="mono">{activeNode.agentVersion || '-'}</span>
                   {activeNode.agentUpdateState === 'updating' ? (
-                    <Tag color="processing">更新中...</Tag>
+                    <Tag color="processing">{tx('更新中...', 'Updating...')}</Tag>
                   ) : activeNode.agentUpdateAvailable ? (
                     <>
-                      <Tag color="processing">可更新至 {activeNode.latestAgentVersion}</Tag>
+                      <Tag color="processing">{tx(`可更新至 ${activeNode.latestAgentVersion}`, `Update to ${activeNode.latestAgentVersion}`)}</Tag>
                       {activeNode.online && (
                         activeNode.agentCanSelfUpdate ? (
                           <Popconfirm
-                            title={`确认将 Agent 更新至 ${activeNode.latestAgentVersion}？`}
-                            description="Agent 下载校验完成后将自动重启，期间代理服务可能短暂中断数秒"
+                            title={tx(`确认将 Agent 更新至 ${activeNode.latestAgentVersion}？`, `Update Agent to ${activeNode.latestAgentVersion}?`)}
+                            description={tx('Agent 下载校验完成后将自动重启，期间代理服务可能短暂中断数秒', 'Agent will restart automatically after verifying the download; proxy service may pause for a few seconds')}
                             onConfirm={() => updateAgentMutation.mutate(activeNode.id)}
                           >
                             <Button
@@ -615,12 +626,12 @@ export default function NodesPage() {
                               icon={<CloudUploadOutlined />}
                               loading={updateAgentMutation.isPending}
                             >
-                              更新 Agent
+                              {tx('更新 Agent', 'Update Agent')}
                             </Button>
                           </Popconfirm>
                         ) : (
                           <Button size="small" icon={<CloudUploadOutlined />} onClick={() => rotateToken(activeNode)}>
-                            手动更新
+                            {tx('手动更新', 'Manual Update')}
                           </Button>
                         )
                       )}
@@ -628,26 +639,26 @@ export default function NodesPage() {
                   ) : null}
                 </Space>
               </Descriptions.Item>
-              <Descriptions.Item label="累计上行">{formatBytes(activeNode.netUpTotal)}</Descriptions.Item>
-              <Descriptions.Item label="累计下行">{formatBytes(activeNode.netDownTotal)}</Descriptions.Item>
+              <Descriptions.Item label={tx('累计上行', 'Total Upload')}>{formatBytes(activeNode.netUpTotal)}</Descriptions.Item>
+              <Descriptions.Item label={tx('累计下行', 'Total Download')}>{formatBytes(activeNode.netDownTotal)}</Descriptions.Item>
             </Descriptions>
 
             {activeNode.agentUpdateState === 'failed' && activeNode.agentUpdateError && (
-              <Alert type="error" showIcon title={`Agent 更新失败: ${activeNode.agentUpdateError}`} />
+              <Alert type="error" showIcon title={tx(`Agent 更新失败: ${activeNode.agentUpdateError}`, `Agent update failed: ${activeNode.agentUpdateError}`)} />
             )}
 
             <div>
               <div className="mcui-section-header">
                 <Space size={8}>
                   <Typography.Text strong style={{ fontSize: 14 }}>
-                    内核插槽 (Core Slots)
+                    {tx('内核插槽 (Core Slots)', 'Core Slots')}
                   </Typography.Text>
                   <Tag style={{ marginInlineEnd: 0 }}>
-                    {installedCount} / {activeCoreSlots.length} 已安装
+                    {installedCount} / {activeCoreSlots.length} {tx('已安装', 'installed')}
                   </Tag>
                 </Space>
                 <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
-                  Agent 命令
+                  {tx('Agent 命令', 'Agent Commands')}
                 </Button>
               </div>
 
@@ -655,10 +666,10 @@ export default function NodesPage() {
                 <Card className="mcui-card" size="small">
                   <Empty
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="节点尚未上报可用内核插槽，Agent 首次上线后将自动同步"
+                    description={tx('节点尚未上报可用内核插槽，Agent 首次上线后将自动同步', 'No core slots reported yet; they will sync once the Agent comes online')}
                   >
                     <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
-                      查看 Agent 安装命令
+                      {tx('查看 Agent 安装命令', 'View Agent Install Command')}
                     </Button>
                   </Empty>
                 </Card>
@@ -696,7 +707,7 @@ export default function NodesPage() {
       <Modal
         title={
           <Space size={8}>
-            <span>{getCoreDescriptor(logsModal.coreType).fullName} 运行日志</span>
+            <span>{getCoreDescriptor(logsModal.coreType).fullName} {tx('运行日志', 'Logs')}</span>
             {activeNode && (
               <Button
                 size="small"
@@ -704,7 +715,7 @@ export default function NodesPage() {
                 icon={<SyncOutlined spin={logsModal.loading} />}
                 onClick={() => openLogs(activeNode.id, logsModal.coreType)}
               >
-                刷新
+                {tx('刷新', 'Refresh')}
               </Button>
             )}
           </Space>
@@ -720,7 +731,7 @@ export default function NodesPage() {
           </div>
         ) : (
           <div className="code-box mono" style={{ maxHeight: 420, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-            {logsModal.lines.length > 0 ? logsModal.lines.join('\n') : '暂无日志输出'}
+            {logsModal.lines.length > 0 ? logsModal.lines.join('\n') : tx('暂无日志输出', 'No log output')}
           </div>
         )}
       </Modal>

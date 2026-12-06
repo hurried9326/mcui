@@ -51,6 +51,7 @@ import {
   type SubscriptionBundle,
   type XrayOutbound,
 } from './api';
+import { tr, useI18n, type TxFn } from './i18n';
 import type { RoutingEditorProps } from './RoutingPage';
 import BalancersSection from './xray/BalancersSection';
 import DnsSection from './xray/DnsSection';
@@ -77,36 +78,10 @@ type JsonSectionKey =
   | 'burstObservatory'
   | 'reverse';
 
-const JSON_SECTION_OPTIONS: { value: JsonSectionKey; label: string }[] = [
-  { value: 'all', label: '完整配置模板 (Template)' },
-  { value: 'outbounds', label: '出站列表 (outbounds)' },
-  { value: 'routing', label: '路由规则 (routing)' },
-  { value: 'dns', label: 'DNS 配置 (dns)' },
-  { value: 'fakedns', label: 'FakeDNS 池 (fakedns)' },
-  { value: 'observatory', label: 'Observatory' },
-  { value: 'burstObservatory', label: 'BurstObservatory' },
-  { value: 'reverse', label: 'Reverse 反向代理' },
-];
-
-const PROTOCOL_COLOR: Record<string, string> = {
-  vless: 'blue',
-  vmess: 'cyan',
-  trojan: 'purple',
-  shadowsocks: 'geekblue',
-  hysteria: 'magenta',
-  wireguard: 'orange',
-  freedom: 'green',
-  blackhole: 'red',
-  socks: 'gold',
-  http: 'gold',
-  dns: 'lime',
-  loopback: 'default',
-};
-
 function showXraySyncResult(result: ConfigSyncResult, okMsg: string, pendingPrefix: string) {
   if (result.syncStatus === 'pending') {
-    const details = result.syncErrors?.join('；');
-    message.warning(`${pendingPrefix}${details ? `：${details}` : ''}`, 8);
+    const details = result.syncErrors?.join(tr('；', '; '));
+    message.warning(`${pendingPrefix}${details ? `${tr('：', ': ')}${details}` : ''}`, 8);
     return;
   }
   message.success(okMsg);
@@ -144,17 +119,18 @@ function applySectionJson(
   t: XrayTemplateState,
   key: JsonSectionKey,
   rawText: string,
+  tx: TxFn = tr,
 ): XrayTemplateState {
   const parsed = JSON.parse(rawText || (key === 'outbounds' || key === 'fakedns' ? '[]' : '{}'));
   if (key === 'all') {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('完整模板必须是 JSON 对象');
+      throw new Error(tx('完整模板必须是 JSON 对象', 'Full template must be a JSON object'));
     }
     if (!Array.isArray(parsed.outbounds)) {
-      throw new Error('模板必须包含 outbounds 数组');
+      throw new Error(tx('模板必须包含 outbounds 数组', 'Template must contain an outbounds array'));
     }
     if (!parsed.routing || typeof parsed.routing !== 'object' || Array.isArray(parsed.routing)) {
-      throw new Error('模板必须包含 routing 对象');
+      throw new Error(tx('模板必须包含 routing 对象', 'Template must contain a routing object'));
     }
     return {
       outbounds: parsed.outbounds,
@@ -179,13 +155,13 @@ function applySectionJson(
 
   const next = JSON.parse(JSON.stringify(t)) as XrayTemplateState;
   if (key === 'outbounds') {
-    if (!Array.isArray(parsed)) throw new Error('outbounds 必须是 JSON 数组');
+    if (!Array.isArray(parsed)) throw new Error(tx('outbounds 必须是 JSON 数组', 'outbounds must be a JSON array'));
     next.outbounds = parsed;
     return next;
   }
   if (key === 'routing') {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('routing 必须是 JSON 对象');
+      throw new Error(tx('routing 必须是 JSON 对象', 'routing must be a JSON object'));
     }
     next.routing = {
       ...parsed,
@@ -195,18 +171,33 @@ function applySectionJson(
     return next;
   }
   if (key === 'fakedns') {
-    if (!Array.isArray(parsed)) throw new Error('fakedns 必须是 JSON 数组');
+    if (!Array.isArray(parsed)) throw new Error(tx('fakedns 必须是 JSON 数组', 'fakedns must be a JSON array'));
     if (parsed.length === 0) delete next.fakedns;
     else next.fakedns = parsed;
     return next;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${key} 必须是 JSON 对象`);
+    throw new Error(tx(`${key} 必须是 JSON 对象`, `${key} must be a JSON object`));
   }
   if (Object.keys(parsed).length === 0) delete next[key];
   else next[key] = parsed;
   return next;
 }
+
+const PROTOCOL_COLOR: Record<string, string> = {
+  vless: 'blue',
+  vmess: 'cyan',
+  trojan: 'purple',
+  shadowsocks: 'geekblue',
+  hysteria: 'magenta',
+  wireguard: 'orange',
+  freedom: 'green',
+  blackhole: 'red',
+  socks: 'gold',
+  http: 'gold',
+  dns: 'lime',
+  loopback: 'default',
+};
 
 export default function XrayRoutingPage({
   nodeId: selectedNodeId,
@@ -214,7 +205,22 @@ export default function XrayRoutingPage({
   selectors,
   onDirtyChange,
 }: RoutingEditorProps) {
+  const { tx } = useI18n();
   const qc = useQueryClient();
+
+  const jsonSectionOptions = useMemo<{ value: JsonSectionKey; label: string }[]>(
+    () => [
+      { value: 'all', label: tx('完整配置模板 (Template)', 'Full Config Template') },
+      { value: 'outbounds', label: tx('出站列表 (outbounds)', 'Outbounds (outbounds)') },
+      { value: 'routing', label: tx('路由规则 (routing)', 'Routing (routing)') },
+      { value: 'dns', label: tx('DNS 配置 (dns)', 'DNS Config (dns)') },
+      { value: 'fakedns', label: tx('FakeDNS 池 (fakedns)', 'FakeDNS Pool (fakedns)') },
+      { value: 'observatory', label: 'Observatory' },
+      { value: 'burstObservatory', label: 'BurstObservatory' },
+      { value: 'reverse', label: tx('Reverse 反向代理', 'Reverse Proxy') },
+    ],
+    [tx],
+  );
 
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const [activeTab, setActiveTab] = useState<'outbounds' | 'routing' | 'balancers' | 'dns'>(
@@ -269,7 +275,12 @@ export default function XrayRoutingPage({
   const probeOutbounds = async (tags?: string[]) => {
     if (!selectedNodeId) return;
     if (dirty) {
-      message.warning('当前存在未保存的出站改动，测速基于已保存配置执行，请先保存以测试最新修改');
+      message.warning(
+        tx(
+          '当前存在未保存的出站改动，测速基于已保存配置执行，请先保存以测试最新修改',
+          'Unsaved outbound changes exist; probing uses the saved config. Save first to test latest changes.',
+        ),
+      );
     }
     const targetTags = tags && tags.length > 0 ? tags : outbounds.map((o) => o.tag);
     setProbingTags((prev) => Array.from(new Set([...prev, ...targetTags])));
@@ -284,7 +295,7 @@ export default function XrayRoutingPage({
         return next;
       });
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '出站测速失败');
+      message.error(e instanceof Error ? e.message : tx('出站测速失败', 'Outbound probe failed'));
     } finally {
       setProbingTags((prev) => prev.filter((t) => !targetTags.includes(t)));
     }
@@ -370,22 +381,26 @@ export default function XrayRoutingPage({
       return;
     }
     try {
-      const updated = applySectionJson(template, jsonSection, advancedJsonText);
+      const updated = applySectionJson(template, jsonSection, advancedJsonText, tx);
       setTemplate(updated);
       setViewMode('visual');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'JSON 语法无效，无法切换视图');
+      message.error(
+        err instanceof Error ? err.message : tx('JSON 语法无效，无法切换视图', 'Invalid JSON syntax, cannot switch view'),
+      );
     }
   };
 
   const handleJsonSectionChange = (nextSection: JsonSectionKey) => {
     try {
-      const updated = applySectionJson(template, jsonSection, advancedJsonText);
+      const updated = applySectionJson(template, jsonSection, advancedJsonText, tx);
       setTemplate(updated);
       setJsonSection(nextSection);
       setAdvancedJsonText(serializeSection(updated, nextSection));
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '当前编辑区的 JSON 语法无效，请先修正');
+      message.error(
+        err instanceof Error ? err.message : tx('当前编辑区的 JSON 语法无效，请先修正', 'Invalid JSON in editor; please fix it first'),
+      );
     }
   };
 
@@ -393,7 +408,7 @@ export default function XrayRoutingPage({
     mutationFn: async () => {
       let payload = template;
       if (viewMode === 'json') {
-        payload = applySectionJson(template, jsonSection, advancedJsonText);
+        payload = applySectionJson(template, jsonSection, advancedJsonText, tx);
         setTemplate(payload);
       }
       return apiRequest<NodeXrayConfigView>(`/api/nodes/${selectedNodeId}/xray-config`, {
@@ -407,8 +422,8 @@ export default function XrayRoutingPage({
       setDirty(false);
       showXraySyncResult(
         res,
-        'Xray 出站、路由与高级配置已保存并下发至节点',
-        '配置已保存到主控，但节点暂未生效',
+        tx('Xray 出站、路由与高级配置已保存并下发至节点', 'Xray outbounds, routing and advanced config saved & deployed'),
+        tx('配置已保存到主控，但节点暂未生效', 'Saved on controller, but node sync is pending'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -425,8 +440,8 @@ export default function XrayRoutingPage({
       setDirty(false);
       showXraySyncResult(
         res,
-        '已恢复内置默认出站与路由配置并同步',
-        '已恢复默认配置，但节点暂未生效',
+        tx('已恢复内置默认出站与路由配置并同步', 'Restored default Xray outbounds & routing config and synced'),
+        tx('已恢复默认配置，但节点暂未生效', 'Default config restored, but node sync is pending'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -440,15 +455,21 @@ export default function XrayRoutingPage({
   const outboundReferences = (tag: string) => {
     const refs: string[] = [];
     (template.routing?.rules || []).forEach((rule, i) => {
-      if (rule.outboundTag === tag) refs.push(`路由规则 ${i + 1}`);
+      if (rule.outboundTag === tag) refs.push(tx(`路由规则 ${i + 1}`, `Routing Rule ${i + 1}`));
     });
     (template.routing?.balancers || []).forEach((balancer) => {
-      if (balancer.fallbackTag === tag) refs.push(`均衡器 ${balancer.tag} 的回退目标`);
-      if (balancer.selector?.some((selector) => tag.startsWith(selector))) refs.push(`均衡器 ${balancer.tag} 的选择器`);
+      if (balancer.fallbackTag === tag) {
+        refs.push(tx(`均衡器 ${balancer.tag} 的回退目标`, `Fallback target of balancer ${balancer.tag}`));
+      }
+      if (balancer.selector?.some((selector) => tag.startsWith(selector))) {
+        refs.push(tx(`均衡器 ${balancer.tag} 的选择器`, `Selector of balancer ${balancer.tag}`));
+      }
     });
     template.outbounds.forEach((outbound) => {
       const sockopt = outbound.streamSettings?.sockopt as { dialerProxy?: string } | undefined;
-      if (sockopt?.dialerProxy === tag) refs.push(`出站 ${outbound.tag} 的链式代理`);
+      if (sockopt?.dialerProxy === tag) {
+        refs.push(tx(`出站 ${outbound.tag} 的链式代理`, `dialerProxy of outbound ${outbound.tag}`));
+      }
     });
     return refs;
   };
@@ -457,7 +478,17 @@ export default function XrayRoutingPage({
     const previousTag = editingObIdx === null ? undefined : template.outbounds[editingObIdx]?.tag;
     if (previousTag && previousTag !== nextOb.tag) {
       const refs = outboundReferences(previousTag);
-      if (refs.length && !window.confirm(`修改标签会影响以下引用，确认继续？\n${refs.join('\n')}`)) return;
+      if (
+        refs.length &&
+        !window.confirm(
+          tx(
+            `修改标签会影响以下引用，确认继续？\n${refs.join('\n')}`,
+            `Renaming this tag affects the following references. Continue?\n${refs.join('\n')}`,
+          ),
+        )
+      ) {
+        return;
+      }
     }
     mutateTemplate((draft) => {
       if (outboundModalMode === 'add' || editingObIdx === null) {
@@ -471,13 +502,17 @@ export default function XrayRoutingPage({
       }
     });
     setOutboundModalOpen(false);
-    message.success(outboundModalMode === 'add' ? `已添加出站 "${nextOb.tag}"` : `已更新出站 "${nextOb.tag}"`);
+    message.success(
+      outboundModalMode === 'add'
+        ? tx(`已添加出站 "${nextOb.tag}"`, `Added outbound "${nextOb.tag}"`)
+        : tx(`已更新出站 "${nextOb.tag}"`, `Updated outbound "${nextOb.tag}"`),
+    );
   };
 
   const handleBatchShareImport = () => {
     const { outbounds: parsed, errors } = parseBatchShareLinks(batchLinkText);
     if (parsed.length === 0) {
-      message.error(errors[0] || '未能解析出有效出站配置');
+      message.error(errors[0] || tx('未能解析出有效出站配置', 'No valid outbounds parsed'));
       return;
     }
     mutateTemplate((draft) => {
@@ -502,9 +537,15 @@ export default function XrayRoutingPage({
     setBatchLinkText('');
     setBatchDefaultDialer(undefined);
     if (errors.length > 0) {
-      message.warning(`已导入 ${parsed.length} 个出站；另有 ${errors.length} 行解析失败：${errors[0]}`, 6);
+      message.warning(
+        tx(
+          `已导入 ${parsed.length} 个出站；另有 ${errors.length} 行解析失败：${errors[0]}`,
+          `Imported ${parsed.length} outbound(s); ${errors.length} line(s) failed: ${errors[0]}`,
+        ),
+        6,
+      );
     } else {
-      message.success(`成功导入 ${parsed.length} 个出站节点`);
+      message.success(tx(`成功导入 ${parsed.length} 个出站节点`, `Imported ${parsed.length} outbounds`));
     }
   };
 
@@ -516,10 +557,16 @@ export default function XrayRoutingPage({
         : parsed && typeof parsed === 'object'
           ? [parsed as XrayOutbound]
           : [];
-      if (list.length === 0) throw new Error('请输入出站 JSON 对象或数组');
+      if (list.length === 0) {
+        throw new Error(tx('请输入出站 JSON 对象或数组', 'Please enter an outbound JSON object or array'));
+      }
       for (const ob of list) {
-        if (!ob?.tag || !ob?.protocol) throw new Error('每个出站对象必须包含 tag 和 protocol');
-        if (ob.tag === 'mcui-api') throw new Error('不能使用保留标签 mcui-api');
+        if (!ob?.tag || !ob?.protocol) {
+          throw new Error(tx('每个出站对象必须包含 tag 和 protocol', 'Each outbound object must include tag and protocol'));
+        }
+        if (ob.tag === 'mcui-api') {
+          throw new Error(tx('不能使用保留标签 mcui-api', 'Cannot use reserved tag mcui-api'));
+        }
       }
       mutateTemplate((draft) => {
         if (jsonImportMode === 'replace') {
@@ -536,9 +583,13 @@ export default function XrayRoutingPage({
       });
       setJsonImportOpen(false);
       setJsonImportText('');
-      message.success(`成功${jsonImportMode === 'replace' ? '替换' : '追加'} ${list.length} 个出站`);
+      message.success(
+        jsonImportMode === 'replace'
+          ? tx(`成功替换 ${list.length} 个出站`, `Replaced with ${list.length} outbound(s)`)
+          : tx(`成功追加 ${list.length} 个出站`, `Appended ${list.length} outbound(s)`),
+      );
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'JSON 解析失败');
+      message.error(err instanceof Error ? err.message : tx('JSON 解析失败', 'Failed to parse JSON'));
     }
   };
 
@@ -546,7 +597,7 @@ export default function XrayRoutingPage({
     const items = importClientLinks?.linkItems || [];
     const chosen = items.filter((_, idx) => selectedLinkKeys.includes(String(idx)));
     if (chosen.length === 0) {
-      message.warning('请至少勾选一条面板节点入站链接');
+      message.warning(tx('请至少勾选一条面板节点入站链接', 'Please select at least one panel inbound link'));
       return;
     }
     const failures: string[] = [];
@@ -556,7 +607,11 @@ export default function XrayRoutingPage({
         const preferredTag = `${item.inboundRemark || item.protocol}-${item.nodeName}`;
         built.push(parseShareLinkToOutbound(item.link, preferredTag));
       } catch (err) {
-        failures.push(`${item.inboundRemark || item.protocol}/${item.nodeName}: ${err instanceof Error ? err.message : '失败'}`);
+        failures.push(
+          `${item.inboundRemark || item.protocol}/${item.nodeName}: ${
+            err instanceof Error ? err.message : tx('失败', 'Failed')
+          }`,
+        );
       }
     }
     if (built.length > 0) {
@@ -572,15 +627,26 @@ export default function XrayRoutingPage({
     setNodeImportOpen(false);
     setSelectedLinkKeys([]);
     if (failures.length > 0) {
-      message.warning(`导入 ${built.length} 个，跳过 ${failures.length} 个（${failures[0]}）`, 6);
+      message.warning(
+        tx(
+          `导入 ${built.length} 个，跳过 ${failures.length} 个（${failures[0]}）`,
+          `Imported ${built.length}, skipped ${failures.length} (${failures[0]})`,
+        ),
+        6,
+      );
     } else {
-      message.success(`已将 ${built.length} 个面板入站导入为当前节点出站`);
+      message.success(
+        tx(
+          `已将 ${built.length} 个面板入站导入为当前节点出站`,
+          `Imported ${built.length} panel inbound(s) as outbounds`,
+        ),
+      );
     }
   };
 
   const outboundColumns: ColumnsType<XrayOutbound & { __idx: number }> = [
     {
-      title: '顺序',
+      title: tx('顺序', 'Order'),
       width: 168,
       render: (_, row) => (
         <div className="mcui-outbound-order">
@@ -590,10 +656,10 @@ export default function XrayRoutingPage({
           <span className="mcui-outbound-order-default">
             {row.__idx === 0 ? (
               <Tag color="gold" style={{ marginInlineEnd: 0 }}>
-                默认
+                {tx('默认', 'Default')}
               </Tag>
             ) : (
-              <Tooltip title="设为默认出站（移至第一位）">
+              <Tooltip title={tx('设为默认出站（移至第一位）', 'Set as default outbound (move to top)')}>
                 <Button
                   type="text"
                   size="small"
@@ -635,7 +701,7 @@ export default function XrayRoutingPage({
       ),
     },
     {
-      title: 'Tag 标识',
+      title: tx('Tag 标识', 'Tag'),
       width: 190,
       render: (_, row) => {
         const dialer = (row.streamSettings as Record<string, any> | undefined)?.sockopt?.dialerProxy;
@@ -645,7 +711,9 @@ export default function XrayRoutingPage({
               <Text strong className="mono">
                 {row.tag}
               </Text>
-              {isBalancerLoopbackTag(row.tag) && <Tag color="purple">均衡回环</Tag>}
+              {isBalancerLoopbackTag(row.tag) && (
+                <Tag color="purple">{tx('均衡回环', 'Balancer Loopback')}</Tag>
+              )}
             </Space>
             {dialer && (
               <Tag color="geekblue" style={{ width: 'fit-content' }}>
@@ -657,7 +725,7 @@ export default function XrayRoutingPage({
       },
     },
     {
-      title: '协议',
+      title: tx('协议', 'Protocol'),
       width: 115,
       render: (_, row) => {
         const proto = (row.protocol || '').toLowerCase();
@@ -665,10 +733,10 @@ export default function XrayRoutingPage({
       },
     },
     {
-      title: '参数与链路摘要',
+      title: tx('参数与链路摘要', 'Summary'),
       ellipsis: { showTitle: false },
       render: (_, row) => {
-        const summary = summarizeOutbound(row);
+        const summary = summarizeOutbound(row, tx);
         return (
           <Tooltip title={summary}>
             <Text className="mono mcui-ellipsis" style={{ fontSize: 12 }}>
@@ -679,33 +747,33 @@ export default function XrayRoutingPage({
       },
     },
     {
-      title: '连通性 / 延迟',
+      title: tx('连通性 / 延迟', 'Connectivity / Latency'),
       width: 120,
       render: (_, row) => {
         const isProbing = probingTags.includes(row.tag);
         const res = probeResults[row.tag];
-        if (isProbing) return <Tag color="processing">测速中...</Tag>;
+        if (isProbing) return <Tag color="processing">{tx('测速中...', 'Probing...')}</Tag>;
         if (!res) return <Text type="secondary">-</Text>;
         const color = !res.ok ? 'error' : res.latencyMs <= 150 ? 'success' : res.latencyMs <= 400 ? 'warning' : 'volcano';
         const tip = res.ok
           ? `${res.mode.toUpperCase()} · ${res.target || ''}${res.statusCode ? ` (HTTP ${res.statusCode})` : ''}`
-          : res.error || '连接失败';
+          : res.error || tx('连接失败', 'Connection failed');
         return (
           <Tooltip title={tip}>
             <Tag color={color} style={{ marginInlineEnd: 0 }}>
-              {res.ok ? `${res.latencyMs} ms` : '失败'}
+              {res.ok ? `${res.latencyMs} ms` : tx('失败', 'Failed')}
             </Tag>
           </Tooltip>
         );
       },
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       width: 185,
       align: 'right',
       render: (_, row) => (
         <div className="mcui-table-actions">
-          <Tooltip title={`测试出站连通性 (${probeMode.toUpperCase()})`}>
+          <Tooltip title={tx(`测试出站连通性 (${probeMode.toUpperCase()})`, `Test outbound connectivity (${probeMode.toUpperCase()})`)}>
             <Button
               type="link"
               size="small"
@@ -725,7 +793,7 @@ export default function XrayRoutingPage({
               setOutboundModalOpen(true);
             }}
           >
-            编辑
+            {tx('编辑', 'Edit')}
           </Button>
           <Button
             type="link"
@@ -739,11 +807,23 @@ export default function XrayRoutingPage({
               })
             }
           >
-            复制
+            {tx('复制', 'Clone')}
           </Button>
           <Popconfirm
-            title={`确认删除出站 "${row.tag}"？`}
-            description={outboundReferences(row.tag).length ? `请先处理引用：${outboundReferences(row.tag).join('、')}` : row.__idx === 0 ? `默认出站将变为 ${outbounds[1]?.tag || '无'}` : undefined}
+            title={tx(`确认删除出站 "${row.tag}"？`, `Delete outbound "${row.tag}"?`)}
+            description={
+              outboundReferences(row.tag).length
+                ? tx(
+                    `请先处理引用：${outboundReferences(row.tag).join('、')}`,
+                    `Resolve references first: ${outboundReferences(row.tag).join(', ')}`,
+                  )
+                : row.__idx === 0
+                  ? tx(
+                      `默认出站将变为 ${outbounds[1]?.tag || '无'}`,
+                      `Default outbound will become ${outbounds[1]?.tag || 'none'}`,
+                    )
+                  : undefined
+            }
             okButtonProps={{ disabled: outboundReferences(row.tag).length > 0 }}
             onConfirm={() => {
               mutateTemplate((draft) => {
@@ -770,10 +850,13 @@ export default function XrayRoutingPage({
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            Xray 路由与出站编排 (3x-ui 模板)
+            {tx('Xray 路由与出站编排 (3x-ui 模板)', 'Xray Routing & Outbounds (3x-ui Template)')}
           </Typography.Title>
           <Text type="secondary" style={{ fontSize: 13 }}>
-            支持分享链接秒转配置、多跳链式代理 (dialerProxy)、RoutingBasic 分流、均衡器测速与内置 DNS
+            {tx(
+              '支持分享链接秒转配置、多跳链式代理 (dialerProxy)、RoutingBasic 分流、均衡器测速与内置 DNS',
+              'Supports share-link parsing, multi-hop dialerProxy, RoutingBasic, balancer probing, and built-in DNS',
+            )}
           </Text>
         </div>
 
@@ -784,12 +867,12 @@ export default function XrayRoutingPage({
             value={viewMode}
             onChange={(val) => handleViewModeChange(val as 'visual' | 'json')}
             options={[
-              { label: '可视化编排', value: 'visual', icon: <BranchesOutlined /> },
-              { label: '高级 JSON', value: 'json', icon: <CodeOutlined /> },
+              { label: tx('可视化编排', 'Visual Editor'), value: 'visual', icon: <BranchesOutlined /> },
+              { label: tx('高级 JSON', 'Advanced JSON'), value: 'json', icon: <CodeOutlined /> },
             ]}
           />
 
-          <Tooltip title="从服务端重新加载">
+          <Tooltip title={tx('从服务端重新加载', 'Reload from server')}>
             <Button
               icon={<ReloadOutlined />}
               onClick={() => {
@@ -798,10 +881,13 @@ export default function XrayRoutingPage({
                   return;
                 }
                 Modal.confirm({
-                  title: '确认重新加载配置？',
-                  content: '当前存在未保存的修改，重新加载将丢弃这些修改。',
-                  okText: '放弃修改并重载',
-                  cancelText: '取消',
+                  title: tx('确认重新加载配置？', 'Reload configuration?'),
+                  content: tx(
+                    '当前存在未保存的修改，重新加载将丢弃这些修改。',
+                    'You have unsaved changes. Reloading will discard them.',
+                  ),
+                  okText: tx('放弃修改并重载', 'Discard & Reload'),
+                  cancelText: tx('取消', 'Cancel'),
                   okButtonProps: { danger: true },
                   onOk: () => void refetchConfig(),
                 });
@@ -811,12 +897,15 @@ export default function XrayRoutingPage({
           </Tooltip>
 
           <Popconfirm
-            title="确认恢复为 MCUI 默认出站与路由配置（将清空自定义 DNS/均衡器/规则）？"
+            title={tx(
+              '确认恢复为 MCUI 默认出站与路由配置（将清空自定义 DNS/均衡器/规则）？',
+              'Restore MCUI default outbounds & routing config (clears custom DNS/balancers/rules)?',
+            )}
             onConfirm={() => resetMutation.mutate()}
             disabled={!selectedNodeId || configData?.isDefault}
           >
             <Button disabled={!selectedNodeId || configData?.isDefault} loading={resetMutation.isPending}>
-              恢复默认
+              {tx('恢复默认', 'Reset Default')}
             </Button>
           </Popconfirm>
 
@@ -827,7 +916,7 @@ export default function XrayRoutingPage({
             loading={saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
           >
-            {dirty ? '保存并下发 *' : '保存并下发'}
+            {dirty ? tx('保存并下发 *', 'Save & Deploy *') : tx('保存并下发', 'Save & Deploy')}
           </Button>
         </div>
       </div>
@@ -837,7 +926,10 @@ export default function XrayRoutingPage({
             {dirty && (
               <div className="mcui-dirty-banner">
                 <Text strong style={{ fontSize: 13 }}>
-                  当前有未保存的 Xray 路由 / 出站修改，请记得保存并下发至节点
+                  {tx(
+                    '当前有未保存的 Xray 路由 / 出站修改，请记得保存并下发至节点',
+                    'You have unsaved Xray routing/outbound changes. Remember to save and deploy to the node.',
+                  )}
                 </Text>
                 <Space size={8}>
                   <Button
@@ -850,7 +942,7 @@ export default function XrayRoutingPage({
                       setDirty(false);
                     }}
                   >
-                    放弃修改
+                    {tx('放弃修改', 'Discard')}
                   </Button>
                   <Button
                     size="small"
@@ -859,7 +951,7 @@ export default function XrayRoutingPage({
                     loading={saveMutation.isPending}
                     onClick={() => saveMutation.mutate()}
                   >
-                    立即保存并下发
+                    {tx('立即保存并下发', 'Save & Deploy Now')}
                   </Button>
                 </Space>
               </div>
@@ -870,8 +962,14 @@ export default function XrayRoutingPage({
                 showIcon
                 title={
                   !selectedNodeXraySlot?.installed
-                    ? `节点 "${selectedNode.name}" 尚未安装 Xray 内核，配置将保存在主控，待安装启动 Xray 后自动下发。`
-                    : `节点 "${selectedNode.name}" 当前离线，保存的配置将在节点恢复在线后自动同步。`
+                    ? tx(
+                        `节点 "${selectedNode.name}" 尚未安装 Xray 内核，配置将保存在主控，待安装启动 Xray 后自动下发。`,
+                        `Node "${selectedNode.name}" does not have Xray installed yet. Config is saved on controller and will deploy once Xray is installed and started.`,
+                      )
+                    : tx(
+                        `节点 "${selectedNode.name}" 当前离线，保存的配置将在节点恢复在线后自动同步。`,
+                        `Node "${selectedNode.name}" is currently offline. Saved config will sync automatically when it comes online.`,
+                      )
                 }
               />
             )}
@@ -880,8 +978,8 @@ export default function XrayRoutingPage({
               <Alert
                 type="warning"
                 showIcon
-                title="最近一次下发存在待同步异常"
-                description={configData.syncErrors?.join('；')}
+                title={tx('最近一次下发存在待同步异常', 'Last deployment has pending sync errors')}
+                description={configData.syncErrors?.join(tx('；', '; '))}
               />
             )}
 
@@ -889,7 +987,10 @@ export default function XrayRoutingPage({
               <Alert
                 type="info"
                 showIcon
-                title="当前节点使用系统默认出站路由模板（direct 直连 + blocked 拦截私有 IP）。任意修改并保存后将持久化至该节点。"
+                title={tx(
+                  '当前节点使用系统默认出站路由模板（direct 直连 + blocked 拦截私有 IP）。任意修改并保存后将持久化至该节点。',
+                  'This node uses the default outbound/routing template (direct + blocked private IPs). Any saved change will persist for this node.',
+                )}
               />
             )}
 
@@ -901,7 +1002,7 @@ export default function XrayRoutingPage({
                   items={[
                     {
                       key: 'outbounds',
-                      label: `出站管理 (${outbounds.length})`,
+                      label: tx(`出站管理 (${outbounds.length})`, `Outbounds (${outbounds.length})`),
                       children: (
                         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                           <Space wrap>
@@ -914,7 +1015,7 @@ export default function XrayRoutingPage({
                                 setOutboundModalOpen(true);
                               }}
                             >
-                              添加出站 (支持分享链接转 JSON)
+                              {tx('添加出站 (支持分享链接转 JSON)', 'Add Outbound (Share Link Supported)')}
                             </Button>
                             <Button
                               icon={<LinkOutlined />}
@@ -924,7 +1025,7 @@ export default function XrayRoutingPage({
                                 setBatchLinkOpen(true);
                               }}
                             >
-                              批量链接 / 订阅导入
+                              {tx('批量链接 / 订阅导入', 'Batch Links / Subscription Import')}
                             </Button>
                             <Space.Compact>
                               <Select
@@ -942,7 +1043,7 @@ export default function XrayRoutingPage({
                                 disabled={!selectedNode?.online || outbounds.length === 0}
                                 onClick={() => void probeOutbounds()}
                               >
-                                全部测速
+                                {tx('全部测速', 'Probe All')}
                               </Button>
                             </Space.Compact>
                             <Button
@@ -952,7 +1053,7 @@ export default function XrayRoutingPage({
                                 setNodeImportOpen(true);
                               }}
                             >
-                              从面板其他节点导入
+                              {tx('从面板其他节点导入', 'Import from Panel Nodes')}
                             </Button>
                             <Button
                               icon={<ImportOutlined />}
@@ -961,17 +1062,17 @@ export default function XrayRoutingPage({
                                 setJsonImportOpen(true);
                               }}
                             >
-                              导入出站 JSON
+                              {tx('导入出站 JSON', 'Import Outbounds JSON')}
                             </Button>
                             <Button
                               icon={<CopyOutlined />}
                               onClick={() =>
                                 copyToClipboard(JSON.stringify(outbounds, null, 2)).then(() =>
-                                  message.success('已复制全部 Outbounds JSON'),
+                                  message.success(tx('已复制全部 Outbounds JSON', 'Copied all Outbounds JSON')),
                                 )
                               }
                             >
-                              复制出站 JSON
+                              {tx('复制出站 JSON', 'Copy Outbounds JSON')}
                             </Button>
                           </Space>
 
@@ -982,14 +1083,20 @@ export default function XrayRoutingPage({
                             columns={outboundColumns}
                             dataSource={outboundRows}
                             pagination={false}
-                            locale={{ emptyText: <Empty description="暂无出站节点，请添加或导入" /> }}
+                            locale={{
+                              emptyText: (
+                                <Empty
+                                  description={tx('暂无出站节点，请添加或导入', 'No outbounds yet; add or import one')}
+                                />
+                              ),
+                            }}
                           />
                         </Space>
                       ),
                     },
                     {
                       key: 'routing',
-                      label: `路由与基础分流 (${rules.length})`,
+                      label: tx(`路由与基础分流 (${rules.length})`, `Routing & Basic Rules (${rules.length})`),
                       children: (
                         <RoutingSection
                           template={template}
@@ -1001,14 +1108,17 @@ export default function XrayRoutingPage({
                     },
                     {
                       key: 'balancers',
-                      label: `负载均衡与测速 (${balancers.length})`,
+                      label: tx(`负载均衡与测速 (${balancers.length})`, `Balancers & Probing (${balancers.length})`),
                       children: (
                         <BalancersSection template={template} mutateTemplate={mutateTemplate} />
                       ),
                     },
                     {
                       key: 'dns',
-                      label: `DNS 与 FakeDNS${template.dns ? ' (已启用)' : ''}`,
+                      label: tx(
+                        `DNS 与 FakeDNS${template.dns ? ' (已启用)' : ''}`,
+                        `DNS & FakeDNS${template.dns ? ' (Enabled)' : ''}`,
+                      ),
                       children: <DnsSection template={template} mutateTemplate={mutateTemplate} />,
                     },
                   ]}
@@ -1019,11 +1129,11 @@ export default function XrayRoutingPage({
                 <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                   <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
                     <Space wrap>
-                      <Text strong>编辑区块：</Text>
+                      <Text strong>{tx('编辑区块：', 'Section:')}</Text>
                       <Select<JsonSectionKey>
                         value={jsonSection}
                         style={{ width: 240 }}
-                        options={JSON_SECTION_OPTIONS}
+                        options={jsonSectionOptions}
                         onChange={handleJsonSectionChange}
                       />
                     </Space>
@@ -1035,22 +1145,22 @@ export default function XrayRoutingPage({
                             const parsed = JSON.parse(advancedJsonText);
                             setAdvancedJsonText(JSON.stringify(parsed, null, 2));
                           } catch {
-                            message.error('JSON 语法无效，无法格式化');
+                            message.error(tx('JSON 语法无效，无法格式化', 'Invalid JSON syntax, cannot format'));
                           }
                         }}
                       >
-                        格式化 JSON
+                        {tx('格式化 JSON', 'Format JSON')}
                       </Button>
                       <Button
                         size="small"
                         icon={<CopyOutlined />}
                         onClick={() =>
                           copyToClipboard(advancedJsonText).then(() =>
-                            message.success('已复制当前 JSON'),
+                            message.success(tx('已复制当前 JSON', 'Copied current JSON')),
                           )
                         }
                       >
-                        复制当前区块
+                        {tx('复制当前区块', 'Copy Section')}
                       </Button>
                     </Space>
                   </Space>
@@ -1058,7 +1168,10 @@ export default function XrayRoutingPage({
                   <Alert
                     type="info"
                     showIcon
-                    title="提示：下发到节点 Agent 时，mcui 会自动保留并前置 mcui-api 控制面出站及规则，并将已禁用的路由规则过滤。"
+                    title={tx(
+                      '提示：下发到节点 Agent 时，mcui 会自动保留并前置 mcui-api 控制面出站及规则，并将已禁用的路由规则过滤。',
+                      'Note: When deploying to node agents, mcui automatically preserves and prepends the mcui-api control outbound/rule and strips disabled routing rules.',
+                    )}
                   />
 
                   <Input.TextArea
@@ -1090,27 +1203,30 @@ export default function XrayRoutingPage({
       {/* Batch Share Link Import Modal */}
       <Modal
         open={batchLinkOpen}
-        title="批量分享链接 / Base64 订阅导入"
+        title={tx('批量分享链接 / Base64 订阅导入', 'Batch Share Links / Base64 Subscription Import')}
         width={680}
         onCancel={() => setBatchLinkOpen(false)}
         onOk={handleBatchShareImport}
-        okText="批量解析并导入"
-        cancelText="取消"
+        okText={tx('批量解析并导入', 'Parse & Import')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
-            title="支持一行一个节点链接（vless:// / vmess:// / trojan:// / ss:// / hy2:// / wireguard:// / socks:// / http://），或直接粘贴整段 Base64 订阅内容。"
+            title={tx(
+              '支持一行一个节点链接（vless:// / vmess:// / trojan:// / ss:// / hy2:// / wireguard:// / socks:// / http://），或直接粘贴整段 Base64 订阅内容。',
+              'Supports one share link per line (vless:// / vmess:// / trojan:// / ss:// / hy2:// / wireguard:// / socks:// / http://), or paste a full Base64 subscription.',
+            )}
           />
           <div>
-            <Text>可选：统一绑定前置代理链 (dialerProxy)</Text>
+            <Text>{tx('可选：统一绑定前置代理链 (dialerProxy)', 'Optional: Bind dialerProxy for all imported outbounds')}</Text>
             <Select
               allowClear
               style={{ width: '100%', marginTop: 4 }}
               value={batchDefaultDialer}
               onChange={(v) => setBatchDefaultDialer(v)}
-              placeholder="留空则直接连接各节点"
+              placeholder={tx('留空则直接连接各节点', 'Leave empty to connect directly')}
               options={existingOutboundTags
                 .filter((t) => t && t !== 'mcui-api' && !isBalancerLoopbackTag(t))
                 .map((t) => ({ value: t, label: t }))}
@@ -1121,7 +1237,7 @@ export default function XrayRoutingPage({
             rows={10}
             value={batchLinkText}
             onChange={(e) => setBatchLinkText(e.target.value)}
-            placeholder="粘贴多行分享链接或 Base64 订阅文本..."
+            placeholder={tx('粘贴多行分享链接或 Base64 订阅文本...', 'Paste multiple share links or Base64 subscription text...')}
             style={{ fontSize: 12 }}
           />
         </Space>
@@ -1130,12 +1246,12 @@ export default function XrayRoutingPage({
       {/* Outbound JSON Import Modal */}
       <Modal
         open={jsonImportOpen}
-        title="导入 Outbounds JSON"
+        title={tx('导入 Outbounds JSON', 'Import Outbounds JSON')}
         width={640}
         onCancel={() => setJsonImportOpen(false)}
         onOk={handleOutboundJsonImport}
-        okText="执行导入"
-        cancelText="取消"
+        okText={tx('执行导入', 'Import')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Radio.Group
@@ -1143,15 +1259,18 @@ export default function XrayRoutingPage({
             onChange={(e) => setJsonImportMode(e.target.value)}
             optionType="button"
           >
-            <Radio.Button value="append">追加到现有出站</Radio.Button>
-            <Radio.Button value="replace">替换全部出站列表</Radio.Button>
+            <Radio.Button value="append">{tx('追加到现有出站', 'Append to existing')}</Radio.Button>
+            <Radio.Button value="replace">{tx('替换全部出站列表', 'Replace all outbounds')}</Radio.Button>
           </Radio.Group>
           <Input.TextArea
             className="mono"
             rows={12}
             value={jsonImportText}
             onChange={(e) => setJsonImportText(e.target.value)}
-            placeholder='粘贴单个出站 JSON 对象 { "tag": "...", "protocol": "..." } 或对象数组'
+            placeholder={tx(
+              '粘贴单个出站 JSON 对象 { "tag": "...", "protocol": "..." } 或对象数组',
+              'Paste a single outbound JSON object { "tag": "...", "protocol": "..." } or an array',
+            )}
             style={{ fontSize: 12 }}
           />
         </Space>
@@ -1160,22 +1279,25 @@ export default function XrayRoutingPage({
       {/* Panel Node Inbound -> Chained Outbound Import Modal */}
       <Modal
         open={nodeImportOpen}
-        title="从面板现有节点导入链式出站"
+        title={tx('从面板现有节点导入链式出站', 'Import Chained Outbounds from Panel Nodes')}
         width={700}
         onCancel={() => setNodeImportOpen(false)}
         onOk={handleImportSelectedNodeLinks}
-        okText="导入选中入站为出站"
-        cancelText="取消"
+        okText={tx('导入选中入站为出站', 'Import Selected as Outbounds')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
-            title="选择任意客户端以读取其在面板纳管节点上的连接凭据，并一键转换为当前节点的上游代理出站（支持跨机中转 / 链式落地）。"
+            title={tx(
+              '选择任意客户端以读取其在面板纳管节点上的连接凭据，并一键转换为当前节点的上游代理出站（支持跨机中转 / 链式落地）。',
+              'Select any client to read its connection credentials across managed nodes and convert them into upstream outbounds (supports cross-node relay / chaining).',
+            )}
           />
           <Select
             style={{ width: '100%' }}
-            placeholder="选择一个客户端获取连接凭据"
+            placeholder={tx('选择一个客户端获取连接凭据', 'Select a client to fetch connection credentials')}
             value={selectedImportClientId}
             onChange={(v) => {
               setSelectedImportClientId(v);
@@ -1190,7 +1312,7 @@ export default function XrayRoutingPage({
           <Spin spinning={importLinksLoading}>
             {selectedImportClientId ? (
               linkItems.length === 0 ? (
-                <Empty description="该客户端暂无可用入站链接" />
+                <Empty description={tx('该客户端暂无可用入站链接', 'No available inbound links for this client')} />
               ) : (
                 <Checkbox.Group
                   style={{ width: '100%' }}
@@ -1205,7 +1327,7 @@ export default function XrayRoutingPage({
                       >
                         <Checkbox value={String(idx)}>
                           <Space size={8} wrap>
-                            <Text strong>{item.inboundRemark || `入站:${item.port}`}</Text>
+                            <Text strong>{item.inboundRemark || `${tx('入站', 'Inbound')}:${item.port}`}</Text>
                             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
                               {item.nodeName}
                             </Tag>
@@ -1221,7 +1343,7 @@ export default function XrayRoutingPage({
                 </Checkbox.Group>
               )
             ) : (
-              <Empty description="请先选择客户端" />
+              <Empty description={tx('请先选择客户端', 'Please select a client first')} />
             )}
           </Spin>
         </Space>

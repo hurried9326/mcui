@@ -1,3 +1,4 @@
+import { tr, type TxFn } from '../i18n';
 import type { SingboxOutbound, SingboxRouteRule, SingboxTemplateState } from './types';
 
 export function makeUniqueTag(base: string, existing: Iterable<string>): string {
@@ -21,28 +22,28 @@ export function getAllTargetTags(t: SingboxTemplateState): string[] {
   return Array.from(new Set(tags));
 }
 
-export function findTagReferences(t: SingboxTemplateState, tag: string): string[] {
+export function findTagReferences(t: SingboxTemplateState, tag: string, tx: TxFn = tr): string[] {
   if (!tag) return [];
   const found: string[] = [];
-  if (t.route.final === tag) found.push('默认出站 (route.final)');
+  if (t.route.final === tag) found.push(tx('默认出站 (route.final)', 'Default Outbound (route.final)'));
   (t.route.rules || []).forEach((rule, idx) => {
-    if (rule.outbound === tag) found.push(`路由规则 #${idx + 1}`);
+    if (rule.outbound === tag) found.push(tx(`路由规则 #${idx + 1}`, `Route Rule #${idx + 1}`));
   });
   t.outbounds.forEach((ob) => {
     if (ob.tag === tag) return;
-    if (ob.detour === tag) found.push(`出站 ${ob.tag} 的上游 detour`);
+    if (ob.detour === tag) found.push(tx(`出站 ${ob.tag} 的上游 detour`, `Upstream detour of outbound ${ob.tag}`));
     if (Array.isArray(ob.outbounds) && ob.outbounds.includes(tag)) {
-      found.push(`出站组 ${ob.tag}`);
+      found.push(tx(`出站组 ${ob.tag}`, `Outbound group ${ob.tag}`));
     }
   });
   t.endpoints.forEach((ep) => {
-    if (ep.tag !== tag && ep.detour === tag) found.push(`端点 ${ep.tag} 的上游 detour`);
+    if (ep.tag !== tag && ep.detour === tag) found.push(tx(`端点 ${ep.tag} 的上游 detour`, `Upstream detour of endpoint ${ep.tag}`));
   });
   t.ruleSet.forEach((rs) => {
-    if (rs.download_detour === tag) found.push(`规则集 ${rs.tag} 的下载出站`);
+    if (rs.download_detour === tag) found.push(tx(`规则集 ${rs.tag} 的下载出站`, `Download outbound of rule set ${rs.tag}`));
   });
   (t.dns.servers || []).forEach((srv) => {
-    if (srv.detour === tag) found.push(`DNS 服务器 ${srv.tag} 的 detour`);
+    if (srv.detour === tag) found.push(tx(`DNS 服务器 ${srv.tag} 的 detour`, `Detour of DNS server ${srv.tag}`));
   });
   return Array.from(new Set(found));
 }
@@ -79,13 +80,13 @@ export function setDefaultOutboundTag(t: SingboxTemplateState, tag: string): voi
   }
 }
 
-export function summarizeOutbound(ob: SingboxOutbound): string {
+export function summarizeOutbound(ob: SingboxOutbound, tx: TxFn = tr): string {
   const type = (ob.type || '').toLowerCase();
-  if (type === 'direct') return '直连出口 (direct)';
-  if (type === 'block') return '阻断连接 (block)';
+  if (type === 'direct') return tx('直连出口 (direct)', 'Direct Exit (direct)');
+  if (type === 'block') return tx('阻断连接 (block)', 'Block Connection (block)');
   if (type === 'urltest' || type === 'selector') {
     const count = Array.isArray(ob.outbounds) ? ob.outbounds.length : 0;
-    return `${type === 'urltest' ? '自动测速组' : '手动策略组'} (${count} 个成员)`;
+    return `${type === 'urltest' ? tx('自动测速组', 'Auto URLTest Group') : tx('手动策略组', 'Manual Selector Group')} (${tx(`${count} 个成员`, `${count} members`)})`;
   }
   const parts: string[] = [];
   if (ob.server) {
@@ -100,23 +101,23 @@ export function summarizeOutbound(ob: SingboxOutbound): string {
   return parts.join(' · ') || '-';
 }
 
-export function summarizeRouteRule(rule: SingboxRouteRule): string {
+export function summarizeRouteRule(rule: SingboxRouteRule, tx: TxFn = tr): string {
   const parts: string[] = [];
-  if (rule.invert) parts.push('[反选]');
+  if (rule.invert) parts.push(tx('[反选]', '[Invert]'));
   if (Array.isArray(rule.inbound) && rule.inbound.length > 0) {
-    parts.push(`入站: ${rule.inbound.join(', ')}`);
+    parts.push(`${tx('入站', 'Inbound')}: ${rule.inbound.join(', ')}`);
   }
   if (Array.isArray(rule.auth_user) && rule.auth_user.length > 0) {
-    parts.push(`用户: ${rule.auth_user.join(', ')}`);
+    parts.push(`${tx('用户', 'User')}: ${rule.auth_user.join(', ')}`);
   }
   if (Array.isArray(rule.protocol) && rule.protocol.length > 0) {
-    parts.push(`协议: ${rule.protocol.join(', ')}`);
+    parts.push(`${tx('协议', 'Protocol')}: ${rule.protocol.join(', ')}`);
   }
   if (Array.isArray(rule.network) && rule.network.length > 0) {
-    parts.push(`网络: ${rule.network.join(', ')}`);
+    parts.push(`${tx('网络', 'Network')}: ${rule.network.join(', ')}`);
   }
   if (Array.isArray(rule.rule_set) && rule.rule_set.length > 0) {
-    parts.push(`规则集: ${rule.rule_set.join(', ')}`);
+    parts.push(`${tx('规则集', 'Rule Set')}: ${rule.rule_set.join(', ')}`);
   }
   const domains = [
     ...(Array.isArray(rule.domain) ? rule.domain : []),
@@ -124,20 +125,20 @@ export function summarizeRouteRule(rule: SingboxRouteRule): string {
     ...(Array.isArray(rule.domain_keyword) ? rule.domain_keyword.map((d) => `*${d}*`) : []),
   ];
   if (domains.length > 0) {
-    parts.push(`域名: ${domains.slice(0, 3).join(', ')}${domains.length > 3 ? ` (+${domains.length - 3})` : ''}`);
+    parts.push(`${tx('域名', 'Domain')}: ${domains.slice(0, 3).join(', ')}${domains.length > 3 ? ` (+${domains.length - 3})` : ''}`);
   }
   if (Array.isArray(rule.ip_cidr) && rule.ip_cidr.length > 0) {
     parts.push(`IP: ${rule.ip_cidr.slice(0, 2).join(', ')}${rule.ip_cidr.length > 2 ? ` (+${rule.ip_cidr.length - 2})` : ''}`);
   }
   if (Array.isArray(rule.source_ip_cidr) && rule.source_ip_cidr.length > 0) {
-    parts.push(`源IP: ${rule.source_ip_cidr.slice(0, 2).join(', ')}`);
+    parts.push(`${tx('源IP', 'Src IP')}: ${rule.source_ip_cidr.slice(0, 2).join(', ')}`);
   }
-  if (rule.ip_is_private) parts.push('私有 IP');
-  if (Array.isArray(rule.port) && rule.port.length > 0) parts.push(`端口: ${rule.port.join(',')}`);
+  if (rule.ip_is_private) parts.push(tx('私有 IP', 'Private IP'));
+  if (Array.isArray(rule.port) && rule.port.length > 0) parts.push(`${tx('端口', 'Port')}: ${rule.port.join(',')}`);
   if (Array.isArray(rule.port_range) && rule.port_range.length > 0) {
-    parts.push(`端口段: ${rule.port_range.join(',')}`);
+    parts.push(`${tx('端口段', 'Port Range')}: ${rule.port_range.join(',')}`);
   }
-  if (parts.length === 0) return '全部流量 (All)';
+  if (parts.length === 0) return tx('全部流量 (All)', 'All Traffic (All)');
   return parts.join(' | ');
 }
 

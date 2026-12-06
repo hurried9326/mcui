@@ -1,4 +1,5 @@
 import type { XrayOutbound } from '../api';
+import { tr } from '../i18n';
 
 type Raw = Record<string, unknown>;
 
@@ -316,7 +317,7 @@ function parseVmessLink(link: string, preferredTag?: string): XrayOutbound | nul
   const host = String(json.add || '').trim();
   const port = Number(json.port || 443);
   const id = String(json.id || '').trim();
-  if (!host || !id) throw new Error('VMess 链接缺少主机或 UUID');
+  if (!host || !id) throw new Error(tr('VMess 链接缺少主机或 UUID', 'VMess link is missing host or UUID'));
   const network = String(json.net || 'tcp').toLowerCase();
   const security = json.tls === 'tls' ? 'tls' : 'none';
   const stream = buildStream(network, security);
@@ -378,7 +379,7 @@ function parseVlessLink(link: string, preferredTag?: string): XrayOutbound | nul
   const id = decodeURIComponentSafe(url.username);
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(url.port || 443);
-  if (!id || !host) throw new Error('VLESS 链接缺少服务器地址或 UUID');
+  if (!id || !host) throw new Error(tr('VLESS 链接缺少服务器地址或 UUID', 'VLESS link is missing server address or UUID'));
   const params = url.searchParams;
   const network = (params.get('type') ?? 'tcp').toLowerCase();
   const security = (params.get('security') ?? 'none').toLowerCase();
@@ -406,7 +407,7 @@ function parseTrojanLink(link: string, preferredTag?: string): XrayOutbound | nu
   const password = decodeURIComponentSafe(url.username);
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(url.port || 443);
-  if (!password || !host) throw new Error('Trojan 链接缺少服务器地址或密码');
+  if (!password || !host) throw new Error(tr('Trojan 链接缺少服务器地址或密码', 'Trojan link is missing server address or password'));
   const params = url.searchParams;
   const network = (params.get('type') ?? 'tcp').toLowerCase();
   const security = (params.get('security') ?? 'tls').toLowerCase();
@@ -447,14 +448,14 @@ function parseShadowsocksLink(link: string, preferredTag?: string): XrayOutbound
   } else {
     const decoded = decodeBase64Flexible(core.slice('ss://'.length));
     const at = decoded.lastIndexOf('@');
-    if (at < 0) throw new Error('Shadowsocks 链接格式无效');
+    if (at < 0) throw new Error(tr('Shadowsocks 链接格式无效', 'Invalid Shadowsocks link format'));
     userInfo = decoded.slice(0, at);
     const parsedAddr = new URL(`http://${decoded.slice(at + 1)}`);
     host = parsedAddr.hostname.replace(/^\[|\]$/g, '');
     port = Number(parsedAddr.port || 8388);
   }
   const sep = userInfo.indexOf(':');
-  if (sep <= 0) throw new Error('Shadowsocks 链接缺少加密方式或密码');
+  if (sep <= 0) throw new Error(tr('Shadowsocks 链接缺少加密方式或密码', 'Shadowsocks link is missing cipher method or password'));
   const method = userInfo.slice(0, sep);
   const password = userInfo.slice(sep + 1);
 
@@ -485,7 +486,7 @@ function parseHysteria2Link(link: string, preferredTag?: string): XrayOutbound |
   const auth = decodeURIComponentSafe(url.username);
   const address = url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(url.port || 443);
-  if (!address) throw new Error('Hysteria2 链接缺少服务器地址');
+  if (!address) throw new Error(tr('Hysteria2 链接缺少服务器地址', 'Hysteria2 link is missing server address'));
   const params = url.searchParams;
   const alpn = params.get('alpn');
   const stream: Raw = {
@@ -590,7 +591,7 @@ function parseSocksOrHttpLink(link: string, preferredTag?: string): XrayOutbound
   const proto = scheme === 'socks5' ? 'socks' : scheme === 'https' ? 'http' : scheme;
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(url.port || (proto === 'socks' ? 1080 : 8080));
-  if (!host) throw new Error(`${proto.toUpperCase()} 链接缺少主机名`);
+  if (!host) throw new Error(tr(`${proto.toUpperCase()} 链接缺少主机名`, `${proto.toUpperCase()} link is missing hostname`));
   const srv: Raw = { address: host, port };
   if (url.username || url.password) {
     srv.users = [
@@ -613,7 +614,7 @@ function parseSocksOrHttpLink(link: string, preferredTag?: string): XrayOutbound
 
 export function parseShareLinkToOutbound(rawLink: string, preferredTag?: string): XrayOutbound {
   const link = rawLink.trim();
-  if (!link) throw new Error('请输入分享链接');
+  if (!link) throw new Error(tr('请输入分享链接', 'Please enter a share link'));
 
   const out =
     parseVmessLink(link, preferredTag) ??
@@ -626,7 +627,10 @@ export function parseShareLinkToOutbound(rawLink: string, preferredTag?: string)
 
   if (!out) {
     throw new Error(
-      '无法识别的链接格式，支持 vless:// vmess:// trojan:// ss:// hy2:// wireguard:// socks:// http://',
+      tr(
+        '无法识别的链接格式，支持 vless:// vmess:// trojan:// ss:// hy2:// wireguard:// socks:// http://',
+        'Unrecognized link format. Supported: vless:// vmess:// trojan:// ss:// hy2:// wireguard:// socks:// http://',
+      ),
     );
   }
   dropHostLocalKeys(out);
@@ -663,7 +667,8 @@ export function parseBatchShareLinks(rawText: string): {
     try {
       outbounds.push(parseShareLinkToOutbound(line));
     } catch (e) {
-      errors.push(`第 ${idx + 1} 行：${e instanceof Error ? e.message : '解析失败'}`);
+      const detail = e instanceof Error ? e.message : tr('解析失败', 'Parse failed');
+      errors.push(tr(`第 ${idx + 1} 行：${detail}`, `Line ${idx + 1}: ${detail}`));
     }
   });
   return { outbounds, errors };

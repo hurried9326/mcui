@@ -25,6 +25,7 @@ import {
 } from './api';
 import { NodeCoreSummary } from './CoreWidgets';
 import { compareCoreType, getCoreDescriptor, isCoreAwaitingConfig } from './cores';
+import { useI18n } from './i18n';
 
 function resourceStrokeColor(percent: number, baseColor: string): string {
   if (percent >= 85) return '#ef4444';
@@ -33,6 +34,7 @@ function resourceStrokeColor(percent: number, baseColor: string): string {
 }
 
 export default function OverviewPage() {
+  const { tx } = useI18n();
   const navigate = useNavigate();
   const [analyticsRange, setAnalyticsRange] = useState<'24h' | '7d' | '30d'>('24h');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -66,31 +68,31 @@ export default function OverviewPage() {
         }
       }
     }
-    if (types.size === 0) return '多代理内核按需部署托管';
+    if (types.size === 0) return tx('多代理内核按需部署托管', 'On-demand multi-core proxy deployment');
     const names = Array.from(types)
       .sort(compareCoreType)
-      .map((ct) => getCoreDescriptor(ct).name);
-    const base = `已部署 ${names.join(' · ')}`;
-    return awaitingCount > 0 ? `${base}（${awaitingCount} 个待配置）` : base;
-  }, [nodes]);
+      .map((ct) => getCoreDescriptor(ct, tx).name);
+    const base = tx(`已部署 ${names.join(' · ')}`, `Deployed: ${names.join(' · ')}`);
+    return awaitingCount > 0 ? tx(`${base}（${awaitingCount} 个待配置）`, `${base} (${awaitingCount} awaiting config)`) : base;
+  }, [nodes, tx]);
 
   return (
     <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            集群运行总览
+            {tx('集群运行总览', 'Cluster Overview')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            汇总全部受控 Agent、代理内核实例与跨节点流量吞吐
+            {tx('汇总全部受控 Agent、代理内核实例与跨节点流量吞吐', 'Aggregated status across managed Agents, core instances, and cluster traffic')}
           </Typography.Text>
         </div>
         <Space size={8} wrap>
           <Button icon={<ClusterOutlined />} onClick={() => navigate('/nodes')}>
-            节点管理
+            {tx('节点管理', 'Nodes')}
           </Button>
           <Button type="primary" icon={<ApartmentOutlined />} onClick={() => navigate('/inbounds')}>
-            入站管理
+            {tx('入站管理', 'Inbounds')}
           </Button>
         </Space>
       </div>
@@ -100,7 +102,7 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                在线节点 / 总节点
+                {tx('在线节点 / 总节点', 'Online / Total Nodes')}
               </Typography.Text>
               <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.onlineNodes ?? 0}
@@ -109,7 +111,7 @@ export default function OverviewPage() {
                 </Typography.Text>
               </div>
               <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
-                零端口出站 WebSocket 隧道
+                {tx('零端口出站 WebSocket 隧道', 'Zero-port outbound WebSocket tunnels')}
               </Typography.Text>
             </div>
             <div className="mcui-kpi-icon" style={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb' }}>
@@ -122,7 +124,7 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                运行中内核 / 已安装
+                {tx('运行中内核 / 已安装', 'Running / Installed Cores')}
               </Typography.Text>
               <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.runningCores ?? 0}
@@ -146,16 +148,16 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                入站配置 / 活跃客户
+                {tx('入站配置 / 活跃客户', 'Inbounds / Active Clients')}
               </Typography.Text>
               <div className="mono mcui-nowrap" style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.25, marginTop: 6 }}>
                 {stats?.totalInbounds ?? 0}
                 <Typography.Text type="secondary" style={{ fontSize: 14, fontWeight: 500, marginLeft: 6 }}>
-                  入站
+                  {tx('入站', 'Inbounds')}
                 </Typography.Text>
               </div>
               <Typography.Text type="secondary" className="mcui-ellipsis" style={{ fontSize: 12, marginTop: 4, display: 'block' }}>
-                活跃客户 {stats?.activeClients ?? 0} / {stats?.totalClients ?? 0}
+                {tx(`活跃客户 ${stats?.activeClients ?? 0} / ${stats?.totalClients ?? 0}`, `Active clients ${stats?.activeClients ?? 0} / ${stats?.totalClients ?? 0}`)}
               </Typography.Text>
             </div>
             <div className="mcui-kpi-icon" style={{ background: 'rgba(139, 92, 246, 0.12)', color: '#8b5cf6' }}>
@@ -168,7 +170,7 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                全网实时吞吐
+                {tx('全网实时吞吐', 'Cluster Throughput')}
               </Typography.Text>
               <div className="mono mcui-nowrap" style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.45, marginTop: 6 }}>
                 <div style={{ color: '#10b981' }}>
@@ -178,9 +180,9 @@ export default function OverviewPage() {
                   <ArrowDownOutlined /> {formatSpeed(stats?.netDownRate ?? 0)}
                 </div>
               </div>
-              <Tooltip title={`累计上行 ${formatBytes(stats?.totalTrafficUp ?? 0)} / 累计下行 ${formatBytes(stats?.totalTrafficDn ?? 0)}`}>
+              <Tooltip title={tx(`累计上行 ${formatBytes(stats?.totalTrafficUp ?? 0)} / 累计下行 ${formatBytes(stats?.totalTrafficDn ?? 0)}`, `Total Up ${formatBytes(stats?.totalTrafficUp ?? 0)} / Down ${formatBytes(stats?.totalTrafficDn ?? 0)}`)}>
                 <Typography.Text type="secondary" className="mono mcui-ellipsis" style={{ fontSize: 11.5, marginTop: 2, display: 'block' }}>
-                  累计 ↑{formatBytes(stats?.totalTrafficUp ?? 0)} / ↓{formatBytes(stats?.totalTrafficDn ?? 0)}
+                  {tx('累计', 'Total')} ↑{formatBytes(stats?.totalTrafficUp ?? 0)} / ↓{formatBytes(stats?.totalTrafficDn ?? 0)}
                 </Typography.Text>
               </Tooltip>
             </div>
@@ -197,15 +199,15 @@ export default function OverviewPage() {
         title={
           <Space size={8} wrap>
             <BarChartOutlined />
-            <span>流量历史趋势与排行</span>
+            <span>{tx('流量历史趋势与排行', 'Traffic History & Rankings')}</span>
             {analytics && (
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                周期总计 {formatBytes(analytics.totalUp + analytics.totalDown)}
+                {tx('周期总计', 'Period Total')} {formatBytes(analytics.totalUp + analytics.totalDown)}
               </Tag>
             )}
             {analytics && (
               <Tag color={analytics.averageUptimePct >= 99 ? 'success' : analytics.averageUptimePct >= 95 ? 'warning' : 'error'} style={{ marginInlineEnd: 0 }}>
-                平均在线率 {analytics.averageUptimePct.toFixed(1)}%
+                {tx('平均在线率', 'Avg Uptime')} {analytics.averageUptimePct.toFixed(1)}%
               </Tag>
             )}
           </Space>
@@ -219,9 +221,9 @@ export default function OverviewPage() {
               setAnalyticsRange(v);
             }}
             options={[
-              { label: '24 小时', value: '24h' },
-              { label: '7 天', value: '7d' },
-              { label: '30 天', value: '30d' },
+              { label: tx('24 小时', '24h'), value: '24h' },
+              { label: tx('7 天', '7d'), value: '7d' },
+              { label: tx('30 天', '30d'), value: '30d' },
             ]}
           />
         }
@@ -236,17 +238,17 @@ export default function OverviewPage() {
                 <Space size={16}>
                   <span style={{ fontSize: 12.5 }}>
                     <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#10b981', marginRight: 6 }} />
-                    上行 {formatBytes(analytics?.totalUp ?? 0)}
+                    {tx('上行', 'Upload')} {formatBytes(analytics?.totalUp ?? 0)}
                   </span>
                   <span style={{ fontSize: 12.5 }}>
                     <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: '#3b82f6', marginRight: 6 }} />
-                    下行 {formatBytes(analytics?.totalDown ?? 0)}
+                    {tx('下行', 'Download')} {formatBytes(analytics?.totalDown ?? 0)}
                   </span>
                 </Space>
                 <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>
                   {activePoint
                     ? `${dayjs(activePoint.timestamp).format(analyticsRange === '30d' ? 'MM-DD' : 'MM-DD HH:mm')} · ↑${formatBytes(activePoint.up)} / ↓${formatBytes(activePoint.down)}`
-                    : '悬停柱状条查看各时段明细'}
+                    : tx('悬停柱状条查看各时段明细', 'Hover bars to inspect interval details')}
                 </Typography.Text>
               </div>
 
@@ -322,7 +324,7 @@ export default function OverviewPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
                 <div style={{ border: '1px solid var(--mcui-border)', borderRadius: 10, padding: '12px 14px' }}>
                   <Typography.Text strong style={{ display: 'block', marginBottom: 10 }}>
-                    Top 节点排行 ({analyticsRange})
+                    {tx('Top 节点排行', 'Top Nodes')} ({analyticsRange})
                   </Typography.Text>
                   {analytics && analytics.topNodes.length > 0 ? (
                     <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -346,13 +348,13 @@ export default function OverviewPage() {
                       ))}
                     </Space>
                   ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无周期节点流量记录" />
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx('暂无周期节点流量记录', 'No node traffic records in range')} />
                   )}
                 </div>
 
                 <div style={{ border: '1px solid var(--mcui-border)', borderRadius: 10, padding: '12px 14px' }}>
                   <Typography.Text strong style={{ display: 'block', marginBottom: 10 }}>
-                    Top 客户端排行 ({analyticsRange})
+                    {tx('Top 客户端排行', 'Top Clients')} ({analyticsRange})
                   </Typography.Text>
                   {analytics && analytics.topClients.length > 0 ? (
                     <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -371,7 +373,7 @@ export default function OverviewPage() {
                       ))}
                     </Space>
                   ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无周期客户端流量记录" />
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx('暂无周期客户端流量记录', 'No client traffic records in range')} />
                   )}
                 </div>
               </div>
@@ -386,13 +388,13 @@ export default function OverviewPage() {
         title={
           <Space size={8}>
             <TeamOutlined />
-            <span>节点实时矩阵</span>
-            <Tag>{nodes.length} 台</Tag>
+            <span>{tx('节点实时矩阵', 'Live Node Matrix')}</span>
+            <Tag>{tx(`${nodes.length} 台`, `${nodes.length}`)}</Tag>
           </Space>
         }
         extra={
           <Button type="link" size="small" onClick={() => navigate('/nodes')}>
-            全部节点 <RightOutlined />
+            {tx('全部节点', 'All Nodes')} <RightOutlined />
           </Button>
         }
       >
@@ -407,10 +409,10 @@ export default function OverviewPage() {
             onClick: () => navigate(`/nodes/${record.id}`),
             className: 'mcui-clickable-row',
           })}
-          locale={{ emptyText: '暂无节点，请前往「节点与内核」添加首台 Agent' }}
+          locale={{ emptyText: tx('暂无节点，请前往「节点与内核」添加首台 Agent', 'No nodes yet — go to Nodes & Cores to add your first Agent') }}
           columns={[
             {
-              title: '节点',
+              title: tx('节点', 'Node'),
               key: 'name',
               width: 240,
               render: (_, r) => (
@@ -422,12 +424,12 @@ export default function OverviewPage() {
                         {r.name}
                       </span>
                     </Tooltip>
-                    {r.configDirty && <Tag color="warning" style={{ marginInlineEnd: 0 }}>待同步</Tag>}
+                    {r.configDirty && <Tag color="warning" style={{ marginInlineEnd: 0 }}>{tx('待同步', 'Pending Sync')}</Tag>}
                     {r.agentUpdateState === 'updating' ? (
-                      <Tag color="processing" style={{ marginInlineEnd: 0 }}>更新中</Tag>
+                      <Tag color="processing" style={{ marginInlineEnd: 0 }}>{tx('更新中', 'Updating')}</Tag>
                     ) : r.agentUpdateAvailable ? (
-                      <Tooltip title={`Agent 可更新: ${r.agentVersion || '-'} → ${r.latestAgentVersion}`}>
-                        <Tag color="processing" style={{ marginInlineEnd: 0 }}>可更新</Tag>
+                      <Tooltip title={`${tx('Agent 可更新', 'Agent update available')}: ${r.agentVersion || '-'} → ${r.latestAgentVersion}`}>
+                        <Tag color="processing" style={{ marginInlineEnd: 0 }}>{tx('可更新', 'Update')}</Tag>
                       </Tooltip>
                     ) : null}
                   </div>
@@ -440,13 +442,13 @@ export default function OverviewPage() {
               ),
             },
             {
-              title: '内核状态',
+              title: tx('内核状态', 'Cores'),
               key: 'cores',
               width: 220,
-              render: (_, r) => <NodeCoreSummary cores={r.cores} emptyText="未安装内核" maxInline={2} />,
+              render: (_, r) => <NodeCoreSummary cores={r.cores} emptyText={tx('未安装内核', 'No core installed')} maxInline={2} />,
             },
             {
-              title: 'CPU / 内存',
+              title: tx('CPU / 内存', 'CPU / Memory'),
               key: 'res',
               width: 210,
               render: (_, r) => {
@@ -481,7 +483,7 @@ export default function OverviewPage() {
               },
             },
             {
-              title: '实时速率',
+              title: tx('实时速率', 'Throughput'),
               key: 'rate',
               width: 190,
               render: (_, r) => (
@@ -491,27 +493,27 @@ export default function OverviewPage() {
               ),
             },
             {
-              title: '在线时长',
+              title: tx('在线时长', 'Uptime'),
               key: 'uptime',
               width: 100,
               render: (_, r) => (
                 <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
-                  {r.online ? formatUptime(r.uptime) : '离线'}
+                  {r.online ? formatUptime(r.uptime) : tx('离线', 'Offline')}
                 </span>
               ),
             },
             {
-              title: '快捷操作',
+              title: tx('快捷操作', 'Actions'),
               key: 'actions',
               width: 112,
               align: 'right',
               render: (_, r) => (
                 <div className="mcui-table-actions" onClick={(e) => e.stopPropagation()}>
                   <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => navigate(`/nodes/${r.id}`)}>
-                    详情
+                    {tx('详情', 'Details')}
                   </Button>
                   <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => navigate(`/inbounds?node=${r.id}`)}>
-                    入站
+                    {tx('入站', 'Inbounds')}
                   </Button>
                 </div>
               ),

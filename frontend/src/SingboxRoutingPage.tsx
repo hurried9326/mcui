@@ -52,6 +52,7 @@ import {
   type SubscriptionBundle,
 } from './api';
 import type { RoutingEditorProps } from './RoutingPage';
+import { tr, useI18n, type TxFn } from './i18n';
 import { SINGBOX_PROTOCOL_COLOR } from './singbox/constants';
 import SingboxDnsSection from './singbox/DnsSection';
 import SingboxGroupsSection from './singbox/GroupsSection';
@@ -81,19 +82,21 @@ const { Text } = Typography;
 
 type JsonSectionKey = 'all' | 'outbounds' | 'endpoints' | 'route' | 'ruleSet' | 'dns';
 
-const JSON_SECTION_OPTIONS: { value: JsonSectionKey; label: string }[] = [
-  { value: 'all', label: '完整配置模板 (All)' },
-  { value: 'outbounds', label: '出站列表 (outbounds)' },
-  { value: 'endpoints', label: '端点列表 (endpoints)' },
-  { value: 'route', label: '路由规则 (route)' },
-  { value: 'ruleSet', label: 'SRS 规则集 (ruleSet)' },
-  { value: 'dns', label: 'DNS 配置 (dns)' },
-];
+function getJsonSectionOptions(tx: TxFn): { value: JsonSectionKey; label: string }[] {
+  return [
+    { value: 'all', label: tx('完整配置模板 (All)', 'Full Config Template (All)') },
+    { value: 'outbounds', label: tx('出站列表 (outbounds)', 'Outbounds (outbounds)') },
+    { value: 'endpoints', label: tx('端点列表 (endpoints)', 'Endpoints (endpoints)') },
+    { value: 'route', label: tx('路由规则 (route)', 'Route Rules (route)') },
+    { value: 'ruleSet', label: tx('SRS 规则集 (ruleSet)', 'SRS Rule Sets (ruleSet)') },
+    { value: 'dns', label: tx('DNS 配置 (dns)', 'DNS Config (dns)') },
+  ];
+}
 
 function showSingboxSyncResult(result: ConfigSyncResult, okMsg: string, pendingPrefix: string) {
   if (result.syncStatus === 'pending') {
-    const details = result.syncErrors?.join('；');
-    message.warning(`${pendingPrefix}${details ? `：${details}` : ''}`, 8);
+    const details = result.syncErrors?.join('; ');
+    message.warning(`${pendingPrefix}${details ? `: ${details}` : ''}`, 8);
     return;
   }
   message.success(okMsg);
@@ -136,11 +139,11 @@ function applySectionJson(
 
   if (key === 'all') {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('完整模板必须是 JSON 对象');
+      throw new Error(tr('完整模板必须是 JSON 对象', 'Full template must be a JSON object'));
     }
-    if (!Array.isArray(parsed.outbounds)) throw new Error('模板必须包含 outbounds 数组');
+    if (!Array.isArray(parsed.outbounds)) throw new Error(tr('模板必须包含 outbounds 数组', 'Template must contain an outbounds array'));
     if (!parsed.route || typeof parsed.route !== 'object' || Array.isArray(parsed.route)) {
-      throw new Error('模板必须包含 route 对象');
+      throw new Error(tr('模板必须包含 route 对象', 'Template must contain a route object'));
     }
     return {
       endpoints: Array.isArray(parsed.endpoints) ? parsed.endpoints : [],
@@ -159,12 +162,12 @@ function applySectionJson(
 
   const next = JSON.parse(JSON.stringify(t)) as SingboxTemplateState;
   if (isArrayKey) {
-    if (!Array.isArray(parsed)) throw new Error(`${key} 必须是 JSON 数组`);
+    if (!Array.isArray(parsed)) throw new Error(tr(`${key} 必须是 JSON 数组`, `${key} must be a JSON array`));
     next[key] = parsed;
     return next;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${key} 必须是 JSON 对象`);
+    throw new Error(tr(`${key} 必须是 JSON 对象`, `${key} must be a JSON object`));
   }
   next[key] = parsed;
   return next;
@@ -176,7 +179,9 @@ export default function SingboxRoutingPage({
   selectors,
   onDirtyChange,
 }: RoutingEditorProps) {
+  const { tx } = useI18n();
   const qc = useQueryClient();
+  const jsonSectionOptions = useMemo(() => getJsonSectionOptions(tx), [tx]);
 
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
   const [activeTab, setActiveTab] = useState<'outbounds' | 'routing' | 'groups' | 'dns'>('outbounds');
@@ -234,7 +239,12 @@ export default function SingboxRoutingPage({
   const probeOutbounds = async (tags?: string[]) => {
     if (!selectedNodeId) return;
     if (dirty) {
-      message.warning('当前存在未保存的出站改动，测速基于已保存配置执行，请先保存以测试最新修改');
+      message.warning(
+        tx(
+          '当前存在未保存的出站改动，测速基于已保存配置执行，请先保存以测试最新修改',
+          'Unsaved outbound changes exist; probing runs against the saved config. Save first to test your latest changes.',
+        ),
+      );
     }
     const targetTags = tags && tags.length > 0 ? tags : outbounds.map((o) => o.tag);
     setProbingTags((prev) => Array.from(new Set([...prev, ...targetTags])));
@@ -249,7 +259,7 @@ export default function SingboxRoutingPage({
         return next;
       });
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '出站测速失败');
+      message.error(e instanceof Error ? e.message : tx('出站测速失败', 'Outbound probe failed'));
     } finally {
       setProbingTags((prev) => prev.filter((t) => !targetTags.includes(t)));
     }
@@ -339,7 +349,7 @@ export default function SingboxRoutingPage({
       setTemplate(updated);
       setViewMode('visual');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'JSON 语法无效，无法切换视图');
+      message.error(err instanceof Error ? err.message : tx('JSON 语法无效，无法切换视图', 'Invalid JSON syntax, cannot switch view'));
     }
   };
 
@@ -350,7 +360,11 @@ export default function SingboxRoutingPage({
       setJsonSection(nextSection);
       setAdvancedJsonText(serializeSection(updated, nextSection));
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '当前编辑区的 JSON 语法无效，请先修正');
+      message.error(
+        err instanceof Error
+          ? err.message
+          : tx('当前编辑区的 JSON 语法无效，请先修正', 'Invalid JSON syntax in current editor, please fix it first'),
+      );
     }
   };
 
@@ -372,8 +386,8 @@ export default function SingboxRoutingPage({
       setDirty(false);
       showSingboxSyncResult(
         res,
-        'sing-box 出站、路由与高级配置已保存并下发至节点',
-        '配置已保存到主控，但节点暂未生效',
+        tx('sing-box 出站、路由与高级配置已保存并下发至节点', 'sing-box outbounds, routing and advanced config saved and synced to node'),
+        tx('配置已保存到主控，但节点暂未生效', 'Config saved on panel, but node sync is pending'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -390,8 +404,8 @@ export default function SingboxRoutingPage({
       setDirty(false);
       showSingboxSyncResult(
         res,
-        '已恢复 sing-box 默认出站与路由配置并同步',
-        '已恢复默认配置，但节点暂未生效',
+        tx('已恢复 sing-box 默认出站与路由配置并同步', 'Restored default sing-box outbounds & routing config and synced'),
+        tx('已恢复默认配置，但节点暂未生效', 'Default config restored, but node sync is pending'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -406,8 +420,18 @@ export default function SingboxRoutingPage({
   const handleSaveOutbound = (nextOb: SingboxOutbound) => {
     const previousTag = editingObIdx === null ? undefined : template.outbounds[editingObIdx]?.tag;
     if (previousTag && previousTag !== nextOb.tag) {
-      const refs = findTagReferences(template, previousTag);
-      if (refs.length && !window.confirm(`修改标签会影响以下引用，确认继续？\n${refs.join('\n')}`)) return;
+      const refs = findTagReferences(template, previousTag, tx);
+      if (
+        refs.length &&
+        !window.confirm(
+          tx(
+            `修改标签会影响以下引用，确认继续？\n${refs.join('\n')}`,
+            `Renaming this tag will affect the following references. Continue?\n${refs.join('\n')}`,
+          ),
+        )
+      ) {
+        return;
+      }
     }
     mutateTemplate((draft) => {
       if (outboundModalMode === 'add' || editingObIdx === null) {
@@ -422,14 +446,16 @@ export default function SingboxRoutingPage({
     });
     setOutboundModalOpen(false);
     message.success(
-      outboundModalMode === 'add' ? `已添加出站 "${nextOb.tag}"` : `已更新出站 "${nextOb.tag}"`,
+      outboundModalMode === 'add'
+        ? tx(`已添加出站 "${nextOb.tag}"`, `Added outbound "${nextOb.tag}"`)
+        : tx(`已更新出站 "${nextOb.tag}"`, `Updated outbound "${nextOb.tag}"`),
     );
   };
 
   const handleBatchShareImport = () => {
     const { outbounds: parsed, errors } = parseBatchSingboxLinks(batchLinkText);
     if (parsed.length === 0) {
-      message.error(errors[0] || '未能解析出有效出站配置');
+      message.error(errors[0] || tx('未能解析出有效出站配置', 'No valid outbounds could be parsed'));
       return;
     }
     mutateTemplate((draft) => {
@@ -448,9 +474,15 @@ export default function SingboxRoutingPage({
     setBatchLinkText('');
     setBatchDefaultDetour(undefined);
     if (errors.length > 0) {
-      message.warning(`已导入 ${parsed.length} 个出站；另有 ${errors.length} 行解析失败：${errors[0]}`, 6);
+      message.warning(
+        tx(
+          `已导入 ${parsed.length} 个出站；另有 ${errors.length} 行解析失败：${errors[0]}`,
+          `Imported ${parsed.length} outbound(s); ${errors.length} line(s) failed: ${errors[0]}`,
+        ),
+        6,
+      );
     } else {
-      message.success(`成功导入 ${parsed.length} 个出站节点`);
+      message.success(tx(`成功导入 ${parsed.length} 个出站节点`, `Imported ${parsed.length} outbound(s)`));
     }
   };
 
@@ -462,9 +494,9 @@ export default function SingboxRoutingPage({
         : parsed && typeof parsed === 'object'
           ? [parsed as SingboxOutbound]
           : [];
-      if (list.length === 0) throw new Error('请输入出站 JSON 对象或数组');
+      if (list.length === 0) throw new Error(tx('请输入出站 JSON 对象或数组', 'Please enter an outbound JSON object or array'));
       for (const ob of list) {
-        if (!ob?.tag || !ob?.type) throw new Error('每个出站对象必须包含 tag 和 type');
+        if (!ob?.tag || !ob?.type) throw new Error(tx('每个出站对象必须包含 tag 和 type', 'Each outbound object must include tag and type'));
       }
       mutateTemplate((draft) => {
         if (jsonImportMode === 'replace') {
@@ -481,9 +513,13 @@ export default function SingboxRoutingPage({
       });
       setJsonImportOpen(false);
       setJsonImportText('');
-      message.success(`成功${jsonImportMode === 'replace' ? '替换' : '追加'} ${list.length} 个出站`);
+      message.success(
+        jsonImportMode === 'replace'
+          ? tx(`成功替换 ${list.length} 个出站`, `Replaced with ${list.length} outbound(s)`)
+          : tx(`成功追加 ${list.length} 个出站`, `Appended ${list.length} outbound(s)`),
+      );
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'JSON 解析失败');
+      message.error(err instanceof Error ? err.message : tx('JSON 解析失败', 'Failed to parse JSON'));
     }
   };
 
@@ -491,7 +527,7 @@ export default function SingboxRoutingPage({
     const items = importClientLinks?.linkItems || [];
     const chosen = items.filter((_, idx) => selectedLinkKeys.includes(String(idx)));
     if (chosen.length === 0) {
-      message.warning('请至少勾选一条面板节点入站链接');
+      message.warning(tx('请至少勾选一条面板节点入站链接', 'Please select at least one panel node inbound link'));
       return;
     }
     const failures: string[] = [];
@@ -502,7 +538,7 @@ export default function SingboxRoutingPage({
         built.push(parseShareLinkToSingboxOutbound(item.link, preferredTag));
       } catch (err) {
         failures.push(
-          `${item.inboundRemark || item.protocol}/${item.nodeName}: ${err instanceof Error ? err.message : '失败'}`,
+          `${item.inboundRemark || item.protocol}/${item.nodeName}: ${err instanceof Error ? err.message : tx('失败', 'Failed')}`,
         );
       }
     }
@@ -519,15 +555,21 @@ export default function SingboxRoutingPage({
     setNodeImportOpen(false);
     setSelectedLinkKeys([]);
     if (failures.length > 0) {
-      message.warning(`导入 ${built.length} 个，跳过 ${failures.length} 个（${failures[0]}）`, 6);
+      message.warning(
+        tx(
+          `导入 ${built.length} 个，跳过 ${failures.length} 个（${failures[0]}）`,
+          `Imported ${built.length}, skipped ${failures.length} (${failures[0]})`,
+        ),
+        6,
+      );
     } else {
-      message.success(`已将 ${built.length} 个面板入站导入为当前节点出站`);
+      message.success(tx(`已将 ${built.length} 个面板入站导入为当前节点出站`, `Imported ${built.length} panel inbound(s) as node outbounds`));
     }
   };
 
   const outboundColumns: ColumnsType<SingboxOutbound & { __idx: number }> = [
     {
-      title: '顺序',
+      title: tx('顺序', 'Order'),
       width: 168,
       render: (_, row) => {
         const isDefault = row.tag === defaultOutboundTag;
@@ -539,10 +581,10 @@ export default function SingboxRoutingPage({
             <span className="mcui-outbound-order-default">
               {isDefault ? (
                 <Tag color="gold" style={{ marginInlineEnd: 0 }}>
-                  默认
+                  {tx('默认', 'Default')}
                 </Tag>
               ) : (
-                <Tooltip title="设为默认出站 (route.final)">
+                <Tooltip title={tx('设为默认出站 (route.final)', 'Set as default outbound (route.final)')}>
                   <Button
                     type="text"
                     size="small"
@@ -585,7 +627,7 @@ export default function SingboxRoutingPage({
       },
     },
     {
-      title: 'Tag 标识',
+      title: tx('Tag 标识', 'Tag'),
       width: 190,
       render: (_, row) => (
         <Space orientation="vertical" size={2}>
@@ -593,7 +635,7 @@ export default function SingboxRoutingPage({
             <Text strong className="mono">
               {row.tag}
             </Text>
-            {isGroupOutbound(row) && <Tag color="purple">出站组</Tag>}
+            {isGroupOutbound(row) && <Tag color="purple">{tx('出站组', 'Group')}</Tag>}
           </Space>
           {row.detour && (
             <Tag color="geekblue" style={{ width: 'fit-content' }}>
@@ -604,7 +646,7 @@ export default function SingboxRoutingPage({
       ),
     },
     {
-      title: '协议类型',
+      title: tx('协议类型', 'Protocol'),
       width: 120,
       render: (_, row) => {
         const type = (row.type || '').toLowerCase();
@@ -612,10 +654,10 @@ export default function SingboxRoutingPage({
       },
     },
     {
-      title: '参数与链路摘要',
+      title: tx('参数与链路摘要', 'Params & Summary'),
       ellipsis: { showTitle: false },
       render: (_, row) => {
-        const summary = summarizeOutbound(row);
+        const summary = summarizeOutbound(row, tx);
         return (
           <Tooltip title={summary}>
             <Text className="mono mcui-ellipsis" style={{ fontSize: 12 }}>
@@ -626,35 +668,35 @@ export default function SingboxRoutingPage({
       },
     },
     {
-      title: '连通性 / 延迟',
+      title: tx('连通性 / 延迟', 'Connectivity / Latency'),
       width: 120,
       render: (_, row) => {
         const isProbing = probingTags.includes(row.tag);
         const res = probeResults[row.tag];
-        if (isProbing) return <Tag color="processing">测速中...</Tag>;
+        if (isProbing) return <Tag color="processing">{tx('测速中...', 'Probing...')}</Tag>;
         if (!res) return <Text type="secondary">-</Text>;
         const color = !res.ok ? 'error' : res.latencyMs <= 150 ? 'success' : res.latencyMs <= 400 ? 'warning' : 'volcano';
         const tip = res.ok
           ? `${res.mode.toUpperCase()} · ${res.target || ''}${res.statusCode ? ` (HTTP ${res.statusCode})` : ''}`
-          : res.error || '连接失败';
+          : res.error || tx('连接失败', 'Connection failed');
         return (
           <Tooltip title={tip}>
             <Tag color={color} style={{ marginInlineEnd: 0 }}>
-              {res.ok ? `${res.latencyMs} ms` : '失败'}
+              {res.ok ? `${res.latencyMs} ms` : tx('失败', 'Failed')}
             </Tag>
           </Tooltip>
         );
       },
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       width: 185,
       align: 'right',
       render: (_, row) => {
-        const refs = findTagReferences(template, row.tag);
+        const refs = findTagReferences(template, row.tag, tx);
         return (
           <div className="mcui-table-actions">
-            <Tooltip title={`测试出站连通性 (${probeMode.toUpperCase()})`}>
+            <Tooltip title={tx(`测试出站连通性 (${probeMode.toUpperCase()})`, `Test outbound connectivity (${probeMode.toUpperCase()})`)}>
               <Button
                 type="link"
                 size="small"
@@ -674,7 +716,7 @@ export default function SingboxRoutingPage({
                 setOutboundModalOpen(true);
               }}
             >
-              编辑
+              {tx('编辑', 'Edit')}
             </Button>
             <Button
               type="link"
@@ -688,11 +730,11 @@ export default function SingboxRoutingPage({
                 })
               }
             >
-              复制
+              {tx('复制', 'Duplicate')}
             </Button>
             <Popconfirm
-              title={`确认删除出站 "${row.tag}"？`}
-              description={refs.length ? `请先处理引用：${refs.join('、')}` : undefined}
+              title={tx(`确认删除出站 "${row.tag}"？`, `Delete outbound "${row.tag}"?`)}
+              description={refs.length ? tx(`请先处理引用：${refs.join('、')}`, `Please resolve references first: ${refs.join(', ')}`) : undefined}
               okButtonProps={{ disabled: refs.length > 0 }}
               onConfirm={() => {
                 mutateTemplate((draft) => {
@@ -720,10 +762,13 @@ export default function SingboxRoutingPage({
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            sing-box 路由与出站编排
+            {tx('sing-box 路由与出站编排', 'sing-box Routing & Outbounds')}
           </Typography.Title>
           <Text type="secondary" style={{ fontSize: 13 }}>
-            支持分享链接秒转出站、链式代理 (detour)、SRS 规则集分流、出站组测速与内置 DNS
+            {tx(
+              '支持分享链接秒转出站、链式代理 (detour)、SRS 规则集分流、出站组测速与内置 DNS',
+              'Supports share link conversion, chained proxies (detour), SRS rule-set routing, outbound group probing, and built-in DNS',
+            )}
           </Text>
         </div>
 
@@ -734,12 +779,12 @@ export default function SingboxRoutingPage({
             value={viewMode}
             onChange={(val) => handleViewModeChange(val as 'visual' | 'json')}
             options={[
-              { label: '可视化编排', value: 'visual', icon: <BranchesOutlined /> },
-              { label: '高级 JSON', value: 'json', icon: <CodeOutlined /> },
+              { label: tx('可视化编排', 'Visual Editor'), value: 'visual', icon: <BranchesOutlined /> },
+              { label: tx('高级 JSON', 'Advanced JSON'), value: 'json', icon: <CodeOutlined /> },
             ]}
           />
 
-          <Tooltip title="从服务端重新加载">
+          <Tooltip title={tx('从服务端重新加载', 'Reload from server')}>
             <Button
               icon={<ReloadOutlined />}
               onClick={() => {
@@ -748,10 +793,10 @@ export default function SingboxRoutingPage({
                   return;
                 }
                 Modal.confirm({
-                  title: '确认重新加载配置？',
-                  content: '当前存在未保存的修改，重新加载将丢弃这些修改。',
-                  okText: '放弃修改并重载',
-                  cancelText: '取消',
+                  title: tx('确认重新加载配置？', 'Reload configuration?'),
+                  content: tx('当前存在未保存的修改，重新加载将丢弃这些修改。', 'You have unsaved changes. Reloading will discard them.'),
+                  okText: tx('放弃修改并重载', 'Discard & Reload'),
+                  cancelText: tx('取消', 'Cancel'),
                   okButtonProps: { danger: true },
                   onOk: () => void refetchConfig(),
                 });
@@ -761,12 +806,15 @@ export default function SingboxRoutingPage({
           </Tooltip>
 
           <Popconfirm
-            title="确认恢复为 sing-box 默认出站与路由配置（将清空自定义出站/规则/SRS/DNS）？"
+            title={tx(
+              '确认恢复为 sing-box 默认出站与路由配置（将清空自定义出站/规则/SRS/DNS）？',
+              'Restore default sing-box outbounds & routing config (clears custom outbounds/rules/SRS/DNS)?',
+            )}
             onConfirm={() => resetMutation.mutate()}
             disabled={!selectedNodeId || configData?.isDefault}
           >
             <Button disabled={!selectedNodeId || configData?.isDefault} loading={resetMutation.isPending}>
-              恢复默认
+              {tx('恢复默认', 'Reset to Default')}
             </Button>
           </Popconfirm>
 
@@ -777,7 +825,7 @@ export default function SingboxRoutingPage({
             loading={saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
           >
-            {dirty ? '保存并下发 *' : '保存并下发'}
+            {dirty ? tx('保存并下发 *', 'Save & Sync *') : tx('保存并下发', 'Save & Sync')}
           </Button>
         </div>
       </div>
@@ -787,7 +835,10 @@ export default function SingboxRoutingPage({
           {dirty && (
             <div className="mcui-dirty-banner">
               <Text strong style={{ fontSize: 13 }}>
-                当前有未保存的 sing-box 路由 / 出站修改，请记得保存并下发至节点
+                {tx(
+                  '当前有未保存的 sing-box 路由 / 出站修改，请记得保存并下发至节点',
+                  'You have unsaved sing-box routing/outbound changes. Remember to save and sync to the node.',
+                )}
               </Text>
               <Space size={8}>
                 <Button
@@ -800,7 +851,7 @@ export default function SingboxRoutingPage({
                     setDirty(false);
                   }}
                 >
-                  放弃修改
+                  {tx('放弃修改', 'Discard')}
                 </Button>
                 <Button
                   size="small"
@@ -809,7 +860,7 @@ export default function SingboxRoutingPage({
                   loading={saveMutation.isPending}
                   onClick={() => saveMutation.mutate()}
                 >
-                  立即保存并下发
+                  {tx('立即保存并下发', 'Save & Sync Now')}
                 </Button>
               </Space>
             </div>
@@ -820,8 +871,14 @@ export default function SingboxRoutingPage({
               showIcon
               title={
                 !selectedNodeSlot?.installed
-                  ? `节点 "${selectedNode.name}" 尚未安装 sing-box 内核，配置将保存在主控，待安装启动 sing-box 后自动下发。`
-                  : `节点 "${selectedNode.name}" 当前离线，保存的配置将在节点恢复在线后自动同步。`
+                  ? tx(
+                      `节点 "${selectedNode.name}" 尚未安装 sing-box 内核，配置将保存在主控，待安装启动 sing-box 后自动下发。`,
+                      `Node "${selectedNode.name}" does not have sing-box installed yet. Config will be saved on the panel and synced once sing-box is installed and started.`,
+                    )
+                  : tx(
+                      `节点 "${selectedNode.name}" 当前离线，保存的配置将在节点恢复在线后自动同步。`,
+                      `Node "${selectedNode.name}" is currently offline. Saved config will sync automatically once it comes online.`,
+                    )
               }
             />
           )}
@@ -830,8 +887,8 @@ export default function SingboxRoutingPage({
             <Alert
               type="warning"
               showIcon
-              title="最近一次下发存在待同步异常"
-              description={configData.syncErrors?.join('；')}
+              title={tx('最近一次下发存在待同步异常', 'Pending sync errors from the last push')}
+              description={configData.syncErrors?.join('; ')}
             />
           )}
 
@@ -839,7 +896,10 @@ export default function SingboxRoutingPage({
             <Alert
               type="info"
               showIcon
-              title="当前节点使用系统默认出站路由模板（默认拦截 BT 与私有 IP，其余直连）。任意修改并保存后将持久化至该节点。"
+              title={tx(
+                '当前节点使用系统默认出站路由模板（默认拦截 BT 与私有 IP，其余直连）。任意修改并保存后将持久化至该节点。',
+                'This node uses the default system routing template (blocks BT and private IPs; direct for everything else). Any saved changes will persist for this node.',
+              )}
             />
           )}
 
@@ -851,7 +911,7 @@ export default function SingboxRoutingPage({
                 items={[
                   {
                     key: 'outbounds',
-                    label: `出站管理 (${outbounds.length})`,
+                    label: tx(`出站管理 (${outbounds.length})`, `Outbounds (${outbounds.length})`),
                     children: (
                       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                         <Space wrap>
@@ -864,7 +924,7 @@ export default function SingboxRoutingPage({
                               setOutboundModalOpen(true);
                             }}
                           >
-                            添加出站 (支持分享链接转 JSON)
+                            {tx('添加出站 (支持分享链接转 JSON)', 'Add Outbound (Share Link to JSON)')}
                           </Button>
                           <Button
                             icon={<LinkOutlined />}
@@ -874,7 +934,7 @@ export default function SingboxRoutingPage({
                               setBatchLinkOpen(true);
                             }}
                           >
-                            批量链接 / 订阅导入
+                            {tx('批量链接 / 订阅导入', 'Batch Links / Sub Import')}
                           </Button>
                           <Space.Compact>
                             <Select
@@ -892,7 +952,7 @@ export default function SingboxRoutingPage({
                               disabled={!selectedNode?.online || outbounds.length === 0}
                               onClick={() => void probeOutbounds()}
                             >
-                              全部测速
+                              {tx('全部测速', 'Probe All')}
                             </Button>
                           </Space.Compact>
                           <Button
@@ -902,7 +962,7 @@ export default function SingboxRoutingPage({
                               setNodeImportOpen(true);
                             }}
                           >
-                            从面板其他节点导入
+                            {tx('从面板其他节点导入', 'Import from Panel Nodes')}
                           </Button>
                           <Button
                             icon={<ImportOutlined />}
@@ -911,17 +971,17 @@ export default function SingboxRoutingPage({
                               setJsonImportOpen(true);
                             }}
                           >
-                            导入出站 JSON
+                            {tx('导入出站 JSON', 'Import Outbound JSON')}
                           </Button>
                           <Button
                             icon={<CopyOutlined />}
                             onClick={() =>
                               copyToClipboard(JSON.stringify(outbounds, null, 2)).then(() =>
-                                message.success('已复制全部 Outbounds JSON'),
+                                message.success(tx('已复制全部 Outbounds JSON', 'Copied all Outbounds JSON')),
                               )
                             }
                           >
-                            复制出站 JSON
+                            {tx('复制出站 JSON', 'Copy Outbounds JSON')}
                           </Button>
                         </Space>
 
@@ -932,7 +992,7 @@ export default function SingboxRoutingPage({
                           columns={outboundColumns}
                           dataSource={outboundRows}
                           pagination={false}
-                          locale={{ emptyText: <Empty description="暂无出站节点，请添加或导入" /> }}
+                          locale={{ emptyText: <Empty description={tx('暂无出站节点，请添加或导入', 'No outbounds configured; add or import one')} /> }}
                         />
 
                         <Collapse
@@ -940,7 +1000,7 @@ export default function SingboxRoutingPage({
                           items={[
                             {
                               key: 'endpoints',
-                              label: `WireGuard 端点 (endpoints · ${template.endpoints.length})`,
+                              label: tx(`WireGuard 端点 (endpoints · ${template.endpoints.length})`, `WireGuard Endpoints (endpoints · ${template.endpoints.length})`),
                               extra: (
                                 <Button
                                   size="small"
@@ -950,13 +1010,16 @@ export default function SingboxRoutingPage({
                                     setEndpointJsonOpen(true);
                                   }}
                                 >
-                                  编辑 Endpoints JSON
+                                  {tx('编辑 Endpoints JSON', 'Edit Endpoints JSON')}
                                 </Button>
                               ),
                               children:
                                 template.endpoints.length === 0 ? (
                                   <Text type="secondary" style={{ fontSize: 12 }}>
-                                    暂无端点。可用于配置 WireGuard (如 WARP) 端点，其 tag 可直接作为路由目标或 detour 上游。
+                                    {tx(
+                                      '暂无端点。可用于配置 WireGuard (如 WARP) 端点，其 tag 可直接作为路由目标或 detour 上游。',
+                                      'No endpoints configured. Can be used for WireGuard (e.g. WARP) endpoints whose tags act as routing targets or detour upstreams.',
+                                    )}
                                   </Text>
                                 ) : (
                                   <Space wrap>
@@ -975,7 +1038,7 @@ export default function SingboxRoutingPage({
                   },
                   {
                     key: 'routing',
-                    label: `路由与 SRS 规则集 (${rules.length})`,
+                    label: tx(`路由与 SRS 规则集 (${rules.length})`, `Routing & SRS (${rules.length})`),
                     children: (
                       <SingboxRoutingSection
                         template={template}
@@ -987,14 +1050,14 @@ export default function SingboxRoutingPage({
                   },
                   {
                     key: 'groups',
-                    label: `出站组与测速 (${groupCount})`,
+                    label: tx(`出站组与测速 (${groupCount})`, `Groups & Probing (${groupCount})`),
                     children: (
                       <SingboxGroupsSection template={template} mutateTemplate={mutateTemplate} />
                     ),
                   },
                   {
                     key: 'dns',
-                    label: `DNS 配置 (${template.dns.servers?.length || 0})`,
+                    label: tx(`DNS 配置 (${template.dns.servers?.length || 0})`, `DNS (${template.dns.servers?.length || 0})`),
                     children: (
                       <SingboxDnsSection template={template} mutateTemplate={mutateTemplate} />
                     ),
@@ -1007,11 +1070,11 @@ export default function SingboxRoutingPage({
               <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                 <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
                   <Space wrap>
-                    <Text strong>编辑区块：</Text>
+                    <Text strong>{tx('编辑区块：', 'Edit Section:')}</Text>
                     <Select<JsonSectionKey>
                       value={jsonSection}
                       style={{ width: 240 }}
-                      options={JSON_SECTION_OPTIONS}
+                      options={jsonSectionOptions}
                       onChange={handleJsonSectionChange}
                     />
                   </Space>
@@ -1023,22 +1086,22 @@ export default function SingboxRoutingPage({
                           const parsed = JSON.parse(advancedJsonText);
                           setAdvancedJsonText(JSON.stringify(parsed, null, 2));
                         } catch {
-                          message.error('JSON 语法无效，无法格式化');
+                          message.error(tx('JSON 语法无效，无法格式化', 'Invalid JSON syntax, cannot format'));
                         }
                       }}
                     >
-                      格式化 JSON
+                      {tx('格式化 JSON', 'Format JSON')}
                     </Button>
                     <Button
                       size="small"
                       icon={<CopyOutlined />}
                       onClick={() =>
                         copyToClipboard(advancedJsonText).then(() =>
-                          message.success('已复制当前 JSON'),
+                          message.success(tx('已复制当前 JSON', 'Copied current JSON')),
                         )
                       }
                     >
-                      复制当前区块
+                      {tx('复制当前区块', 'Copy Section')}
                     </Button>
                   </Space>
                 </Space>
@@ -1046,7 +1109,10 @@ export default function SingboxRoutingPage({
                 <Alert
                   type="info"
                   showIcon
-                  title="提示：保存时将由节点 sing-box 内核进行配置预检；rule_set 请在 ruleSet 字段维护，下发时会自动注入 route.rule_set。"
+                  title={tx(
+                    '提示：保存时将由节点 sing-box 内核进行配置预检；rule_set 请在 ruleSet 字段维护，下发时会自动注入 route.rule_set。',
+                    'Tip: On save, the node sing-box core validates the config. Maintain rule_set in the ruleSet field; it will be auto-injected into route.rule_set on sync.',
+                  )}
                 />
 
                 <Input.TextArea
@@ -1080,27 +1146,30 @@ export default function SingboxRoutingPage({
       {/* Batch Share Link Import Modal */}
       <Modal
         open={batchLinkOpen}
-        title="批量分享链接 / Base64 订阅导入"
+        title={tx('批量分享链接 / Base64 订阅导入', 'Batch Share Links / Base64 Subscription Import')}
         width={680}
         onCancel={() => setBatchLinkOpen(false)}
         onOk={handleBatchShareImport}
-        okText="批量解析并导入"
-        cancelText="取消"
+        okText={tx('批量解析并导入', 'Parse & Import All')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
-            title="支持一行一个节点链接（vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks:// / http://），或直接粘贴整段 Base64 订阅内容。"
+            title={tx(
+              '支持一行一个节点链接（vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks:// / http://），或直接粘贴整段 Base64 订阅内容。',
+              'Supports one node link per line (vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks:// / http://), or paste a Base64 subscription payload.',
+            )}
           />
           <div>
-            <Text>可选：统一绑定前置代理链 (detour)</Text>
+            <Text>{tx('可选：统一绑定前置代理链 (detour)', 'Optional: Bind unified upstream detour (detour)')}</Text>
             <Select
               allowClear
               style={{ width: '100%', marginTop: 4 }}
               value={batchDefaultDetour}
               onChange={(v) => setBatchDefaultDetour(v)}
-              placeholder="留空则直连目标节点"
+              placeholder={tx('留空则直连目标节点', 'Leave blank to connect directly')}
               options={allTargetTags.map((t) => ({ value: t, label: t }))}
             />
           </div>
@@ -1109,7 +1178,7 @@ export default function SingboxRoutingPage({
             rows={10}
             value={batchLinkText}
             onChange={(e) => setBatchLinkText(e.target.value)}
-            placeholder="粘贴多行分享链接或 Base64 订阅文本..."
+            placeholder={tx('粘贴多行分享链接或 Base64 订阅文本...', 'Paste multi-line share links or Base64 subscription text...')}
             style={{ fontSize: 12 }}
           />
         </Space>
@@ -1118,12 +1187,12 @@ export default function SingboxRoutingPage({
       {/* Outbound JSON Import Modal */}
       <Modal
         open={jsonImportOpen}
-        title="导入 Outbounds JSON"
+        title={tx('导入 Outbounds JSON', 'Import Outbounds JSON')}
         width={640}
         onCancel={() => setJsonImportOpen(false)}
         onOk={handleOutboundJsonImport}
-        okText="执行导入"
-        cancelText="取消"
+        okText={tx('执行导入', 'Import')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Radio.Group
@@ -1131,15 +1200,18 @@ export default function SingboxRoutingPage({
             onChange={(e) => setJsonImportMode(e.target.value)}
             optionType="button"
           >
-            <Radio.Button value="append">追加到现有出站</Radio.Button>
-            <Radio.Button value="replace">替换全部出站列表</Radio.Button>
+            <Radio.Button value="append">{tx('追加到现有出站', 'Append to Existing')}</Radio.Button>
+            <Radio.Button value="replace">{tx('替换全部出站列表', 'Replace All Outbounds')}</Radio.Button>
           </Radio.Group>
           <Input.TextArea
             className="mono"
             rows={12}
             value={jsonImportText}
             onChange={(e) => setJsonImportText(e.target.value)}
-            placeholder='粘贴单个出站 JSON 对象 { "tag": "...", "type": "..." } 或对象数组'
+            placeholder={tx(
+              '粘贴单个出站 JSON 对象 { "tag": "...", "type": "..." } 或对象数组',
+              'Paste a single outbound JSON object { "tag": "...", "type": "..." } or an array of objects',
+            )}
             style={{ fontSize: 12 }}
           />
         </Space>
@@ -1148,22 +1220,25 @@ export default function SingboxRoutingPage({
       {/* Panel Node Inbound Import Modal */}
       <Modal
         open={nodeImportOpen}
-        title="从面板现有节点导入链式出站"
+        title={tx('从面板现有节点导入链式出站', 'Import Chained Outbounds from Panel Nodes')}
         width={700}
         onCancel={() => setNodeImportOpen(false)}
         onOk={handleImportSelectedNodeLinks}
-        okText="导入选中入站为出站"
-        cancelText="取消"
+        okText={tx('导入选中入站为出站', 'Import Selected as Outbounds')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Alert
             type="info"
             showIcon
-            title="选择任意客户端以读取其在面板纳管节点上的连接凭据，并一键转换为当前节点的 sing-box 上游出站。"
+            title={tx(
+              '选择任意客户端以读取其在面板纳管节点上的连接凭据，并一键转换为当前节点的 sing-box 上游出站。',
+              'Select a client to read its connection credentials on managed panel nodes and convert them into sing-box upstream outbounds for this node.',
+            )}
           />
           <Select
             style={{ width: '100%' }}
-            placeholder="选择一个客户端获取连接凭据"
+            placeholder={tx('选择一个客户端获取连接凭据', 'Select a client to fetch connection credentials')}
             value={selectedImportClientId}
             onChange={(v) => {
               setSelectedImportClientId(v);
@@ -1178,7 +1253,7 @@ export default function SingboxRoutingPage({
           <Spin spinning={importLinksLoading}>
             {selectedImportClientId ? (
               linkItems.length === 0 ? (
-                <Empty description="该客户端暂无可用入站链接" />
+                <Empty description={tx('该客户端暂无可用入站链接', 'No available inbound links for this client')} />
               ) : (
                 <Checkbox.Group
                   style={{ width: '100%' }}
@@ -1190,7 +1265,7 @@ export default function SingboxRoutingPage({
                       <div key={`${item.nodeId}-${item.inboundId}-${idx}`} className="mcui-sub-card">
                         <Checkbox value={String(idx)}>
                           <Space size={8} wrap>
-                            <Text strong>{item.inboundRemark || `入站:${item.port}`}</Text>
+                            <Text strong>{item.inboundRemark || `${tx('入站', 'Inbound')}:${item.port}`}</Text>
                             <Tag color="blue" style={{ marginInlineEnd: 0 }}>
                               {item.nodeName}
                             </Tag>
@@ -1206,7 +1281,7 @@ export default function SingboxRoutingPage({
                 </Checkbox.Group>
               )
             ) : (
-              <Empty description="请先选择客户端" />
+              <Empty description={tx('请先选择客户端', 'Please select a client first')} />
             )}
           </Spin>
         </Space>
@@ -1215,27 +1290,27 @@ export default function SingboxRoutingPage({
       {/* Endpoints JSON Modal */}
       <Modal
         open={endpointJsonOpen}
-        title="编辑 Endpoints JSON"
+        title={tx('编辑 Endpoints JSON', 'Edit Endpoints JSON')}
         width={640}
         onCancel={() => setEndpointJsonOpen(false)}
         onOk={() => {
           try {
             const parsed = JSON.parse(endpointJsonText);
-            if (!Array.isArray(parsed)) throw new Error('endpoints 必须是 JSON 数组');
+            if (!Array.isArray(parsed)) throw new Error(tx('endpoints 必须是 JSON 数组', 'endpoints must be a JSON array'));
             for (const ep of parsed) {
-              if (!ep?.tag || !ep?.type) throw new Error('每个 endpoint 必须包含 tag 和 type');
+              if (!ep?.tag || !ep?.type) throw new Error(tx('每个 endpoint 必须包含 tag 和 type', 'Each endpoint must include tag and type'));
             }
             mutateTemplate((draft) => {
               draft.endpoints = parsed;
             });
             setEndpointJsonOpen(false);
-            message.success('已更新 endpoints');
+            message.success(tx('已更新 endpoints', 'Updated endpoints'));
           } catch (err) {
-            message.error(err instanceof Error ? err.message : 'JSON 格式有误');
+            message.error(err instanceof Error ? err.message : tx('JSON 格式有误', 'Invalid JSON format'));
           }
         }}
-        okText="保存"
-        cancelText="取消"
+        okText={tx('保存', 'Save')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Input.TextArea
           className="mono"

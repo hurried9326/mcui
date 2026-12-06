@@ -48,7 +48,7 @@ import {
   type SubscriptionBundle,
 } from './api';
 import { formatProtocolLabel, getCoreDescriptor } from './cores';
-import { useI18n } from './i18n';
+import { tr, useI18n } from './i18n';
 
 interface ClientFormValues {
   email: string;
@@ -80,8 +80,8 @@ function buildSubscriptionURL(subId: string, subBaseUrl?: string, subPath?: stri
 
 function showClientSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
   if (result.syncStatus === 'pending') {
-    const details = result.syncErrors?.join('；');
-    message.warning(`${pendingMessage}${details ? `：${details}` : ''}`, 8);
+    const details = result.syncErrors?.join(tr('；', '; '));
+    message.warning(`${pendingMessage}${details ? `${tr('：', ': ')}${details}` : ''}`, 8);
     return;
   }
   message.success(savedMessage);
@@ -110,14 +110,14 @@ export default function ClientsPage() {
     }
     return subModal.links.map((link, idx) => ({
       nodeId: 0,
-      nodeName: `节点 #${idx + 1}`,
+      nodeName: tx(`节点 #${idx + 1}`, `Node #${idx + 1}`),
       inboundId: 0,
       inboundRemark: '',
       protocol: 'vless',
       port: 0,
       link,
     }));
-  }, [subModal]);
+  }, [subModal, tx]);
 
   const { data: clients = [], isLoading } = useQuery({
     queryKey: ['clients'],
@@ -218,10 +218,18 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['overview'] });
       showClientSyncResult(
         result,
-        editing ? '客户端配置已保存，节点已同步' : '客户端已创建并下发至所选节点',
         editing
-          ? '客户端配置已保存，但部分节点仍未生效；离线节点重新上线后会自动同步'
-          : '客户端已创建，但部分节点仍未生效；离线节点重新上线后会自动同步',
+          ? tx('客户端配置已保存，节点已同步', 'Client saved and synced to nodes')
+          : tx('客户端已创建并下发至所选节点', 'Client created and synced to selected nodes'),
+        editing
+          ? tx(
+              '客户端配置已保存，但部分节点仍未生效；离线节点重新上线后会自动同步',
+              'Client saved, but sync is pending on some nodes; offline nodes will sync when online',
+            )
+          : tx(
+              '客户端已创建，但部分节点仍未生效；离线节点重新上线后会自动同步',
+              'Client created, but sync is pending on some nodes; offline nodes will sync when online',
+            ),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -233,8 +241,11 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['clients'] });
       showClientSyncResult(
         result,
-        '客户端流量已清零，节点已同步',
-        '客户端流量已清零，但部分节点仍未同步；已停用客户可能尚未在节点恢复',
+        tx('客户端流量已清零，节点已同步', 'Client traffic reset and synced'),
+        tx(
+          '客户端流量已清零，但部分节点仍未同步；已停用客户可能尚未在节点恢复',
+          'Client traffic reset, but sync is pending on some nodes; disabled clients may not be restored on nodes yet',
+        ),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -244,7 +255,7 @@ export default function ClientsPage() {
     mutationFn: (id: number) => apiRequest<ClientItem>(`/api/clients/${id}/reset-sub-id`, { method: 'POST' }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['clients'] });
-      message.success('订阅 SubID 已重置，旧订阅链接已立即失效');
+      message.success(tx('订阅 SubID 已重置，旧订阅链接已立即失效', 'Subscription SubID reset; previous links are now invalid'));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -257,8 +268,11 @@ export default function ClientsPage() {
       qc.invalidateQueries({ queryKey: ['overview'] });
       showClientSyncResult(
         result,
-        '客户端已从主控与关联节点移除',
-        '客户端已从主控移除，但部分节点可能仍保留旧凭据；请确认同步状态',
+        tx('客户端已从主控与关联节点移除', 'Client removed from master and nodes'),
+        tx(
+          '客户端已从主控移除，但部分节点可能仍保留旧凭据；请确认同步状态',
+          'Client removed from master, but some nodes may retain stale credentials; verify sync status',
+        ),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -315,7 +329,7 @@ export default function ClientsPage() {
       setNodeFormats({});
       setSubModal(bundle);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '获取订阅链接失败');
+      message.error(e instanceof Error ? e.message : tx('获取订阅链接失败', 'Failed to fetch subscription links'));
     }
   };
 
@@ -324,10 +338,13 @@ export default function ClientsPage() {
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            全局客户与跨节点入站绑定
+            {tx('全局客户与跨节点入站绑定', 'Clients & Cross-Node Bindings')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            客户端仅在主控定义一次，自由勾选任意节点的入站，自动聚合到同一个订阅地址
+            {tx(
+              '客户端仅在主控定义一次，自由勾选任意节点的入站，自动聚合到同一个订阅地址',
+              'Define a client once and bind inbounds from any nodes into a unified subscription URL',
+            )}
           </Typography.Text>
         </div>
         <div className="mcui-filter-bar">
@@ -335,7 +352,7 @@ export default function ClientsPage() {
             allowClear
             autoComplete="off"
             prefix={<SearchOutlined />}
-            placeholder="搜索 Email / SubID / 备注"
+            placeholder={tx('搜索 Email / SubID / 备注', 'Search Email / SubID / remark')}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ width: 210 }}
@@ -345,9 +362,9 @@ export default function ClientsPage() {
             onChange={setStatusFilter}
             style={{ width: 124 }}
             options={[
-              { label: '全部状态', value: 'all' },
-              { label: '已启用', value: 'enabled' },
-              { label: '已停用', value: 'disabled' },
+              { label: tx('全部状态', 'All Status'), value: 'all' },
+              { label: tx('已启用', 'Enabled'), value: 'enabled' },
+              { label: tx('已停用', 'Disabled'), value: 'disabled' },
             ]}
           />
           {(keyword.trim().length > 0 || statusFilter !== 'all') && (
@@ -357,11 +374,11 @@ export default function ClientsPage() {
                 setStatusFilter('all');
               }}
             >
-              重置筛选
+              {tx('重置筛选', 'Reset Filters')}
             </Button>
           )}
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建客户端
+            {tx('新建客户端', 'Add Client')}
           </Button>
         </div>
       </div>
@@ -376,16 +393,16 @@ export default function ClientsPage() {
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
-              title: '状态',
+              title: tx('状态', 'Status'),
               width: 72,
               render: (_, r) => (
                 <Tag color={r.enable ? 'success' : 'default'} style={{ marginInlineEnd: 0 }}>
-                  {r.enable ? '启用' : '停用'}
+                  {r.enable ? tx('启用', 'Enabled') : tx('停用', 'Disabled')}
                 </Tag>
               ),
             },
             {
-              title: '标识 (Email)',
+              title: tx('标识 (Email)', 'Identifier (Email)'),
               dataIndex: 'email',
               width: 180,
               render: (v, r) => (
@@ -406,13 +423,13 @@ export default function ClientsPage() {
               ),
             },
             {
-              title: '已绑定节点入站',
+              title: tx('已绑定节点入站', 'Bound Inbounds'),
               key: 'inbounds',
               width: 240,
               render: (_, r) => {
                 const ids = r.inboundIds ?? [];
                 if (!ids.length) {
-                  return <Typography.Text type="secondary">未绑定入站</Typography.Text>;
+                  return <Typography.Text type="secondary">{tx('未绑定入站', 'No inbounds bound')}</Typography.Text>;
                 }
                 const visible = ids.slice(0, 2);
                 const hidden = ids.slice(2);
@@ -445,7 +462,7 @@ export default function ClientsPage() {
                     ))}
                     {hidden.length > 0 && (
                       <Popover
-                        title={`全部已绑入站 (${ids.length})`}
+                        title={tx(`全部已绑入站 (${ids.length})`, `All Bound Inbounds (${ids.length})`)}
                         content={
                           <div style={{ maxHeight: 240, overflowY: 'auto', maxWidth: 380 }}>
                             <Space orientation="vertical" size={4} style={{ width: '100%' }}>
@@ -458,7 +475,7 @@ export default function ClientsPage() {
                           </div>
                         }
                       >
-                        <Tag style={{ cursor: 'pointer', marginInlineEnd: 0 }}>+{hidden.length} 个</Tag>
+                        <Tag style={{ cursor: 'pointer', marginInlineEnd: 0 }}>+{hidden.length}{tx(' 个', ' more')}</Tag>
                       </Popover>
                     )}
                   </Space>
@@ -466,14 +483,14 @@ export default function ClientsPage() {
               },
             },
             {
-              title: '已用流量 / 配额',
+              title: tx('已用流量 / 配额', 'Traffic / Quota'),
               width: 210,
               render: (_, r) => {
                 const used = r.up + r.down;
                 if (r.totalBytes <= 0) {
                   return (
                     <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
-                      {formatBytes(used)} / 无限制
+                      {formatBytes(used)} / {tx('无限制', 'Unlimited')}
                     </span>
                   );
                 }
@@ -490,11 +507,11 @@ export default function ClientsPage() {
               },
             },
             {
-              title: '到期时间',
+              title: tx('到期时间', 'Expiry'),
               width: 200,
               render: (_, r) => {
                 if (r.expiryTime <= 0) {
-                  return <Typography.Text type="secondary" className="mcui-nowrap">长期有效</Typography.Text>;
+                  return <Typography.Text type="secondary" className="mcui-nowrap">{tx('长期有效', 'Never')}</Typography.Text>;
                 }
                 const now = Date.now();
                 const expired = r.expiryTime <= now;
@@ -504,21 +521,21 @@ export default function ClientsPage() {
                     <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
                       {dayjs(r.expiryTime).format('YYYY-MM-DD HH:mm')}
                     </span>
-                    {expired && <Tag color="error" style={{ marginInlineEnd: 0 }}>已过期</Tag>}
-                    {expiringSoon && <Tag color="warning" style={{ marginInlineEnd: 0 }}>临期</Tag>}
+                    {expired && <Tag color="error" style={{ marginInlineEnd: 0 }}>{tx('已过期', 'Expired')}</Tag>}
+                    {expiringSoon && <Tag color="warning" style={{ marginInlineEnd: 0 }}>{tx('临期', 'Soon')}</Tag>}
                   </Space>
                 );
               },
             },
             {
-              title: '操作',
+              title: tx('操作', 'Actions'),
               width: 220,
               align: 'right',
               render: (_, r) => {
                 const subUrl = subscriptionURL(r.subId);
                 return (
                   <div className="mcui-table-actions">
-                    <Tooltip title="复制聚合订阅链接">
+                    <Tooltip title={tx('复制聚合订阅链接', 'Copy subscription URL')}>
                       <Button
                         size="small"
                         type="text"
@@ -526,33 +543,33 @@ export default function ClientsPage() {
                         onClick={async () => {
                           try {
                             await copyToClipboard(subUrl);
-                            message.success('订阅地址已复制');
+                            message.success(tx('订阅地址已复制', 'Subscription URL copied'));
                           } catch (e) {
-                            message.error(e instanceof Error ? e.message : '复制失败');
+                            message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
                           }
                         }}
                       />
                     </Tooltip>
-                    <Tooltip title="二维码与单节点链接">
+                    <Tooltip title={tx('二维码与单节点链接', 'QR code & per-node links')}>
                       <Button size="small" type="text" icon={<QrcodeOutlined />} onClick={() => openSubModal(r)} />
                     </Tooltip>
-                    <Tooltip title="订阅访问日志">
+                    <Tooltip title={tx('订阅访问日志', 'Subscription access logs')}>
                       <Button size="small" type="text" icon={<HistoryOutlined />} onClick={() => setSubLogsClient(r)} />
                     </Tooltip>
-                    <Popconfirm title="重置后旧订阅链接将立即失效，确认重置 SubID？" onConfirm={() => resetSubIdMutation.mutate(r.id)}>
-                      <Tooltip title="重置 SubID">
+                    <Popconfirm title={tx('重置后旧订阅链接将立即失效，确认重置 SubID？', 'Previous subscription links will break immediately. Reset SubID?')} onConfirm={() => resetSubIdMutation.mutate(r.id)}>
+                      <Tooltip title={tx('重置 SubID', 'Reset SubID')}>
                         <Button size="small" type="text" icon={<KeyOutlined />} />
                       </Tooltip>
                     </Popconfirm>
-                    <Tooltip title="编辑与分配节点">
+                    <Tooltip title={tx('编辑与分配节点', 'Edit & assign inbounds')}>
                       <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(r)} />
                     </Tooltip>
-                    <Popconfirm title="确认清零该客户端已用流量？" onConfirm={() => resetMutation.mutate(r.id)}>
-                      <Tooltip title="重置流量">
+                    <Popconfirm title={tx('确认清零该客户端已用流量？', 'Reset used traffic for this client?')} onConfirm={() => resetMutation.mutate(r.id)}>
+                      <Tooltip title={tx('重置流量', 'Reset traffic')}>
                         <Button size="small" type="text" icon={<RetweetOutlined />} />
                       </Tooltip>
                     </Popconfirm>
-                    <Popconfirm title="确认删除此客户端？" onConfirm={() => deleteMutation.mutate(r.id)}>
+                    <Popconfirm title={tx('确认删除此客户端？', 'Delete this client?')} onConfirm={() => deleteMutation.mutate(r.id)}>
                       <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                     </Popconfirm>
                   </div>
@@ -564,7 +581,7 @@ export default function ClientsPage() {
       </Card>
 
       <Modal
-        title={editing ? `编辑客户端 — ${editing.email}` : '新建客户端'}
+        title={editing ? tx(`编辑客户端 — ${editing.email}`, `Edit Client — ${editing.email}`) : tx('新建客户端', 'Add Client')}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
@@ -573,13 +590,13 @@ export default function ClientsPage() {
       >
         <Form form={form} layout="vertical" autoComplete="off" onFinish={(v) => saveMutation.mutate(v)}>
           <div className="mcui-form-grid-2-switch">
-            <Form.Item name="email" label="客户端标识 (Email / Mieru 用户名)" rules={[{ required: true }]}>
+            <Form.Item name="email" label={tx('客户端标识 (Email / Mieru 用户名)', 'Identifier (Email / Mieru Username)')} rules={[{ required: true }]}>
               <Input placeholder="alice@team" />
             </Form.Item>
-            <Form.Item name="subId" label="订阅 ID (SubID)">
-              <Input className="mono" placeholder="留空时由服务端安全生成" />
+            <Form.Item name="subId" label={tx('订阅 ID (SubID)', 'Subscription ID (SubID)')}>
+              <Input className="mono" placeholder={tx('留空时由服务端安全生成', 'Leave blank to auto-generate')} />
             </Form.Item>
-            <Form.Item name="enable" label="启用" valuePropName="checked">
+            <Form.Item name="enable" label={tx('启用', 'Enabled')} valuePropName="checked">
               <Switch />
             </Form.Item>
           </div>
@@ -588,7 +605,7 @@ export default function ClientsPage() {
             name="inboundIds"
             label={
               <Space size={10} wrap>
-                <span>绑定节点入站 (支持跨节点及多内核多选)</span>
+                <span>{tx('绑定节点入站 (支持跨节点及多内核多选)', 'Bind Node Inbounds (multi-node & multi-core)')}</span>
                 {inbounds.length > 0 && (
                   <Space size={4}>
                     <Button
@@ -597,7 +614,7 @@ export default function ClientsPage() {
                       style={{ padding: 0, height: 'auto' }}
                       onClick={() => form.setFieldValue('inboundIds', inbounds.map((i) => i.id))}
                     >
-                      全选 ({inbounds.length})
+                      {tx(`全选 (${inbounds.length})`, `Select All (${inbounds.length})`)}
                     </Button>
                     <Typography.Text type="secondary">/</Typography.Text>
                     <Button
@@ -606,20 +623,20 @@ export default function ClientsPage() {
                       style={{ padding: 0, height: 'auto' }}
                       onClick={() => form.setFieldValue('inboundIds', [])}
                     >
-                      清空
+                      {tx('清空', 'Clear')}
                     </Button>
                   </Space>
                 )}
               </Space>
             }
-            extra="保存后自动下发至所选入站；同节点 Mieru 入站共享用户凭证"
+            extra={tx('保存后自动下发至所选入站；同节点 Mieru 入站共享用户凭证', 'Synced to selected inbounds on save; Mieru inbounds on the same node share user credentials')}
           >
             <Select
               mode="multiple"
               allowClear
               showSearch
               optionFilterProp="label"
-              placeholder="搜索或选择要开通的节点入站..."
+              placeholder={tx('搜索或选择要开通的节点入站...', 'Search or select node inbounds...')}
               options={inboundGroupedOptions}
               maxTagCount="responsive"
               optionRender={(option) => {
@@ -643,14 +660,14 @@ export default function ClientsPage() {
           </Form.Item>
 
           <div className="mcui-form-grid-2-1">
-            <Form.Item name="uuid" label="UUID (VLESS / VMess 等)">
-              <Input className="mono" placeholder="留空时由 Master 安全生成" />
+            <Form.Item name="uuid" label={tx('UUID (VLESS / VMess 等)', 'UUID (VLESS / VMess, etc.)')}>
+              <Input className="mono" placeholder={tx('留空时由 Master 安全生成', 'Leave blank to auto-generate')} />
             </Form.Item>
             <Form.Item name="flow" label={tx('默认流控 (VLESS Flow)', 'Default VLESS Flow')}>
               <Select
                 allowClear
                 options={[
-                  { label: 'xtls-rprx-vision (Reality 推荐)', value: 'xtls-rprx-vision' },
+                  { label: tx('xtls-rprx-vision (Reality 推荐)', 'xtls-rprx-vision (Recommended for Reality)'), value: 'xtls-rprx-vision' },
                   { label: 'xtls-rprx-vision-udp443', value: 'xtls-rprx-vision-udp443' },
                   { label: tx('无 (WS / gRPC / 其他传输)', 'None (WS / gRPC / etc.)'), value: '' },
                 ]}
@@ -714,48 +731,48 @@ export default function ClientsPage() {
             );
           })()}
 
-          <Form.Item name="password" label="连接密码 (Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / Mieru)">
-            <Input className="mono" placeholder="新建时留空可由服务端安全生成" />
+          <Form.Item name="password" label={tx('连接密码 (Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / Mieru)', 'Password (Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / Mieru)')}>
+            <Input className="mono" placeholder={tx('新建时留空可由服务端安全生成', 'Leave blank on create to auto-generate')} />
           </Form.Item>
 
           <div className="mcui-form-grid-2">
-            <Form.Item name="totalGB" label="总流量配额 (GB, 0 为不限)">
+            <Form.Item name="totalGB" label={tx('总流量配额 (GB, 0 为不限)', 'Traffic Quota (GB, 0 = unlimited)')}>
               <InputNumber min={0} step={10} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="expiryDate" label="到期时间 (留空长期有效)">
+            <Form.Item name="expiryDate" label={tx('到期时间 (留空长期有效)', 'Expiry Time (blank = never)')}>
               <DatePicker showTime style={{ width: '100%' }} />
             </Form.Item>
           </div>
 
           <div className="mcui-form-grid-2">
-            <Form.Item name="trafficReset" label="流量自动重置周期 (UTC)">
+            <Form.Item name="trafficReset" label={tx('流量自动重置周期 (UTC)', 'Auto Traffic Reset (UTC)')}>
               <Select
                 options={[
-                  { label: '不自动重置', value: 'never' },
-                  { label: '每日 00:00', value: 'daily' },
-                  { label: '每周重置', value: 'weekly' },
-                  { label: '每月重置', value: 'monthly' },
+                  { label: tx('不自动重置', 'Never'), value: 'never' },
+                  { label: tx('每日 00:00', 'Daily 00:00'), value: 'daily' },
+                  { label: tx('每周重置', 'Weekly'), value: 'weekly' },
+                  { label: tx('每月重置', 'Monthly'), value: 'monthly' },
                 ]}
               />
             </Form.Item>
             {(watchedTrafficReset === 'monthly' || watchedTrafficReset === 'weekly') && (
               <Form.Item
                 name="trafficResetDay"
-                label={watchedTrafficReset === 'weekly' ? '重置星期 (1=周一 ~ 7=周日)' : '每月重置日 (1 ~ 31)'}
+                label={watchedTrafficReset === 'weekly' ? tx('重置星期 (1=周一 ~ 7=周日)', 'Reset Weekday (1=Mon ~ 7=Sun)') : tx('每月重置日 (1 ~ 31)', 'Reset Day of Month (1 ~ 31)')}
               >
                 <InputNumber min={1} max={watchedTrafficReset === 'weekly' ? 7 : 31} style={{ width: '100%' }} />
               </Form.Item>
             )}
           </div>
 
-          <Form.Item name="comment" label="备注">
-            <Input placeholder="选填备注" />
+          <Form.Item name="comment" label={tx('备注', 'Remark')}>
+            <Input placeholder={tx('选填备注', 'Optional remark')} />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title={subModal ? `订阅与节点链接 — ${subModal.client.email}` : '订阅详情'}
+        title={subModal ? tx(`订阅与节点链接 — ${subModal.client.email}`, `Subscription & Links — ${subModal.client.email}`) : tx('订阅详情', 'Subscription Details')}
         open={!!subModal}
         onCancel={() => {
           setSubModal(null);
@@ -766,13 +783,13 @@ export default function ClientsPage() {
       >
         {subModal && (
           <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-            <Space><Switch checked={appendNodeSuffix} onChange={setAppendNodeSuffix} />重名入站添加节点名后缀</Space>
+            <Space><Switch checked={appendNodeSuffix} onChange={setAppendNodeSuffix} />{tx('重名入站添加节点名后缀', 'Append node name suffix for duplicate remarks')}</Space>
             <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ padding: 10, background: '#fff', borderRadius: 10, border: '1px solid var(--mcui-border)' }}>
                 <QRCodeSVG value={`${subscriptionURL(subModal.client.subId)}${appendNodeSuffix ? '?node_suffix=1' : ''}`} size={136} />
               </div>
               <div style={{ flex: 1, minWidth: 240 }}>
-                <Typography.Text strong>聚合订阅地址 (自适应全部已绑节点):</Typography.Text>
+                <Typography.Text strong>{tx('聚合订阅地址 (自适应全部已绑节点):', 'Unified Subscription URL (all bound nodes):')}</Typography.Text>
                 <div className="code-box mono" style={{ marginTop: 6, marginBottom: 8 }}>
                   {subscriptionURL(subModal.client.subId)}{appendNodeSuffix ? '?node_suffix=1' : ''}
                 </div>
@@ -784,13 +801,13 @@ export default function ClientsPage() {
                     onClick={async () => {
                       try {
                         await copyToClipboard(`${subscriptionURL(subModal.client.subId)}${appendNodeSuffix ? '?node_suffix=1' : ''}`);
-                        message.success('订阅链接已复制');
+                        message.success(tx('订阅链接已复制', 'Subscription URL copied'));
                       } catch (e) {
-                        message.error(e instanceof Error ? e.message : '复制失败');
+                        message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
                       }
                     }}
                   >
-                    复制通用订阅
+                    {tx('复制通用订阅', 'Copy Universal Sub')}
                   </Button>
                   <Button
                     size="small"
@@ -798,13 +815,13 @@ export default function ClientsPage() {
                     onClick={async () => {
                       try {
                         await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=clash${appendNodeSuffix ? '&node_suffix=1' : ''}`);
-                        message.success('Clash (Mihomo) 订阅地址已复制');
+                        message.success(tx('Clash (Mihomo) 订阅地址已复制', 'Clash (Mihomo) subscription URL copied'));
                       } catch (e) {
-                        message.error(e instanceof Error ? e.message : '复制失败');
+                        message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
                       }
                     }}
                   >
-                    Clash 订阅
+                    {tx('Clash 订阅', 'Clash Sub')}
                   </Button>
                   <Button
                     size="small"
@@ -812,30 +829,33 @@ export default function ClientsPage() {
                     onClick={async () => {
                       try {
                         await copyToClipboard(`${subscriptionURL(subModal.client.subId)}?format=singbox${appendNodeSuffix ? '&node_suffix=1' : ''}`);
-                        message.success('sing-box 订阅地址已复制');
+                        message.success(tx('sing-box 订阅地址已复制', 'sing-box subscription URL copied'));
                       } catch (e) {
-                        message.error(e instanceof Error ? e.message : '复制失败');
+                        message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
                       }
                     }}
                   >
-                    sing-box 订阅
+                    {tx('sing-box 订阅', 'sing-box Sub')}
                   </Button>
                 </Space>
               </div>
             </div>
 
             <div>
-              <Typography.Text strong>单节点直连分享链接 ({subLinkItems.length}):</Typography.Text>
+              <Typography.Text strong>{tx(`单节点直连分享链接 (${subLinkItems.length}):`, `Direct Node Share Links (${subLinkItems.length}):`)}</Typography.Text>
               {subLinkItems.length === 0 ? (
                 <div style={{ marginTop: 8 }}>
                   <Typography.Text type="secondary">
-                    当前无可用链接（请确认已绑定启用的入站，且对应节点已有公网 IP 或连接域名）
+                    {tx(
+                      '当前无可用链接（请确认已绑定启用的入站，且对应节点已有公网 IP 或连接域名）',
+                      'No links available (ensure enabled inbounds are bound and nodes have a public IP or host)',
+                    )}
                   </Typography.Text>
                 </div>
               ) : (
                 <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 8 }}>
                   {subLinkItems.map((item, idx) => {
-                    const nodeLabel = item.nodeName || (item.nodeId ? `节点 #${item.nodeId}` : `节点 #${idx + 1}`);
+                    const nodeLabel = item.nodeName || (item.nodeId ? tx(`节点 #${item.nodeId}`, `Node #${item.nodeId}`) : tx(`节点 #${idx + 1}`, `Node #${idx + 1}`));
                     const inboundLabel =
                       item.inboundRemark || `${formatProtocolLabel(item.protocol)}${item.port ? ` :${item.port}` : ''}`;
                     const coreType = item.coreType || inboundMap.get(item.inboundId)?.coreType;
@@ -898,9 +918,9 @@ export default function ClientsPage() {
                               title={
                                 hasClash
                                   ? format === 'clash'
-                                    ? '切回标准分享链接'
-                                    : '切换为 Clash (Mihomo) 节点配置'
-                                  : '当前协议或传输方式暂不支持 Clash 配置'
+                                    ? tx('切回标准分享链接', 'Switch to standard share link')
+                                    : tx('切换为 Clash (Mihomo) 节点配置', 'Switch to Clash (Mihomo) proxy config')
+                                  : tx('当前协议或传输方式暂不支持 Clash 配置', 'Clash config is not supported for this protocol or transport')
                               }
                             >
                               <Button
@@ -914,7 +934,7 @@ export default function ClientsPage() {
                                   }))
                                 }
                               >
-                                {format === 'clash' ? '分享链接' : 'Clash 配置'}
+                                {format === 'clash' ? tx('分享链接', 'Share Link') : tx('Clash 配置', 'Clash Config')}
                               </Button>
                             </Tooltip>
                           </span>
@@ -958,7 +978,7 @@ export default function ClientsPage() {
                               {item.link}
                             </span>
                           )}
-                          <Tooltip title={format === 'clash' ? '复制 Clash 配置' : '复制节点链接'}>
+                          <Tooltip title={format === 'clash' ? tx('复制 Clash 配置', 'Copy Clash config') : tx('复制节点链接', 'Copy node link')}>
                             <Button
                               size="small"
                               type="link"
@@ -967,9 +987,9 @@ export default function ClientsPage() {
                               onClick={async () => {
                                 try {
                                   await copyToClipboard(displayValue);
-                                  message.success(format === 'clash' ? 'Clash 配置已复制' : '节点链接已复制');
+                                  message.success(format === 'clash' ? tx('Clash 配置已复制', 'Clash config copied') : tx('节点链接已复制', 'Node link copied'));
                                 } catch (e) {
-                                  message.error(e instanceof Error ? e.message : '复制失败');
+                                  message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
                                 }
                               }}
                             />
@@ -986,7 +1006,7 @@ export default function ClientsPage() {
       </Modal>
 
       <Modal
-        title={subLogsClient ? `订阅访问日志 — ${subLogsClient.email}` : '订阅访问日志'}
+        title={subLogsClient ? tx(`订阅访问日志 — ${subLogsClient.email}`, `Subscription Access Logs — ${subLogsClient.email}`) : tx('订阅访问日志', 'Subscription Access Logs')}
         open={!!subLogsClient}
         onCancel={() => setSubLogsClient(null)}
         footer={null}
@@ -998,28 +1018,28 @@ export default function ClientsPage() {
           loading={loadingSubLogs}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           dataSource={clientSubLogs}
-          locale={{ emptyText: '暂无订阅访问记录' }}
+          locale={{ emptyText: tx('暂无订阅访问记录', 'No subscription access logs') }}
           columns={[
             {
-              title: '时间',
+              title: tx('时间', 'Time'),
               dataIndex: 'createdAt',
               width: 155,
               render: (v: number) => <span className="mono">{dayjs(v).format('YYYY-MM-DD HH:mm:ss')}</span>,
             },
             {
-              title: '来源 IP',
+              title: tx('来源 IP', 'Source IP'),
               dataIndex: 'ip',
               width: 130,
               render: (v: string) => <span className="mono">{v}</span>,
             },
             {
-              title: '格式',
+              title: tx('格式', 'Format'),
               dataIndex: 'format',
               width: 90,
               render: (v: string) => <Tag>{v || 'base64'}</Tag>,
             },
             {
-              title: '状态',
+              title: tx('状态', 'Status'),
               dataIndex: 'statusCode',
               width: 80,
               render: (v: number) => <Tag color={v === 200 ? 'success' : v === 429 ? 'warning' : 'error'}>{v}</Tag>,

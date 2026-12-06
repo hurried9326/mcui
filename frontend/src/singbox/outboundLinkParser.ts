@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import type { SingboxOutbound } from './types';
 
 function decodeBase64Flexible(input: string): string {
@@ -110,10 +111,10 @@ export function parseShareLinkToSingboxOutbound(
   preferredTag?: string,
 ): SingboxOutbound {
   const trimmed = link.trim();
-  if (!trimmed) throw new Error('链接不能为空');
+  if (!trimmed) throw new Error(tr('链接不能为空', 'Link cannot be empty'));
 
   const schemeMatch = /^([a-zA-Z0-9+.-]+):\/\//.exec(trimmed);
-  if (!schemeMatch) throw new Error('无法识别的分享链接格式');
+  if (!schemeMatch) throw new Error(tr('无法识别的分享链接格式', 'Unrecognized share link format'));
   const scheme = schemeMatch[1].toLowerCase();
 
   if (scheme === 'vmess') {
@@ -122,7 +123,7 @@ export function parseShareLinkToSingboxOutbound(
     const server = String(json.add || '').trim();
     const port = Number(json.port || 443);
     const uuid = String(json.id || '').trim();
-    if (!server || !uuid) throw new Error('VMess 链接缺少服务器或 UUID');
+    if (!server || !uuid) throw new Error(tr('VMess 链接缺少服务器或 UUID', 'VMess link is missing server or UUID'));
     const tag = sanitizeTag(preferredTag || String(json.ps || ''), `vmess-${server}`);
     const net = String(json.net || 'tcp').toLowerCase();
     const tlsEnabled = String(json.tls || '').toLowerCase() === 'tls';
@@ -167,7 +168,7 @@ export function parseShareLinkToSingboxOutbound(
 
   if (scheme === 'vless') {
     const uuid = decodeURIComponentSafe(u.username);
-    if (!server || !uuid) throw new Error('VLESS 链接缺少服务器或 UUID');
+    if (!server || !uuid) throw new Error(tr('VLESS 链接缺少服务器或 UUID', 'VLESS link is missing server or UUID'));
     const sec = u.searchParams.get('security') || 'none';
     const net = u.searchParams.get('type') || 'tcp';
     const flow = u.searchParams.get('flow') || '';
@@ -188,7 +189,7 @@ export function parseShareLinkToSingboxOutbound(
 
   if (scheme === 'trojan') {
     const password = decodeURIComponentSafe(u.username);
-    if (!server || !password) throw new Error('Trojan 链接缺少服务器或密码');
+    if (!server || !password) throw new Error(tr('Trojan 链接缺少服务器或密码', 'Trojan link is missing server or password'));
     const sec = u.searchParams.get('security') || 'tls';
     const net = u.searchParams.get('type') || 'tcp';
     const ob: SingboxOutbound = {
@@ -219,7 +220,7 @@ export function parseShareLinkToSingboxOutbound(
         password = decoded.slice(idx + 1);
       }
     }
-    if (!server || !method) throw new Error('Shadowsocks 链接解析失败');
+    if (!server || !method) throw new Error(tr('Shadowsocks 链接解析失败', 'Failed to parse Shadowsocks link'));
     return {
       type: 'shadowsocks',
       tag,
@@ -232,7 +233,7 @@ export function parseShareLinkToSingboxOutbound(
 
   if (scheme === 'hysteria2' || scheme === 'hy2') {
     const password = decodeURIComponentSafe(u.username);
-    if (!server) throw new Error('Hysteria2 链接缺少服务器');
+    if (!server) throw new Error(tr('Hysteria2 链接缺少服务器', 'Hysteria2 link is missing server'));
     const ob: SingboxOutbound = {
       type: 'hysteria2',
       tag,
@@ -256,7 +257,7 @@ export function parseShareLinkToSingboxOutbound(
   if (scheme === 'tuic') {
     const uuid = decodeURIComponentSafe(u.username);
     const password = decodeURIComponentSafe(u.password);
-    if (!server || !uuid) throw new Error('TUIC 链接缺少服务器或 UUID');
+    if (!server || !uuid) throw new Error(tr('TUIC 链接缺少服务器或 UUID', 'TUIC link is missing server or UUID'));
     return {
       type: 'tuic',
       tag,
@@ -301,7 +302,7 @@ export function parseShareLinkToSingboxOutbound(
     };
   }
 
-  throw new Error(`暂不支持该协议链接: ${scheme}://`);
+  throw new Error(tr(`暂不支持该协议链接: ${scheme}://`, `Unsupported protocol link: ${scheme}://`));
 }
 
 export function parseBatchSingboxLinks(rawText: string): {
@@ -309,7 +310,7 @@ export function parseBatchSingboxLinks(rawText: string): {
   errors: string[];
 } {
   let content = rawText.trim();
-  if (!content) return { outbounds: [], errors: ['请输入分享链接或订阅内容'] };
+  if (!content) return { outbounds: [], errors: [tr('请输入分享链接或订阅内容', 'Please enter share links or subscription content')] };
 
   if (!content.includes('://')) {
     try {
@@ -331,7 +332,12 @@ export function parseBatchSingboxLinks(rawText: string): {
     try {
       outbounds.push(parseShareLinkToSingboxOutbound(line));
     } catch (err) {
-      errors.push(`第 ${idx + 1} 行: ${err instanceof Error ? err.message : '解析失败'}`);
+      errors.push(
+        tr(
+          `第 ${idx + 1} 行: ${err instanceof Error ? err.message : '解析失败'}`,
+          `Line ${idx + 1}: ${err instanceof Error ? err.message : 'Parse failed'}`,
+        ),
+      );
     }
   });
 

@@ -1,19 +1,24 @@
 import type { XrayRoutingRule } from '../api';
+import { tr, type TxFn } from '../i18n';
 
-export const OUTBOUND_PROTOCOL_OPTIONS = [
-  { value: 'vless', label: 'VLESS (链式出站)' },
-  { value: 'vmess', label: 'VMess (链式出站)' },
-  { value: 'trojan', label: 'Trojan (链式出站)' },
-  { value: 'shadowsocks', label: 'Shadowsocks (链式出站)' },
-  { value: 'hysteria', label: 'Hysteria2 (链式出站)' },
-  { value: 'socks', label: 'SOCKS5' },
-  { value: 'http', label: 'HTTP' },
-  { value: 'wireguard', label: 'WireGuard / WARP' },
-  { value: 'freedom', label: 'Freedom (直连)' },
-  { value: 'blackhole', label: 'Blackhole (拦截)' },
-  { value: 'dns', label: 'DNS' },
-  { value: 'loopback', label: 'Loopback' },
-];
+export function getOutboundProtocolOptions(tx: TxFn = tr) {
+  return [
+    { value: 'vless', label: tx('VLESS (链式出站)', 'VLESS (Chained Outbound)') },
+    { value: 'vmess', label: tx('VMess (链式出站)', 'VMess (Chained Outbound)') },
+    { value: 'trojan', label: tx('Trojan (链式出站)', 'Trojan (Chained Outbound)') },
+    { value: 'shadowsocks', label: tx('Shadowsocks (链式出站)', 'Shadowsocks (Chained Outbound)') },
+    { value: 'hysteria', label: tx('Hysteria2 (链式出站)', 'Hysteria2 (Chained Outbound)') },
+    { value: 'socks', label: 'SOCKS5' },
+    { value: 'http', label: 'HTTP' },
+    { value: 'wireguard', label: 'WireGuard / WARP' },
+    { value: 'freedom', label: tx('Freedom (直连)', 'Freedom (Direct)') },
+    { value: 'blackhole', label: tx('Blackhole (拦截)', 'Blackhole (Block)') },
+    { value: 'dns', label: 'DNS' },
+    { value: 'loopback', label: 'Loopback' },
+  ];
+}
+
+export const OUTBOUND_PROTOCOL_OPTIONS = getOutboundProtocolOptions();
 
 export const STRUCTURED_OUTBOUND_PROTOCOLS = new Set<string>(
   OUTBOUND_PROTOCOL_OPTIONS.map((o) => o.value),
@@ -69,34 +74,46 @@ export const SS_METHODS = [
   'chacha20-ietf-poly1305',
 ];
 
-export const IPS_OPTIONS = [
-  { label: '私有 / 局域网 IP (geoip:private)', value: 'geoip:private' },
-  { label: '🇨🇳 中国大陆 IP (geoip:cn)', value: 'geoip:cn' },
-  { label: '🇺🇸 美国 IP (geoip:us)', value: 'geoip:us' },
-  { label: '🇯🇵 日本 IP (geoip:jp)', value: 'geoip:jp' },
-  { label: '🇷🇺 俄罗斯 IP (geoip:ru)', value: 'geoip:ru' },
-  { label: '🇮🇷 伊朗 IP (geoip:ir)', value: 'geoip:ir' },
-  { label: 'Cloudflare IP (geoip:cloudflare)', value: 'geoip:cloudflare' },
-  { label: 'Telegram IP (geoip:telegram)', value: 'geoip:telegram' },
-];
+export function getIpsOptions(tx: TxFn = tr) {
+  return [
+    { label: tx('私有 / 局域网 IP (geoip:private)', 'Private / LAN IP (geoip:private)'), value: 'geoip:private' },
+    { label: tx('🇨🇳 中国大陆 IP (geoip:cn)', '🇨🇳 China Mainland IP (geoip:cn)'), value: 'geoip:cn' },
+    { label: tx('🇺🇸 美国 IP (geoip:us)', '🇺🇸 US IP (geoip:us)'), value: 'geoip:us' },
+    { label: tx('🇯🇵 日本 IP (geoip:jp)', '🇯🇵 Japan IP (geoip:jp)'), value: 'geoip:jp' },
+    { label: tx('🇷🇺 俄罗斯 IP (geoip:ru)', '🇷🇺 Russia IP (geoip:ru)'), value: 'geoip:ru' },
+    { label: tx('🇮🇷 伊朗 IP (geoip:ir)', '🇮🇷 Iran IP (geoip:ir)'), value: 'geoip:ir' },
+    { label: 'Cloudflare IP (geoip:cloudflare)', value: 'geoip:cloudflare' },
+    { label: 'Telegram IP (geoip:telegram)', value: 'geoip:telegram' },
+  ];
+}
 
-export const DOMAINS_OPTIONS = [
-  { label: '🇨🇳 中国大陆域名 (geosite:cn)', value: 'geosite:cn' },
-  { label: '.cn 后缀 (regexp:.*\\.cn$)', value: 'regexp:.*\\.cn$' },
-  { label: '私有域名 (geosite:private)', value: 'geosite:private' },
-  { label: 'Apple (geosite:apple)', value: 'geosite:apple' },
-  { label: 'Google (geosite:google)', value: 'geosite:google' },
-  { label: 'GitHub (geosite:github)', value: 'geosite:github' },
-];
+export const IPS_OPTIONS = getIpsOptions();
 
-export const BLOCK_DOMAINS_OPTIONS = [
-  { label: '广告拦截全部 (geosite:category-ads-all)', value: 'geosite:category-ads-all' },
-  { label: '成人内容 +18 (geosite:category-porn)', value: 'geosite:category-porn' },
-  { label: '🇨🇳 中国大陆域名 (geosite:cn)', value: 'geosite:cn' },
-  { label: '.cn 后缀 (regexp:.*\\.cn$)', value: 'regexp:.*\\.cn$' },
-  { label: '恶意域名 (geosite:malware)', value: 'geosite:malware' },
-  { label: '钓鱼域名 (geosite:phishing)', value: 'geosite:phishing' },
-];
+export function getDomainsOptions(tx: TxFn = tr) {
+  return [
+    { label: tx('🇨🇳 中国大陆域名 (geosite:cn)', '🇨🇳 China Mainland Domains (geosite:cn)'), value: 'geosite:cn' },
+    { label: tx('.cn 后缀 (regexp:.*\\.cn$)', '.cn TLD (regexp:.*\\.cn$)'), value: 'regexp:.*\\.cn$' },
+    { label: tx('私有域名 (geosite:private)', 'Private Domains (geosite:private)'), value: 'geosite:private' },
+    { label: 'Apple (geosite:apple)', value: 'geosite:apple' },
+    { label: 'Google (geosite:google)', value: 'geosite:google' },
+    { label: 'GitHub (geosite:github)', value: 'geosite:github' },
+  ];
+}
+
+export const DOMAINS_OPTIONS = getDomainsOptions();
+
+export function getBlockDomainsOptions(tx: TxFn = tr) {
+  return [
+    { label: tx('广告拦截全部 (geosite:category-ads-all)', 'All Ads (geosite:category-ads-all)'), value: 'geosite:category-ads-all' },
+    { label: tx('成人内容 +18 (geosite:category-porn)', 'Adult Content +18 (geosite:category-porn)'), value: 'geosite:category-porn' },
+    { label: tx('🇨🇳 中国大陆域名 (geosite:cn)', '🇨🇳 China Mainland Domains (geosite:cn)'), value: 'geosite:cn' },
+    { label: tx('.cn 后缀 (regexp:.*\\.cn$)', '.cn TLD (regexp:.*\\.cn$)'), value: 'regexp:.*\\.cn$' },
+    { label: tx('恶意域名 (geosite:malware)', 'Malware Domains (geosite:malware)'), value: 'geosite:malware' },
+    { label: tx('钓鱼域名 (geosite:phishing)', 'Phishing Domains (geosite:phishing)'), value: 'geosite:phishing' },
+  ];
+}
+
+export const BLOCK_DOMAINS_OPTIONS = getBlockDomainsOptions();
 
 export const SERVICES_OPTIONS = [
   { label: 'OpenAI / ChatGPT (geosite:openai)', value: 'geosite:openai' },
@@ -162,40 +179,44 @@ export interface RoutingRulePreset {
   rule: XrayRoutingRule;
 }
 
-export const ROUTING_RULE_PRESETS: RoutingRulePreset[] = [
-  {
-    key: 'block-private',
-    label: '屏蔽私有 / 局域网 IP (geoip:private)',
-    rule: { type: 'field', enabled: true, comment: '屏蔽私有IP', ip: ['geoip:private'], outboundTag: 'blocked' },
-  },
-  {
-    key: 'block-ads',
-    label: '屏蔽广告域名 (geosite:category-ads-all)',
-    rule: { type: 'field', enabled: true, comment: '屏蔽广告', domain: ['geosite:category-ads-all'], outboundTag: 'blocked' },
-  },
-  {
-    key: 'block-bt',
-    label: '屏蔽 BT / PT 协议 (bittorrent)',
-    rule: { type: 'field', enabled: true, comment: '屏蔽BT', protocol: ['bittorrent'], outboundTag: 'blocked' },
-  },
-  {
-    key: 'block-smtp',
-    label: '屏蔽邮件端口 (25,465,587)',
-    rule: { type: 'field', enabled: true, comment: '屏蔽SMTP', port: '25,465,587', outboundTag: 'blocked' },
-  },
-  {
-    key: 'block-quic',
-    label: '屏蔽 QUIC (UDP 443)',
-    rule: { type: 'field', enabled: true, comment: '屏蔽QUIC', network: 'udp', port: '443', outboundTag: 'blocked' },
-  },
-  {
-    key: 'route-openai',
-    label: 'OpenAI / ChatGPT 分流模板',
-    rule: { type: 'field', enabled: true, comment: 'OpenAI分流', domain: ['geosite:openai'], outboundTag: 'direct' },
-  },
-  {
-    key: 'route-cn',
-    label: '国内域名与 IP 直连模板',
-    rule: { type: 'field', enabled: true, comment: '国内直连', domain: ['geosite:cn'], ip: ['geoip:cn'], outboundTag: 'direct' },
-  },
-];
+export function getRoutingRulePresets(tx: TxFn = tr): RoutingRulePreset[] {
+  return [
+    {
+      key: 'block-private',
+      label: tx('屏蔽私有 / 局域网 IP (geoip:private)', 'Block Private / LAN IP (geoip:private)'),
+      rule: { type: 'field', enabled: true, comment: tx('屏蔽私有IP', 'Block Private IP'), ip: ['geoip:private'], outboundTag: 'blocked' },
+    },
+    {
+      key: 'block-ads',
+      label: tx('屏蔽广告域名 (geosite:category-ads-all)', 'Block Ad Domains (geosite:category-ads-all)'),
+      rule: { type: 'field', enabled: true, comment: tx('屏蔽广告', 'Block Ads'), domain: ['geosite:category-ads-all'], outboundTag: 'blocked' },
+    },
+    {
+      key: 'block-bt',
+      label: tx('屏蔽 BT / PT 协议 (bittorrent)', 'Block BT / PT Protocol (bittorrent)'),
+      rule: { type: 'field', enabled: true, comment: tx('屏蔽BT', 'Block BT'), protocol: ['bittorrent'], outboundTag: 'blocked' },
+    },
+    {
+      key: 'block-smtp',
+      label: tx('屏蔽邮件端口 (25,465,587)', 'Block Mail Ports (25,465,587)'),
+      rule: { type: 'field', enabled: true, comment: tx('屏蔽SMTP', 'Block SMTP'), port: '25,465,587', outboundTag: 'blocked' },
+    },
+    {
+      key: 'block-quic',
+      label: tx('屏蔽 QUIC (UDP 443)', 'Block QUIC (UDP 443)'),
+      rule: { type: 'field', enabled: true, comment: tx('屏蔽QUIC', 'Block QUIC'), network: 'udp', port: '443', outboundTag: 'blocked' },
+    },
+    {
+      key: 'route-openai',
+      label: tx('OpenAI / ChatGPT 分流模板', 'OpenAI / ChatGPT Routing Preset'),
+      rule: { type: 'field', enabled: true, comment: tx('OpenAI分流', 'Route OpenAI'), domain: ['geosite:openai'], outboundTag: 'direct' },
+    },
+    {
+      key: 'route-cn',
+      label: tx('国内域名与 IP 直连模板', 'China Mainland Domains & IPs Direct Preset'),
+      rule: { type: 'field', enabled: true, comment: tx('国内直连', 'China Direct'), domain: ['geosite:cn'], ip: ['geoip:cn'], outboundTag: 'direct' },
+    },
+  ];
+}
+
+export const ROUTING_RULE_PRESETS: RoutingRulePreset[] = getRoutingRulePresets();

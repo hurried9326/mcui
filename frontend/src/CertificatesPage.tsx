@@ -18,7 +18,7 @@ import {
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined, SendOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type ManagedCertificate, type NodeItem } from './api';
-import { useI18n } from './i18n';
+import { useI18n, type TxFn } from './i18n';
 
 interface CreateValues {
   domains: string;
@@ -29,20 +29,21 @@ interface CreateValues {
   nodeIds: number[];
 }
 
-function formatDate(epochMs: number): string {
-  return epochMs ? new Date(epochMs).toLocaleString() : '尚未签发';
+function formatDate(epochMs: number, tx: TxFn): string {
+  return epochMs ? new Date(epochMs).toLocaleString() : tx('尚未签发', 'Not issued');
 }
 
-function renderCertStatus(status: string): { label: string; color: string } {
+function renderCertStatus(status: string, tx: TxFn): { label: string; color: string } {
   switch (status) {
     case 'active':
-      return { label: '有效', color: 'success' };
+      return { label: tx('有效', 'Active'), color: 'success' };
     case 'error':
-      return { label: '异常', color: 'error' };
+      return { label: tx('异常', 'Error'), color: 'error' };
+    case 'issuing':
     case 'pending':
-      return { label: '签发中', color: 'processing' };
+      return { label: tx('签发中', 'Issuing'), color: 'processing' };
     default:
-      return { label: status || '未知', color: 'default' };
+      return { label: status || tx('未知', 'Unknown'), color: 'default' };
   }
 }
 
@@ -65,24 +66,29 @@ export default function CertificatesPage() {
     queryFn: () => apiRequest<NodeItem[]>('/api/nodes'),
   });
   const nodeOptions = useMemo(
-    () => nodes.map((node) => ({ value: node.id, label: `${node.name}${node.online ? ' · 在线' : ' · 离线'}` })),
-    [nodes],
+    () =>
+      nodes.map((node) => ({
+        value: node.id,
+        label: `${node.name}${node.online ? tx(' · 在线', ' · Online') : tx(' · 离线', ' · Offline')}`,
+      })),
+    [nodes, tx],
   );
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['certificates'] });
   const createMutation = useMutation({
-    mutationFn: (values: CreateValues) => apiRequest<ManagedCertificate>('/api/certificates', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...values,
-        domains: values.domains.split(/[\s,;]+/).map((domain) => domain.trim()).filter(Boolean),
+    mutationFn: (values: CreateValues) =>
+      apiRequest<ManagedCertificate>('/api/certificates', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...values,
+          domains: values.domains.split(/[\s,;]+/).map((domain) => domain.trim()).filter(Boolean),
+        }),
       }),
-    }),
     onSuccess: () => {
       setCreateOpen(false);
       form.resetFields();
       refresh();
-      message.success('证书已签发并完成节点下发');
+      message.success(tx('证书已签发并完成节点下发', 'Certificate issued and deployed'));
     },
     onError: (error: Error) => {
       refresh();
@@ -91,25 +97,43 @@ export default function CertificatesPage() {
   });
   const renewMutation = useMutation({
     mutationFn: (id: string) => apiRequest<ManagedCertificate>(`/api/certificates/${id}/renew`, { method: 'POST', body: '{}' }),
-    onSuccess: () => { refresh(); message.success('证书续期并下发完成'); },
-    onError: (error: Error) => { refresh(); message.error(error.message); },
+    onSuccess: () => {
+      refresh();
+      message.success(tx('证书续期并下发完成', 'Certificate renewed and deployed'));
+    },
+    onError: (error: Error) => {
+      refresh();
+      message.error(error.message);
+    },
   });
   const deployMutation = useMutation({
-    mutationFn: () => apiRequest<ManagedCertificate>(`/api/certificates/${deploying?.id}/deploy`, {
-      method: 'POST', body: JSON.stringify({ nodeIds: deployNodeIds }),
-    }),
-    onSuccess: () => { setDeploying(null); refresh(); message.success('证书已下发'); },
-    onError: (error: Error) => { refresh(); message.error(error.message); },
+    mutationFn: () =>
+      apiRequest<ManagedCertificate>(`/api/certificates/${deploying?.id}/deploy`, {
+        method: 'POST',
+        body: JSON.stringify({ nodeIds: deployNodeIds }),
+      }),
+    onSuccess: () => {
+      setDeploying(null);
+      refresh();
+      message.success(tx('证书已下发', 'Certificate deployed'));
+    },
+    onError: (error: Error) => {
+      refresh();
+      message.error(error.message);
+    },
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => apiRequest<boolean>(`/api/certificates/${id}`, { method: 'DELETE' }),
-    onSuccess: () => { refresh(); message.success('证书记录已删除'); },
+    onSuccess: () => {
+      refresh();
+      message.success(tx('证书记录已删除', 'Certificate deleted'));
+    },
     onError: (error: Error) => message.error(error.message),
   });
 
   const columns = [
     {
-      title: '域名',
+      title: tx('域名 / IP', 'Domains / IPs'),
       dataIndex: 'domains',
       key: 'domains',
       width: 220,
@@ -126,11 +150,11 @@ export default function CertificatesPage() {
       ),
     },
     {
-      title: '状态 / 到期时间',
+      title: tx('状态 / 到期时间', 'Status / Expiry'),
       key: 'status',
       width: 230,
       render: (_: unknown, item: ManagedCertificate) => {
-        const st = renderCertStatus(item.status);
+        const st = renderCertStatus(item.status, tx);
         return (
           <Space orientation="vertical" size={2} style={{ maxWidth: 230 }}>
             <Space size={6} wrap={false}>
@@ -138,7 +162,7 @@ export default function CertificatesPage() {
                 {st.label}
               </Tag>
               <Typography.Text type="secondary" className="mono mcui-nowrap" style={{ fontSize: 12 }}>
-                {formatDate(item.notAfter)}
+                {formatDate(item.notAfter, tx)}
               </Typography.Text>
             </Space>
             {item.lastError && (
@@ -153,26 +177,26 @@ export default function CertificatesPage() {
       },
     },
     {
-      title: '验证方式',
+      title: tx('验证方式', 'Challenge'),
       dataIndex: 'challenge',
       key: 'challenge',
       width: 100,
       render: (value: string) => <Tag style={{ marginInlineEnd: 0 }}>{value.toUpperCase()}</Tag>,
     },
     {
-      title: '已下发节点',
+      title: tx('已下发节点', 'Deployed Nodes'),
       key: 'nodes',
       width: 200,
       render: (_: unknown, item: ManagedCertificate) => {
         const paths = Object.keys(item.nodePaths ?? {});
         if (paths.length === 0) {
-          return <Typography.Text type="secondary">尚未下发</Typography.Text>;
+          return <Typography.Text type="secondary">{tx('尚未下发', 'Not deployed')}</Typography.Text>;
         }
         return (
           <Space size={[4, 4]} wrap>
             {paths.map((nodeId) => (
               <Tag key={nodeId} style={{ marginInlineEnd: 0 }}>
-                {nodes.find((node) => String(node.id) === nodeId)?.name ?? `节点 ${nodeId}`}
+                {nodes.find((node) => String(node.id) === nodeId)?.name ?? `${tx('节点', 'Node')} ${nodeId}`}
               </Tag>
             ))}
           </Space>
@@ -180,7 +204,7 @@ export default function CertificatesPage() {
       },
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       key: 'actions',
       width: 215,
       align: 'right' as const,
@@ -194,7 +218,7 @@ export default function CertificatesPage() {
               setDeployNodeIds(item.nodeIds);
             }}
           >
-            下发
+            {tx('下发', 'Deploy')}
           </Button>
           <Button
             size="small"
@@ -202,11 +226,11 @@ export default function CertificatesPage() {
             loading={renewMutation.isPending && renewMutation.variables === item.id}
             onClick={() => renewMutation.mutate(item.id)}
           >
-            续期
+            {tx('续期', 'Renew')}
           </Button>
           <Popconfirm
-            title="删除这张证书及 Master 上保存的密钥材料？"
-            description="节点已部署的文件不会自动删除。"
+            title={tx('删除这张证书及 Master 上保存的密钥材料？', 'Delete this certificate and key material stored on Master?')}
+            description={tx('节点已部署的文件不会自动删除。', 'Files already deployed on nodes will not be removed.')}
             onConfirm={() => deleteMutation.mutate(item.id)}
           >
             <Button
@@ -215,7 +239,7 @@ export default function CertificatesPage() {
               icon={<DeleteOutlined />}
               loading={deleteMutation.isPending && deleteMutation.variables === item.id}
             >
-              删除
+              {tx('删除', 'Delete')}
             </Button>
           </Popconfirm>
         </div>
@@ -228,10 +252,10 @@ export default function CertificatesPage() {
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            ACME 证书管理
+            {tx('ACME 证书管理', 'ACME Certificates')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            集中签发、自动续期并通过加密隧道下发 TLS 证书至各代理节点
+            {tx('集中签发、自动续期并通过加密隧道下发 TLS 证书至各代理节点', 'Issue, auto-renew, and deploy TLS certificates to nodes over encrypted tunnels')}
           </Typography.Text>
         </div>
         <div className="mcui-filter-bar">
@@ -243,7 +267,7 @@ export default function CertificatesPage() {
               setCreateOpen(true);
             }}
           >
-            申请证书
+            {tx('申请证书', 'Issue Certificate')}
           </Button>
         </div>
       </div>
@@ -255,13 +279,13 @@ export default function CertificatesPage() {
         description={
           <>
             {tx(
-              'DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit，支持泛域名）；HTTP-01 要求 80 端口可达并将 ',
-              'DNS-01 uses Cloudflare API Token (Zone Read + DNS Edit, supports wildcards); HTTP-01 requires port 80 forwarding ',
+              'DNS-01 使用 Cloudflare API Token（至少需 Zone Read 与 DNS Edit，支持泛域名）；HTTP-01 会自动向所选在线节点下发临时 80 端口挑战响应（若 80 端口已被反代占用，请将 ',
+              'DNS-01 uses Cloudflare API Token (Zone Read + DNS Edit, supports wildcards); HTTP-01 automatically serves temporary port-80 responses on selected online nodes (or reverse-proxy ',
             )}
             <code>/.well-known/acme-challenge/</code>{' '}
             {tx(
-              '转发到 Master，支持域名或公网 IPv4 / IPv6 双栈 IP 证书（Let’s Encrypt 短期 IP 证书约 6 天有效，到期前 48 小时自动续期；域名证书到期前 30 天自动续期）。',
-              'to Master, supporting domains or public dual-stack IPv4/IPv6 short-lived certificates (auto-renews 48h before expiry for IP certs, 30 days for domains).',
+              '转发到 Master），支持域名或公网 IPv4 / IPv6 双栈 IP 证书（Let’s Encrypt shortlived IP 证书约 6 天有效，到期前 48 小时自动续期；域名证书到期前 30 天自动续期）。',
+              'to Master), supporting domains or public dual-stack IPv4/IPv6 short-lived certificates (auto-renews 48h before expiry for IP certs, 30 days for domains).',
             )}
           </>
         }
@@ -273,8 +297,8 @@ export default function CertificatesPage() {
         title={
           <Space size={8}>
             <SafetyCertificateOutlined />
-            <span>托管证书列表</span>
-            <Tag>{certificates.length} 张</Tag>
+            <span>{tx('托管证书列表', 'Managed Certificates')}</span>
+            <Tag>{tx(`${certificates.length} 张`, `${certificates.length}`)}</Tag>
           </Space>
         }
       >
@@ -286,17 +310,17 @@ export default function CertificatesPage() {
           columns={columns}
           pagination={{ pageSize: 12, hideOnSinglePage: true }}
           scroll={{ x: 960 }}
-          locale={{ emptyText: '暂无托管证书，点击右上角「申请证书」开始签发' }}
+          locale={{ emptyText: tx('暂无托管证书，点击右上角「申请证书」开始签发', 'No certificates yet — click "Issue Certificate" to begin') }}
         />
       </Card>
 
       <Modal
-        title="申请 ACME 证书"
+        title={tx('申请 ACME 证书', 'Issue ACME Certificate')}
         open={createOpen}
         confirmLoading={createMutation.isPending}
         onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()}
-        okText="申请并下发"
+        okText={tx('申请并下发', 'Issue & Deploy')}
         width={720}
       >
         <Form<CreateValues>
@@ -320,37 +344,68 @@ export default function CertificatesPage() {
           >
             <Input.TextArea
               rows={3}
-              placeholder={challenge === 'http-01' ? 'node.example.com\n或双栈 IP:\n203.0.113.10\n2001:db8::10' : 'node.example.com\n*.example.com'}
+              placeholder={
+                challenge === 'http-01'
+                  ? tx('node.example.com\n或双栈 IP:\n203.0.113.10\n2001:db8::10', 'node.example.com\nor dual-stack IPs:\n203.0.113.10\n2001:db8::10')
+                  : 'node.example.com\n*.example.com'
+              }
             />
           </Form.Item>
           <div className="mcui-form-grid-2">
-            <Form.Item name="challenge" label="验证方式" rules={[{ required: true }]}>
+            <Form.Item name="challenge" label={tx('验证方式', 'Challenge')} rules={[{ required: true }]}>
               <Select options={[{ value: 'dns-01', label: 'DNS-01 · Cloudflare' }, { value: 'http-01', label: 'HTTP-01' }]} />
             </Form.Item>
-            <Form.Item name="directory" label="ACME 环境" rules={[{ required: true }]}>
-              <Select options={[{ value: 'production', label: 'Let’s Encrypt 生产环境' }, { value: 'staging', label: 'Let’s Encrypt 测试环境' }]} />
+            <Form.Item name="directory" label={tx('ACME 环境', 'ACME Directory')} rules={[{ required: true }]}>
+              <Select
+                options={[
+                  { value: 'production', label: tx('Let’s Encrypt 生产环境', 'Let’s Encrypt Production') },
+                  { value: 'staging', label: tx('Let’s Encrypt 测试环境', 'Let’s Encrypt Staging') },
+                ]}
+              />
             </Form.Item>
           </div>
-          {challenge === 'dns-01' && <Form.Item name="cloudflareToken" label="Cloudflare API Token" rules={[{ required: true, whitespace: true, message: '请输入 Cloudflare Token' }]} extra="Token 仅在 Master 本地以受限权限保存，用于自动续期。">
-            <Input.Password autoComplete="new-password" placeholder="Cloudflare API Token" />
-          </Form.Item>}
-          <Form.Item name="email" label="ACME 账户联系邮箱（可选）"><Input type="email" placeholder="admin@example.com" /></Form.Item>
-          <Form.Item name="nodeIds" label="下发到节点" extra="节点可离线；上线并下发后才可以在该节点入站里选择此证书。">
-            <Select mode="multiple" options={nodeOptions} placeholder="选择需要部署证书的节点" />
+          {challenge === 'dns-01' && (
+            <Form.Item
+              name="cloudflareToken"
+              label="Cloudflare API Token"
+              rules={[{ required: true, whitespace: true, message: tx('请输入 Cloudflare Token', 'Cloudflare API Token is required') }]}
+              extra={tx('Token 仅在 Master 本地以受限权限保存，用于自动续期。', 'Token is stored locally on Master with restricted permissions for auto-renewal.')}
+            >
+              <Input.Password autoComplete="new-password" placeholder="Cloudflare API Token" />
+            </Form.Item>
+          )}
+          <Form.Item name="email" label={tx('ACME 账户联系邮箱（可选）', 'ACME Account Email (optional)')}>
+            <Input type="email" placeholder="admin@example.com" />
+          </Form.Item>
+          <Form.Item
+            name="nodeIds"
+            label={tx('下发到节点', 'Deploy to Nodes')}
+            extra={tx('节点可离线；上线并下发后才可以在该节点入站里选择此证书。', 'Nodes may be offline; once online and deployed, this certificate becomes selectable in inbounds.')}
+          >
+            <Select mode="multiple" options={nodeOptions} placeholder={tx('选择需要部署证书的节点', 'Select nodes for deployment')} />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title={`下发证书：${deploying?.domains.join(', ') ?? ''}`}
+        title={`${tx('下发证书', 'Deploy Certificate')}: ${deploying?.domains.join(', ') ?? ''}`}
         open={Boolean(deploying)}
         confirmLoading={deployMutation.isPending}
         onCancel={() => setDeploying(null)}
         onOk={() => deployMutation.mutate()}
-        okText="下发到所选节点"
+        okText={tx('下发到所选节点', 'Deploy to Selected Nodes')}
       >
-        <Typography.Paragraph>选择节点后会通过 Yamux 隧道传送证书。已在节点运行的 Xray / sing-box 会重启以加载证书。</Typography.Paragraph>
-        <Select mode="multiple" style={{ width: '100%' }} value={deployNodeIds} options={nodeOptions} onChange={setDeployNodeIds} placeholder="选择节点" />
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+          {tx('选择接收此证书的节点，下发后会自动重启该节点上正在运行的 Xray / sing-box 以加载最新证书。', 'Select nodes to receive this certificate; running Xray/sing-box cores on those nodes will restart to load it.')}
+        </Typography.Paragraph>
+        <Select
+          mode="multiple"
+          style={{ width: '100%' }}
+          value={deployNodeIds}
+          onChange={setDeployNodeIds}
+          options={nodeOptions}
+          placeholder={tx('选择目标节点', 'Select target nodes')}
+        />
       </Modal>
     </Space>
   );

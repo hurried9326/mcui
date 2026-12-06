@@ -63,14 +63,14 @@ import {
   type SecurityType,
   type TransportType,
 } from './cores';
-import { useI18n } from './i18n';
+import { tr, useI18n } from './i18n';
 import InboundHostRulesDrawer from './InboundHostRulesDrawer';
 import InboundRealityWatchModal from './InboundRealityWatchModal';
 
 function showInboundSyncResult(result: ConfigSyncResult, savedMessage: string, pendingMessage: string) {
   if (result.syncStatus === 'pending') {
-    const details = result.syncErrors?.join('；');
-    message.warning(`${pendingMessage}${details ? `：${details}` : ''}`, 8);
+    const details = result.syncErrors?.join(tr('；', '; '));
+    message.warning(`${pendingMessage}${details ? `${tr('：', ': ')}${details}` : ''}`, 8);
     return;
   }
   message.success(savedMessage);
@@ -680,10 +680,10 @@ export default function InboundsPage() {
       if (ib.protocol) set.add(ib.protocol);
     }
     return [
-      { label: '全部协议', value: 'all' },
+      { label: tx('全部协议', 'All Protocols'), value: 'all' },
       ...Array.from(set).map((p) => ({ label: formatProtocolLabel(p), value: p })),
     ];
-  }, [inbounds]);
+  }, [inbounds, tx]);
 
   const inboundCountByNode = useMemo(() => {
     const counts = new Map<number, number>();
@@ -697,8 +697,8 @@ export default function InboundsPage() {
     const opts: NodeFilterOption[] = [
       {
         value: 0,
-        label: `全部节点 (${inbounds.length})`,
-        searchText: '全部节点 all',
+        label: tx(`全部节点 (${inbounds.length})`, `All Nodes (${inbounds.length})`),
+        searchText: '全部节点 all nodes',
         online: true,
         isAll: true,
         count: inbounds.length,
@@ -716,7 +716,7 @@ export default function InboundsPage() {
     if (filterNode > 0 && !nodes.some((n) => n.id === filterNode)) {
       opts.push({
         value: filterNode,
-        label: `节点 #${filterNode}`,
+        label: tx(`节点 #${filterNode}`, `Node #${filterNode}`),
         searchText: String(filterNode),
         online: false,
         isAll: false,
@@ -724,7 +724,7 @@ export default function InboundsPage() {
       });
     }
     return opts;
-  }, [nodes, inbounds.length, inboundCountByNode, filterNode]);
+  }, [nodes, inbounds.length, inboundCountByNode, filterNode, tx]);
 
   const { data: realityWatches = {} } = useQuery({
     queryKey: ['reality-watches'],
@@ -775,7 +775,7 @@ export default function InboundsPage() {
         realityShortIds: pairs.map((pair) => pair.shortId),
       });
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成密钥失败');
+      message.error(e instanceof Error ? e.message : tx('生成密钥失败', 'Failed to generate keys'));
     }
   };
 
@@ -787,7 +787,7 @@ export default function InboundsPage() {
       form.setFieldsValue({ vlessDecryption: keys.decryption, vlessEncryption: keys.encryption });
       setVlessEncExpanded(true);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成 VLESS 加密参数失败');
+      message.error(e instanceof Error ? e.message : tx('生成 VLESS 加密参数失败', 'Failed to generate VLESS encryption parameters'));
     }
   };
 
@@ -801,7 +801,7 @@ export default function InboundsPage() {
       });
       if (form.getFieldValue('ssMethod') === method) form.setFieldsValue({ ssPassword: result.password });
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成密钥失败');
+      message.error(e instanceof Error ? e.message : tx('生成密钥失败', 'Failed to generate key'));
     }
   };
 
@@ -987,7 +987,7 @@ export default function InboundsPage() {
       form.setFieldsValue(extractFormFieldsFromPayloads(settingsObj, streamObj));
       setConfigMode('form');
     } catch {
-      message.error('当前 JSON 格式无效，请先修正语法再切换回可视化表单');
+      message.error(tx('当前 JSON 格式无效，请先修正语法再切换回可视化表单', 'Invalid JSON format; fix syntax before switching back to form mode'));
     }
   };
 
@@ -998,10 +998,10 @@ export default function InboundsPage() {
       if (v.tlsManagedCertificateId) {
         const managed = managedCertificates.find((certificate) => certificate.id === v.tlsManagedCertificateId);
         if (!managed || managed.status !== 'active' || !managed.nodePaths[String(v.nodeId)]) {
-          throw new Error('所选 ACME 证书尚未有效下发到当前节点');
+          throw new Error(tx('所选 ACME 证书尚未有效下发到当前节点', 'Selected ACME certificate is not active on this node'));
         }
         if (resolvedCore === 'sing-box' && v.tlsSelfSigned) {
-          throw new Error('托管证书与 sing-box 自签证书不能同时启用');
+          throw new Error(tx('托管证书与 sing-box 自签证书不能同时启用', 'Managed certificates cannot be combined with sing-box self-signed certificates'));
         }
       }
       let settings: Record<string, unknown>;
@@ -1012,7 +1012,7 @@ export default function InboundsPage() {
           settings = JSON.parse(v.rawSettingsJson || '{}');
           streamSettings = JSON.parse(v.rawStreamSettingsJson || '{}');
         } catch {
-          throw new Error('Settings 或 StreamSettings JSON 格式无效');
+          throw new Error(tx('Settings 或 StreamSettings JSON 格式无效', 'Invalid Settings or StreamSettings JSON'));
         }
       } else {
         const built = buildStructuredPayloads(v, meta);
@@ -1047,8 +1047,8 @@ export default function InboundsPage() {
       qc.invalidateQueries({ queryKey: ['overview'] });
       showInboundSyncResult(
         result,
-        editing ? '入站已更新并同步至节点' : '入站已创建并同步至节点',
-        '入站已保存，但节点配置尚未全部生效；离线节点重新上线后会自动同步',
+        editing ? tx('入站已更新并同步至节点', 'Inbound updated and synced') : tx('入站已创建并同步至节点', 'Inbound created and synced'),
+        tx('入站已保存，但节点配置尚未全部生效；离线节点重新上线后会自动同步', 'Inbound saved, but sync is pending on some nodes; offline nodes will sync when online'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -1062,8 +1062,8 @@ export default function InboundsPage() {
       qc.invalidateQueries({ queryKey: ['overview'] });
       showInboundSyncResult(
         result,
-        '入站已删除并同步至节点',
-        '入站已从主控删除，但部分节点可能仍运行旧配置；请确认同步状态',
+        tx('入站已删除并同步至节点', 'Inbound deleted and synced'),
+        tx('入站已从主控删除，但部分节点可能仍运行旧配置；请确认同步状态', 'Inbound deleted from master, but some nodes may still run old config; verify sync status'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -1114,8 +1114,8 @@ export default function InboundsPage() {
       qc.invalidateQueries({ queryKey: ['overview'] });
       showInboundSyncResult(
         result,
-        result.enable ? '入站已启用并同步至节点' : '入站已停用并同步至节点',
-        '入站状态已更新，但部分节点尚未同步；离线节点上线后会自动同步',
+        result.enable ? tx('入站已启用并同步至节点', 'Inbound enabled and synced') : tx('入站已停用并同步至节点', 'Inbound disabled and synced'),
+        tx('入站状态已更新，但部分节点尚未同步；离线节点上线后会自动同步', 'Inbound state updated, but sync is pending on some nodes; offline nodes will sync when online'),
       );
     },
     onError: (e: Error) => message.error(e.message),
@@ -1169,7 +1169,9 @@ export default function InboundsPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
-  const moveInboundRow = (idx: number, delta: number) => {
+  const moveInboundRow = (id: number, delta: number) => {
+    const idx = filtered.findIndex((ib) => ib.id === id);
+    if (idx < 0) return;
     const nextIdx = idx + delta;
     if (nextIdx < 0 || nextIdx >= filtered.length) return;
     const ids = filtered.map((ib) => ib.id);
@@ -1322,7 +1324,7 @@ export default function InboundsPage() {
         rawStreamSettingsJson: JSON.stringify(st, null, 2),
       });
     } catch {
-      message.error('JSON 语法有误，无法格式化');
+      message.error(tx('JSON 语法有误，无法格式化', 'Invalid JSON syntax; cannot format'));
     }
   };
 
@@ -1333,10 +1335,10 @@ export default function InboundsPage() {
       <div className="mcui-page-header">
         <div className="mcui-page-header-meta">
           <Typography.Title level={5} style={{ margin: '0 0 2px' }}>
-            入站列表
+            {tx('入站列表', 'Inbounds')}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            跨节点集中编排多内核入站配置，变更自动同步至在线 Agent
+            {tx('跨节点集中编排多内核入站配置，变更自动同步至在线 Agent', 'Orchestrate multi-core inbound configs across nodes with automatic Agent sync')}
           </Typography.Text>
         </div>
 
@@ -1348,7 +1350,7 @@ export default function InboundsPage() {
             onChange={(val) => updateFilters({ nodeId: val ?? 0 })}
             onClear={() => updateFilters({ nodeId: 0 })}
             suffixIcon={<ClusterOutlined />}
-            placeholder="筛选所属节点"
+            placeholder={tx('筛选所属节点', 'Filter by node')}
             style={{ minWidth: 215, maxWidth: 280 }}
             filterOption={(input, option) =>
               (option?.searchText ?? '').includes(input.trim().toLowerCase())
@@ -1380,7 +1382,7 @@ export default function InboundsPage() {
             onChange={(val) => updateFilters({ core: val })}
             style={{ width: 132 }}
             options={[
-              { label: '全部内核', value: 'all' },
+              { label: tx('全部内核', 'All Cores'), value: 'all' },
               ...knownCoreTypes.map((ct) => ({
                 label: getCoreDescriptor(ct).name,
                 value: ct,
@@ -1426,12 +1428,12 @@ export default function InboundsPage() {
                 setKeyword('');
               }}
             >
-              重置筛选
+              {tx('重置筛选', 'Reset Filters')}
             </Button>
           )}
 
           <Button type="primary" icon={<PlusOutlined />} disabled={readyNodes.length === 0} onClick={openCreate}>
-            新建入站
+            {tx('新建入站', 'Add Inbound')}
           </Button>
         </div>
       </div>
@@ -1440,10 +1442,13 @@ export default function InboundsPage() {
         <Alert
           type="warning"
           showIcon
-          title="尚无已安装任何代理内核的节点。请先在「节点与内核」页面点击节点并安装代理内核，安装完成后即可创建入站。"
+          title={tx(
+            '尚无已安装任何代理内核的节点。请先在「节点与内核」页面点击节点并安装代理内核，安装完成后即可创建入站。',
+            'No nodes have a proxy core installed yet. Open a node on the Nodes page and install a core before creating inbounds.',
+          )}
           action={
             <Button size="small" type="link" onClick={() => navigate('/nodes')}>
-              前往节点管理
+              {tx('前往节点管理', 'Go to Nodes')}
             </Button>
           }
         />
@@ -1459,10 +1464,10 @@ export default function InboundsPage() {
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           columns={[
             {
-              title: '启用',
+              title: tx('启用', 'Enabled'),
               width: 68,
               render: (_, r) => (
-                <Tooltip title={r.enable ? '点击停用入站' : '点击启用入站'}>
+                <Tooltip title={r.enable ? tx('点击停用入站', 'Click to disable inbound') : tx('点击启用入站', 'Click to enable inbound')}>
                   <Switch
                     size="small"
                     checked={r.enable}
@@ -1473,10 +1478,10 @@ export default function InboundsPage() {
               ),
             },
             {
-              title: '连接 IP',
+              title: tx('连接 IP', 'Connect IP'),
               width: 118,
               render: (_, r) => (
-                <Tooltip title="选择分享链接与订阅使用的公网 IP 地址类型">
+                <Tooltip title={tx('选择分享链接与订阅使用的公网 IP 地址类型', 'Choose public IP family for share links and subscriptions')}>
                   <Segmented
                     size="small"
                     value={r.connectIpFamily || 'ipv4'}
@@ -1493,7 +1498,7 @@ export default function InboundsPage() {
               ),
             },
             {
-              title: '所属节点',
+              title: tx('所属节点', 'Node'),
               dataIndex: 'nodeName',
               width: 140,
               ellipsis: true,
@@ -1512,7 +1517,7 @@ export default function InboundsPage() {
               ),
             },
             {
-              title: '备注',
+              title: tx('备注', 'Remark'),
               dataIndex: 'remark',
               width: 170,
               ellipsis: true,
@@ -1523,7 +1528,7 @@ export default function InboundsPage() {
               ),
             },
             {
-              title: '内核 / 协议',
+              title: tx('内核 / 协议', 'Core / Protocol'),
               width: 240,
               render: (_, r) => {
                 const meta = getCoreDescriptor(r.coreType);
@@ -1555,22 +1560,22 @@ export default function InboundsPage() {
               },
             },
             {
-              title: '监听端口',
+              title: tx('监听端口', 'Listen / Port'),
               width: 150,
               render: (_, r) => (
                 <span className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
-                  {r.coreType === 'mita' ? '全接口' : r.listen}:{(() => { try { return r.coreType === 'mita' ? JSON.parse(r.settings || '{}').portRange || r.port : r.port; } catch { return r.port; } })()}
+                  {r.coreType === 'mita' ? tx('全接口', 'All') : r.listen}:{(() => { try { return r.coreType === 'mita' ? JSON.parse(r.settings || '{}').portRange || r.port : r.port; } catch { return r.port; } })()}
                 </span>
               ),
             },
             {
-              title: '绑定客户数',
+              title: tx('绑定客户数', 'Clients'),
               dataIndex: 'clientCount',
               width: 96,
-              render: (v) => <Tag style={{ marginInlineEnd: 0 }}>{v ?? 0} 人</Tag>,
+              render: (v) => <Tag style={{ marginInlineEnd: 0 }}>{v ?? 0}{tx(' 人', '')}</Tag>,
             },
             {
-              title: '累计流量',
+              title: tx('累计流量', 'Traffic'),
               width: 126,
               render: (_, r) => (
                 <Space orientation="vertical" size={0} className="mono mcui-nowrap" style={{ fontSize: 12.5 }}>
@@ -1635,7 +1640,9 @@ export default function InboundsPage() {
               title: tx('操作', 'Actions'),
               width: sortMode === 'custom' && !hasActiveFilters ? 160 : 118,
               align: 'right',
-              render: (_, r, idx) => (
+              render: (_, r) => {
+                const realIdx = filtered.findIndex((ib) => ib.id === r.id);
+                return (
                 <div className="mcui-table-actions">
                   {sortMode === 'custom' && !hasActiveFilters && (
                     <>
@@ -1644,8 +1651,8 @@ export default function InboundsPage() {
                           size="small"
                           type="text"
                           icon={<ArrowUpOutlined />}
-                          disabled={idx === 0 || reorderMutation.isPending}
-                          onClick={() => moveInboundRow(idx, -1)}
+                          disabled={realIdx <= 0 || reorderMutation.isPending}
+                          onClick={() => moveInboundRow(r.id, -1)}
                         />
                       </Tooltip>
                       <Tooltip title={tx('下移排序', 'Move down')}>
@@ -1653,8 +1660,8 @@ export default function InboundsPage() {
                           size="small"
                           type="text"
                           icon={<ArrowDownOutlined />}
-                          disabled={idx === filtered.length - 1 || reorderMutation.isPending}
-                          onClick={() => moveInboundRow(idx, 1)}
+                          disabled={realIdx < 0 || realIdx >= filtered.length - 1 || reorderMutation.isPending}
+                          onClick={() => moveInboundRow(r.id, 1)}
                         />
                       </Tooltip>
                     </>
@@ -1689,7 +1696,8 @@ export default function InboundsPage() {
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                   </Popconfirm>
                 </div>
-              ),
+                );
+              },
             },
           ]}
         />
@@ -1698,7 +1706,7 @@ export default function InboundsPage() {
       <Modal
         title={
           <Space size={8}>
-            <span>{editing ? '编辑入站' : '新建入站'}</span>
+            <span>{editing ? tx('编辑入站', 'Edit Inbound') : tx('新建入站', 'Add Inbound')}</span>
             <Tag color={coreMeta.tagColor} style={{ marginInlineEnd: 0 }}>
               {coreMeta.name}
               {currentCoreSlot?.installedVersion ? ` ${currentCoreSlot.installedVersion}` : ''}
@@ -1720,7 +1728,7 @@ export default function InboundsPage() {
         >
           <div className="mcui-form-section">
             <div className="mcui-form-grid-2">
-              <Form.Item name="nodeId" label="目标节点" rules={[{ required: true, message: '请选择目标节点' }]}>
+              <Form.Item name="nodeId" label={tx('目标节点', 'Target Node')} rules={[{ required: true, message: tx('请选择目标节点', 'Select target node') }]}>
                 <Select
                   showSearch
                   autoComplete="off"
@@ -1732,14 +1740,14 @@ export default function InboundsPage() {
                     const installed = getInstalledCores(n);
                     const coreNames = installed.map((c) => getCoreDescriptor(c.coreType).name).join(' / ');
                     return {
-                      label: `${n.name} (${n.publicHost || n.publicIpv4 || '无地址'})${coreNames ? ` · ${coreNames}` : ''}`,
+                      label: `${n.name} (${n.publicHost || n.publicIpv4 || tx('无地址', 'no host')})${coreNames ? ` · ${coreNames}` : ''}`,
                       value: n.id,
                     };
                   })}
                 />
               </Form.Item>
 
-              <Form.Item name="coreType" label="代理内核 (Core)" rules={[{ required: true, message: '请选择代理内核' }]}>
+              <Form.Item name="coreType" label={tx('代理内核 (Core)', 'Proxy Core')} rules={[{ required: true, message: tx('请选择代理内核', 'Select proxy core') }]}>
                 <Select
                   autoComplete="off"
                   onChange={handleCoreChange}
@@ -1748,8 +1756,8 @@ export default function InboundsPage() {
                     return {
                       value: c.coreType,
                       label: c.installed
-                        ? `${desc.fullName} (${c.installedVersion || '已安装'})`
-                        : `${desc.fullName} (未安装)`,
+                        ? `${desc.fullName} (${c.installedVersion || tx('已安装', 'installed')})`
+                        : `${desc.fullName} (${tx('未安装', 'not installed')})`,
                     };
                   })}
                   optionRender={(option) => {
@@ -1765,7 +1773,7 @@ export default function InboundsPage() {
                           </Tag>
                         ) : (
                           <Tag color="warning" style={{ marginInlineEnd: 0 }}>
-                            未安装
+                            {tx('未安装', 'Not installed')}
                           </Tag>
                         )}
                       </Space>
@@ -1775,15 +1783,15 @@ export default function InboundsPage() {
               </Form.Item>
             </div>
 
-            <Form.Item name="remark" label="入站备注" rules={[{ required: true, message: '请输入备注' }]}>
-              <Input placeholder="例如: HK-Reality-主力" />
+            <Form.Item name="remark" label={tx('入站备注', 'Remark')} rules={[{ required: true, message: tx('请输入备注', 'Please enter a remark') }]}>
+              <Input placeholder={tx('例如: HK-Reality-主力', 'e.g. HK-Reality-Main')} />
             </Form.Item>
 
             <div className="mcui-form-grid-2">
-              <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
+              <Form.Item name="protocol" label={tx('协议', 'Protocol')} rules={[{ required: true }]}>
                 <Select onChange={handleProtocolChange} options={protocolOptions} />
               </Form.Item>
-              <Form.Item name="connectIpFamily" label="默认连接 IP">
+              <Form.Item name="connectIpFamily" label={tx('默认连接 IP', 'Default Connect IP')}>
                 <Segmented
                   block
                   options={[
@@ -1797,21 +1805,21 @@ export default function InboundsPage() {
             <div className="mcui-form-grid-2-switch">
               <Form.Item
                 name="listen"
-                label="监听 IP"
+                label={tx('监听 IP', 'Listen IP')}
                 extra={
                   protocol === 'mieru'
-                    ? 'Mieru 监听所有网络接口'
+                    ? tx('Mieru 监听所有网络接口', 'Mieru listens on all interfaces')
                     : activeCoreType === 'sing-box'
-                      ? '填 :: 启用 IPv4/IPv6 双栈监听'
+                      ? tx('填 :: 启用 IPv4/IPv6 双栈监听', 'Use :: for IPv4/IPv6 dual-stack')
                       : undefined
                 }
               >
                 <Input placeholder={activeCoreType === 'sing-box' ? '::' : '0.0.0.0'} disabled={protocol === 'mieru'} />
               </Form.Item>
-              <Form.Item name="port" label="端口" rules={[{ required: true }]}>
+              <Form.Item name="port" label={tx('端口', 'Port')} rules={[{ required: true }]}>
                 <InputNumber min={1} max={65535} style={{ width: '100%' }} />
               </Form.Item>
-              <Form.Item name="enable" label="启用" valuePropName="checked">
+              <Form.Item name="enable" label={tx('启用', 'Enabled')} valuePropName="checked">
                 <Switch />
               </Form.Item>
             </div>
@@ -1821,7 +1829,7 @@ export default function InboundsPage() {
             <Space size={8}>
               <CoreSlotEmblem coreType={activeCoreType} size={22} />
               <Typography.Text strong style={{ fontSize: 13.5 }}>
-                {coreMeta.fullName} · {formatProtocolLabel(protocol)} 配置
+                {coreMeta.fullName} · {formatProtocolLabel(protocol)} {tx('配置', 'Config')}
               </Typography.Text>
             </Space>
             <Segmented
@@ -1829,8 +1837,8 @@ export default function InboundsPage() {
               value={effectiveMode}
               onChange={(val) => handleConfigModeChange(val as 'form' | 'json')}
               options={[
-                { label: '可视化表单', value: 'form', disabled: !supportsStructured },
-                { label: 'JSON 配置', value: 'json' },
+                { label: tx('可视化表单', 'Form'), value: 'form', disabled: !supportsStructured },
+                { label: tx('JSON 配置', 'JSON'), value: 'json' },
               ]}
             />
           </div>
@@ -1838,10 +1846,10 @@ export default function InboundsPage() {
           {effectiveMode === 'json' ? (
             <Card
               size="small"
-              title="原始协议参数 (JSON)"
+              title={tx('原始协议参数 (JSON)', 'Raw Protocol Params (JSON)')}
               extra={
                 <Button size="small" icon={<CodeOutlined />} onClick={formatRawJsonFields}>
-                  格式化 JSON
+                  {tx('格式化 JSON', 'Format JSON')}
                 </Button>
               }
             >
@@ -1850,7 +1858,10 @@ export default function InboundsPage() {
                   type="info"
                   showIcon
                   style={{ marginBottom: 12 }}
-                  title={`${coreMeta.fullName} 的 ${formatProtocolLabel(protocol)} 当前使用通用 JSON 配置模式，直接下发至对应内核驱动。`}
+                  title={tx(
+                    `${coreMeta.fullName} 的 ${formatProtocolLabel(protocol)} 当前使用通用 JSON 配置模式，直接下发至对应内核驱动。`,
+                    `${formatProtocolLabel(protocol)} on ${coreMeta.fullName} uses raw JSON mode and is passed directly to the core driver.`,
+                  )}
                 />
               )}
               <Form.Item
@@ -1863,7 +1874,7 @@ export default function InboundsPage() {
                         JSON.parse(val || '{}');
                         return Promise.resolve();
                       } catch {
-                        return Promise.reject(new Error('Settings JSON 格式无效'));
+                        return Promise.reject(new Error(tx('Settings JSON 格式无效', 'Invalid Settings JSON')));
                       }
                     },
                   },
@@ -1882,7 +1893,7 @@ export default function InboundsPage() {
                         JSON.parse(val || '{}');
                         return Promise.resolve();
                       } catch {
-                        return Promise.reject(new Error('StreamSettings JSON 格式无效'));
+                        return Promise.reject(new Error(tx('StreamSettings JSON 格式无效', 'Invalid StreamSettings JSON')));
                       }
                     },
                   },
@@ -1908,51 +1919,60 @@ export default function InboundsPage() {
                         return peerProfile !== 'custom' && profile !== 'custom' && peerProfile !== profile;
                       });
                       const profileName: Record<MieruProfile, string> = {
-                        iplc: 'IPLC / 专线性能',
-                        balanced: '普通公网',
-                        stealth: '强化伪装',
-                        custom: '高级自定义',
+                        iplc: tx('IPLC / 专线性能', 'IPLC / Low-Latency'),
+                        balanced: tx('普通公网', 'Balanced'),
+                        stealth: tx('强化伪装', 'Stealth'),
+                        custom: tx('高级自定义', 'Custom'),
                       };
                       return (
                         <Alert
                           type={peer ? 'warning' : 'info'}
                           showIcon
                           title={peer
-                            ? `所选预设与同节点入站「${peer.remark}」的 ${profileName[mieruProfileForInbound(peer)]} 配置不同。`
-                            : '同节点所有 Mieru 入站共用服务端参数和用户；预设及服务端流量模式应保持一致。'}
-                          description="MTU、日志、DNS 和服务端流量模式属于节点级设置；新入站默认沿用节点当前预设。"
+                            ? tx(
+                                `所选预设与同节点入站「${peer.remark}」的 ${profileName[mieruProfileForInbound(peer)]} 配置不同。`,
+                                `Selected preset differs from "${peer.remark}" (${profileName[mieruProfileForInbound(peer)]}) on the same node.`,
+                              )
+                            : tx(
+                                '同节点所有 Mieru 入站共用服务端参数和用户；预设及服务端流量模式应保持一致。',
+                                'All Mieru inbounds on the same node share server parameters and users; presets and traffic patterns should match.',
+                              )}
+                          description={tx(
+                            'MTU、日志、DNS 和服务端流量模式属于节点级设置；新入站默认沿用节点当前预设。',
+                            'MTU, logging, DNS, and server traffic pattern are node-wide settings; new inbounds inherit the current node preset.',
+                          )}
                         />
                       );
                     }}
                   </Form.Item>
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="mieruProfile" label="配置方式 / Profile">
+                    <Form.Item name="mieruProfile" label={tx('配置方式 / Profile', 'Profile')}>
                       <Select<MieruProfile>
                         onChange={(value) => applyMieruProfile(value)}
                         options={[
-                          { value: 'iplc', label: 'IPLC / 专线性能' },
-                          { value: 'balanced', label: '普通公网' },
-                          { value: 'stealth', label: '强化伪装' },
-                          { value: 'custom', label: '高级自定义' },
+                          { value: 'iplc', label: tx('IPLC / 专线性能', 'IPLC / Low-Latency') },
+                          { value: 'balanced', label: tx('普通公网', 'Balanced') },
+                          { value: 'stealth', label: tx('强化伪装', 'Stealth') },
+                          { value: 'custom', label: tx('高级自定义', 'Custom') },
                         ]}
                       />
                     </Form.Item>
-                    <Form.Item name="network" label="传输协议"><Select options={coreMeta.transports} /></Form.Item>
-                    <Form.Item name="mieruPortRange" label="端口范围（可选，替代端口）" rules={[{ pattern: /^\d+-\d+$/, message: '格式示例：10000-10010' }]}><Input placeholder="10000-10010" /></Form.Item>
+                    <Form.Item name="network" label={tx('传输协议', 'Transport')}><Select options={coreMeta.transports} /></Form.Item>
+                    <Form.Item name="mieruPortRange" label={tx('端口范围（可选，替代端口）', 'Port Range (optional, replaces port)')} rules={[{ pattern: /^\d+-\d+$/, message: tx('格式示例：10000-10010', 'Example: 10000-10010') }]}><Input placeholder="10000-10010" /></Form.Item>
                     <Form.Item name="mieruMtu" label="MTU"><InputNumber min={1280} max={1400} style={{ width: '100%' }} /></Form.Item>
-                    <Form.Item name="mieruMultiplexing" label="客户端多路复用"><Select allowClear options={['MULTIPLEXING_OFF','MULTIPLEXING_LOW','MULTIPLEXING_MIDDLE','MULTIPLEXING_HIGH'].map(value => ({value,label:value}))} /></Form.Item>
-                    <Form.Item name="mieruHandshakeMode" label="客户端握手模式"><Select allowClear options={['HANDSHAKE_NO_WAIT','HANDSHAKE_STANDARD'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruMultiplexing" label={tx('客户端多路复用', 'Client Multiplexing')}><Select allowClear options={['MULTIPLEXING_OFF','MULTIPLEXING_LOW','MULTIPLEXING_MIDDLE','MULTIPLEXING_HIGH'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruHandshakeMode" label={tx('客户端握手模式', 'Client Handshake Mode')}><Select allowClear options={['HANDSHAKE_NO_WAIT','HANDSHAKE_STANDARD'].map(value => ({value,label:value}))} /></Form.Item>
                   </div>
-                  <Collapse size="small" items={[{key:'advanced', label:'高级配置', forceRender:true, children:<>
-                    <Form.Item name="mieruLoggingLevel" label="日志级别"><Select allowClear options={['FATAL','ERROR','WARN','INFO','DEBUG','TRACE'].map(value => ({value,label:value}))} /></Form.Item>
-                    <Form.Item name="mieruDualStack" label="DNS 双栈策略"><Select allowClear options={['USE_FIRST_IP','PREFER_IPv4','PREFER_IPv6','ONLY_IPv4','ONLY_IPv6'].map(value => ({value,label:value}))} /></Form.Item>
-                    <Form.Item name="mieruTrafficPattern" label="服务端流量模式 JSON" extra="服务端配置；不会自动写入客户端分享链接" rules={[{validator: (_,v?:string) => {if (!v?.trim()) return Promise.resolve(); try {const o=JSON.parse(v); if (o && typeof o === 'object' && !Array.isArray(o)) return Promise.resolve();} catch { /* invalid JSON */ } return Promise.reject(new Error('请输入 JSON 对象'));}}]}><Input.TextArea rows={4} /></Form.Item>
-                    <Form.Item name="mieruClientTrafficPattern" label="客户端流量模式（可选）" extra="填写 mieru export traffic-pattern 输出的编码，写入分享链接。"><Input className="mono" /></Form.Item>
+                  <Collapse size="small" items={[{key:'advanced', label: tx('高级配置', 'Advanced'), forceRender:true, children:<>
+                    <Form.Item name="mieruLoggingLevel" label={tx('日志级别', 'Log Level')}><Select allowClear options={['FATAL','ERROR','WARN','INFO','DEBUG','TRACE'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruDualStack" label={tx('DNS 双栈策略', 'DNS Dual-Stack')}><Select allowClear options={['USE_FIRST_IP','PREFER_IPv4','PREFER_IPv6','ONLY_IPv4','ONLY_IPv6'].map(value => ({value,label:value}))} /></Form.Item>
+                    <Form.Item name="mieruTrafficPattern" label={tx('服务端流量模式 JSON', 'Server Traffic Pattern JSON')} extra={tx('服务端配置；不会自动写入客户端分享链接', 'Server-side only; not emitted into share links')} rules={[{validator: (_,v?:string) => {if (!v?.trim()) return Promise.resolve(); try {const o=JSON.parse(v); if (o && typeof o === 'object' && !Array.isArray(o)) return Promise.resolve();} catch { /* invalid JSON */ } return Promise.reject(new Error(tx('请输入 JSON 对象', 'Must be a JSON object')));}}]}><Input.TextArea rows={4} /></Form.Item>
+                    <Form.Item name="mieruClientTrafficPattern" label={tx('客户端流量模式（可选）', 'Client Traffic Pattern (optional)')} extra={tx('填写 mieru export traffic-pattern 输出的编码，写入分享链接。', 'Encoded string from mieru export traffic-pattern, included in share links.')}><Input className="mono" /></Form.Item>
                   </> }]} />
                 </>
               ) : protocol === 'shadowsocks' ? (
                 <>
-                  <Form.Item name="ssMethod" label="加密方式" style={{ marginBottom: 0 }}>
+                  <Form.Item name="ssMethod" label={tx('加密方式', 'Cipher Method')} style={{ marginBottom: 0 }}>
                     <Select
                       onChange={() => form.setFieldValue('ssPassword', '')}
                       options={[
@@ -1971,8 +1991,11 @@ export default function InboundsPage() {
                   </Form.Item>
                   {coreMeta.features.ss2022 && ssMethod?.startsWith('2022-blake3-') && (
                     <Form.Item
-                      label="入站密钥（Base64）"
-                      extra={`留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`}
+                      label={tx('入站密钥（Base64）', 'Inbound Server Key (Base64)')}
+                      extra={tx(
+                        `留空时保留已有密钥；新建或切换方法时自动生成。密钥需为 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节，修改后需更新此入站所有客户的订阅。`,
+                        `Leave blank to keep existing key; auto-generated on create or method change. Must be ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} bytes; changing it requires updating client subscriptions.`,
+                      )}
                     >
                       <Space.Compact style={{ width: '100%' }}>
                         <Form.Item
@@ -1995,7 +2018,10 @@ export default function InboundsPage() {
                                 }
                                 return Promise.reject(
                                   new Error(
-                                    `请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`,
+                                    tx(
+                                      `请输入标准 Base64 编码的 ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'} 字节密钥`,
+                                      `Enter a standard Base64-encoded ${ssMethod === '2022-blake3-aes-128-gcm' ? '16' : '32'}-byte key`,
+                                    ),
                                   ),
                                 );
                               },
@@ -2004,12 +2030,12 @@ export default function InboundsPage() {
                         >
                           <Input
                             className="mono"
-                            placeholder="留空自动生成，或点击右侧按钮生成"
+                            placeholder={tx('留空自动生成，或点击右侧按钮生成', 'Leave blank to auto-generate, or click Generate')}
                           />
                         </Form.Item>
                         {coreMeta.features.ss2022KeyGen && (
                           <Button onClick={fillSS2022Password}>
-                            生成
+                            {tx('生成', 'Generate')}
                           </Button>
                         )}
                       </Space.Compact>
@@ -2019,20 +2045,23 @@ export default function InboundsPage() {
                     <Alert
                       type="warning"
                       showIcon
-                      title="SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。"
+                      title={tx(
+                        'SS 2022 ChaCha20 仅支持共享密钥单用户模式，无法区分或单独禁用客户及统计流量。',
+                        'SS 2022 ChaCha20 only supports single-user shared-key mode; per-client isolation and traffic stats are unavailable.',
+                      )}
                     />
                   )}
                   {activeCoreType === 'sing-box' && (
-                    <Card size="small" title="ShadowTLS v3 外壳伪装（可选）">
-                      <Form.Item name="ssShadowtlsEnabled" label="启用 ShadowTLS v3 (detour 转发至当前 Shadowsocks)" valuePropName="checked">
+                    <Card size="small" title={tx('ShadowTLS v3 外壳伪装（可选）', 'ShadowTLS v3 Wrapper (optional)')}>
+                      <Form.Item name="ssShadowtlsEnabled" label={tx('启用 ShadowTLS v3 (detour 转发至当前 Shadowsocks)', 'Enable ShadowTLS v3 (detour to this Shadowsocks inbound)')} valuePropName="checked">
                         <Switch />
                       </Form.Item>
                       {ssShadowtlsEnabled && (
                         <div className="mcui-form-grid-3-switch">
-                          <Form.Item name="ssShadowtlsHandshakeServer" label="握手目标域名 (Handshake)">
+                          <Form.Item name="ssShadowtlsHandshakeServer" label={tx('握手目标域名 (Handshake)', 'Handshake Server')}>
                             <Input placeholder="gateway.icloud.com" />
                           </Form.Item>
-                          <Form.Item name="ssShadowtlsHandshakePort" label="握手端口">
+                          <Form.Item name="ssShadowtlsHandshakePort" label={tx('握手端口', 'Handshake Port')}>
                             <InputNumber min={1} max={65535} style={{ width: '100%' }} />
                           </Form.Item>
                           <Form.Item name="ssShadowtlsStrictMode" label="Strict Mode" valuePropName="checked">
@@ -2044,49 +2073,49 @@ export default function InboundsPage() {
                   )}
                 </>
               ) : protocol === 'hysteria2' ? (
-                <Card size="small" title="Hysteria 2 (QUIC) 参数">
+                <Card size="small" title={tx('Hysteria 2 (QUIC) 参数', 'Hysteria 2 (QUIC) Params')}>
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="hy2UpMbps" label="上行带宽限制 (Mbps, 0 不限)">
+                    <Form.Item name="hy2UpMbps" label={tx('上行带宽限制 (Mbps, 0 不限)', 'Up Bandwidth (Mbps, 0 = unlimited)')}>
                       <InputNumber min={0} style={{ width: '100%' }} placeholder="0 (BBR)" />
                     </Form.Item>
-                    <Form.Item name="hy2DownMbps" label="下行带宽限制 (Mbps, 0 不限)">
+                    <Form.Item name="hy2DownMbps" label={tx('下行带宽限制 (Mbps, 0 不限)', 'Down Bandwidth (Mbps, 0 = unlimited)')}>
                       <InputNumber min={0} style={{ width: '100%' }} placeholder="0 (BBR)" />
                     </Form.Item>
                   </div>
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="hy2ObfsType" label="混淆模式 (Obfs)">
+                    <Form.Item name="hy2ObfsType" label={tx('混淆模式 (Obfs)', 'Obfs Mode')}>
                       <Select
                         options={[
-                          { label: '无混淆', value: 'none' },
+                          { label: tx('无混淆', 'None'), value: 'none' },
                           { label: 'Salamander', value: 'salamander' },
                         ]}
                       />
                     </Form.Item>
-                    <Form.Item name="hy2ObfsPassword" label="Salamander 混淆密码">
-                      <Input className="mono" disabled={hy2ObfsType !== 'salamander'} placeholder="选填" />
+                    <Form.Item name="hy2ObfsPassword" label={tx('Salamander 混淆密码', 'Salamander Password')}>
+                      <Input className="mono" disabled={hy2ObfsType !== 'salamander'} placeholder={tx('选填', 'Optional')} />
                     </Form.Item>
                   </div>
                   <div className="mcui-form-grid-2-switch">
                     <Form.Item
                       name="hy2HopPorts"
-                      label="端口跳跃范围（可选，写入订阅 mport）"
-                      extra="可配置逗号分隔端口或范围，例如 20000-21000,22000。"
-                      rules={hy2ManageHopPorts ? [{ required: true, whitespace: true, message: '启用自动托管时需要填写端口范围' }] : []}
+                      label={tx('端口跳跃范围（可选，写入订阅 mport）', 'Port Hopping Range (optional, mport)')}
+                      extra={tx('可配置逗号分隔端口或范围，例如 20000-21000,22000。', 'Comma-separated ports or ranges, e.g. 20000-21000,22000.')}
+                      rules={hy2ManageHopPorts ? [{ required: true, whitespace: true, message: tx('启用自动托管时需要填写端口范围', 'Port range is required when auto-managed') }] : []}
                     >
                       <Input placeholder="20000-30000" />
                     </Form.Item>
-                    <Form.Item name="hy2ManageHopPorts" label="Agent 自动托管防火墙转发" valuePropName="checked" extra="Linux 节点需要 root 和 nftables 或 iptables。停用后 Agent 清理自己创建的规则。">
+                    <Form.Item name="hy2ManageHopPorts" label={tx('Agent 自动托管防火墙转发', 'Auto-manage Firewall Hopping')} valuePropName="checked" extra={tx('Linux 节点需要 root 和 nftables 或 iptables。停用后 Agent 清理自己创建的规则。', 'Requires root with nftables or iptables on Linux; Agent cleans up rules when disabled.')}>
                       <Switch />
                     </Form.Item>
-                    <Form.Item name="hy2IgnoreClientBandwidth" label="忽略客户端带宽声明" valuePropName="checked">
+                    <Form.Item name="hy2IgnoreClientBandwidth" label={tx('忽略客户端带宽声明', 'Ignore Client Bandwidth')} valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </div>
                 </Card>
               ) : protocol === 'tuic' ? (
-                <Card size="small" title="TUIC v5 参数">
+                <Card size="small" title={tx('TUIC v5 参数', 'TUIC v5 Params')}>
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="tuicCongestionControl" label="拥塞控制算法">
+                    <Form.Item name="tuicCongestionControl" label={tx('拥塞控制算法', 'Congestion Control')}>
                       <Select
                         options={[
                           { label: 'BBR', value: 'bbr' },
@@ -2095,7 +2124,7 @@ export default function InboundsPage() {
                         ]}
                       />
                     </Form.Item>
-                    <Form.Item name="tuicUdpRelayMode" label="UDP 转发模式 (订阅)">
+                    <Form.Item name="tuicUdpRelayMode" label={tx('UDP 转发模式 (订阅)', 'UDP Relay Mode (Sub)')}>
                       <Select
                         options={[
                           { label: 'Native', value: 'native' },
@@ -2105,19 +2134,19 @@ export default function InboundsPage() {
                     </Form.Item>
                   </div>
                   <div className="mcui-form-grid-2-switch">
-                    <Form.Item name="tuicHeartbeat" label="心跳间隔 (可选)">
+                    <Form.Item name="tuicHeartbeat" label={tx('心跳间隔 (可选)', 'Heartbeat Interval (optional)')}>
                       <Input placeholder="10s" />
                     </Form.Item>
-                    <Form.Item name="tuicZeroRtt" label="0-RTT 握手" valuePropName="checked">
+                    <Form.Item name="tuicZeroRtt" label={tx('0-RTT 握手', '0-RTT Handshake')} valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </div>
                 </Card>
               ) : protocol === 'anytls' ? (
-                <Card size="small" title="AnyTLS 填充策略">
+                <Card size="small" title={tx('AnyTLS 填充策略', 'AnyTLS Padding Scheme')}>
                   <Form.Item
                     name="anytlsPaddingScheme"
-                    label="Padding Scheme（每行一条规则，留空使用 sing-box 默认策略）"
+                    label={tx('Padding Scheme（每行一条规则，留空使用 sing-box 默认策略）', 'Padding Scheme (one rule per line; blank uses sing-box default)')}
                     style={{ marginBottom: 0 }}
                   >
                     <Input.TextArea
@@ -2131,14 +2160,17 @@ export default function InboundsPage() {
                 <Alert
                   type="info"
                   showIcon
-                  title="NaiveProxy 基于 HTTPS/HTTP2 伪装传输，请确保下方 TLS 证书配置有效（建议使用真实域名证书）。"
+                  title={tx(
+                    'NaiveProxy 基于 HTTPS/HTTP2 伪装传输，请确保下方 TLS 证书配置有效（建议使用真实域名证书）。',
+                    'NaiveProxy uses HTTPS/HTTP2 camouflage; ensure valid TLS certificates are configured below (real domain certs recommended).',
+                  )}
                 />
               ) : (
                 <div className="mcui-form-grid-2">
-                  <Form.Item name="network" label="传输层 (Network)" style={{ marginBottom: 0 }}>
+                  <Form.Item name="network" label={tx('传输层 (Network)', 'Transport (Network)')} style={{ marginBottom: 0 }}>
                     <Select options={coreMeta.transports} />
                   </Form.Item>
-                  <Form.Item name="security" label="安全层 (Security)" style={{ marginBottom: 0 }}>
+                  <Form.Item name="security" label={tx('安全层 (Security)', 'Security')} style={{ marginBottom: 0 }}>
                     <Select
                       onChange={handleSecurityChange}
                       options={
@@ -2160,7 +2192,7 @@ export default function InboundsPage() {
                     {
                       key: 'vless-enc',
                       forceRender: true,
-                      label: 'VLESS Encryption（默认 none）',
+                      label: tx('VLESS Encryption（默认 none）', 'VLESS Encryption (default none)'),
                       extra: (
                         <Button
                           size="small"
@@ -2169,21 +2201,21 @@ export default function InboundsPage() {
                             void fillVlessEncryption();
                           }}
                         >
-                          生成加密参数
+                          {tx('生成加密参数', 'Generate Keys')}
                         </Button>
                       ),
                       children: (
                         <>
                           <Form.Item
                             name="vlessDecryption"
-                            label="服务端解密参数 (decryption)"
+                            label={tx('服务端解密参数 (decryption)', 'Server Decryption (decryption)')}
                             rules={[{ required: true }]}
                           >
                             <Input.TextArea className="mono" autoSize placeholder="none" />
                           </Form.Item>
                           <Form.Item
                             name="vlessEncryption"
-                            label="客户端加密参数 (encryption / enc)"
+                            label={tx('客户端加密参数 (encryption / enc)', 'Client Encryption (encryption / enc)')}
                             dependencies={['vlessDecryption']}
                             style={{ marginBottom: 0 }}
                             rules={[
@@ -2193,7 +2225,7 @@ export default function InboundsPage() {
                                   const decryption = getFieldValue('vlessDecryption');
                                   return (decryption === 'none') === (value === 'none')
                                     ? Promise.resolve()
-                                    : Promise.reject(new Error('服务端和客户端参数必须同时启用或同时为 none'));
+                                    : Promise.reject(new Error(tx('服务端和客户端参数必须同时启用或同时为 none', 'Server decryption and client encryption must both be enabled or both be none')));
                                 },
                               }),
                             ]}
@@ -2244,58 +2276,58 @@ export default function InboundsPage() {
               {!['shadowsocks', 'hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol) && security === 'reality' && coreMeta.features.reality && (
                 <Card
                   size="small"
-                  title="REALITY 参数"
+                  title={tx('REALITY 参数', 'REALITY Params')}
                   extra={
                     coreMeta.features.realityKeyGen && (
                       <Button size="small" icon={<KeyOutlined />} onClick={fillRealityKeys}>
-                        重新生成密钥对
+                        {tx('重新生成密钥对', 'Regenerate Keys')}
                       </Button>
                     )
                   }
                 >
                   <div className="mcui-form-grid-2">
-                    <Form.Item name="realityDest" label="回落目标 (Dest)" rules={[{ required: true }]}>
+                    <Form.Item name="realityDest" label={tx('回落目标 (Dest)', 'Dest (Target)')} rules={[{ required: true }]}>
                       <Input placeholder="www.microsoft.com:443" />
                     </Form.Item>
-                    <Form.Item name="realityServerName" label="伪装域名 (SNI)" rules={[{ required: true }]}>
+                    <Form.Item name="realityServerName" label={tx('伪装域名 (SNI)', 'Server Name (SNI)')} rules={[{ required: true }]}>
                       <Input placeholder="www.microsoft.com" />
                     </Form.Item>
                   </div>
-                  <Form.Item name="realityPrivateKey" label="私钥 (PrivateKey)" rules={[{ required: true }]}>
+                  <Form.Item name="realityPrivateKey" label={tx('私钥 (PrivateKey)', 'Private Key')} rules={[{ required: true }]}>
                     <Input className="mono" />
                   </Form.Item>
-                  <Form.Item name="realityPublicKey" label="公钥 (PublicKey — 下发给订阅)" rules={[{ required: true }]}>
+                  <Form.Item name="realityPublicKey" label={tx('公钥 (PublicKey — 下发给订阅)', 'Public Key (sent to subscriptions)')} rules={[{ required: true }]}>
                     <Input className="mono" />
                   </Form.Item>
                   <Form.Item
                     name="realityShortIds"
-                    label="Short IDs（输入后按回车，可添加多个）"
+                    label={tx('Short IDs（输入后按回车，可添加多个）', 'Short IDs (press Enter to add multiple)')}
                     rules={[
                       {
                         validator: (_, ids: string[] = []) =>
                           ids.every((id) => /^(?:[0-9a-fA-F]{2}){0,8}$/.test(id))
                             ? Promise.resolve()
-                            : Promise.reject(new Error('每个 Short ID 必须是 2 至 16 位偶数长度的十六进制字符')),
+                            : Promise.reject(new Error(tx('每个 Short ID 必须是 2 至 16 位偶数长度的十六进制字符', 'Each Short ID must be an even-length hex string (2 to 16 chars)'))),
                       },
                     ]}
                   >
                     <Select mode="tags" tokenSeparators={[',', ' ']} />
                   </Form.Item>
                   <div className="mcui-form-grid-3-switch">
-                    <Form.Item name="realityFingerprint" label="uTLS 指纹（客户端）">
+                    <Form.Item name="realityFingerprint" label={tx('uTLS 指纹（客户端）', 'uTLS Fingerprint (Client)')}>
                       <Select
                         options={['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'].map(
                           (value) => ({ value, label: value }),
                         )}
                       />
                     </Form.Item>
-                    <Form.Item name="realityMaxTimeDiff" label="最大时间差（毫秒，0 为不限）">
+                    <Form.Item name="realityMaxTimeDiff" label={tx('最大时间差（毫秒，0 为不限）', 'Max Time Diff (ms, 0 = unlimited)')}>
                       <InputNumber min={0} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
-                    <Form.Item name="realitySpiderX" label="SpiderX（客户端）" rules={[{ pattern: /^\//, message: '路径须以 / 开头' }]}>
+                    <Form.Item name="realitySpiderX" label={tx('SpiderX（客户端）', 'SpiderX (Client)')} rules={[{ pattern: /^\//, message: tx('路径须以 / 开头', 'Path must start with /') }]}>
                       <Input placeholder="/" />
                     </Form.Item>
-                    <Form.Item name="realityShow" label="调试日志" valuePropName="checked">
+                    <Form.Item name="realityShow" label={tx('调试日志', 'Debug Log')} valuePropName="checked">
                       <Switch />
                     </Form.Item>
                   </div>
@@ -2303,52 +2335,53 @@ export default function InboundsPage() {
               )}
 
               {protocol !== 'shadowsocks' && (security === 'tls' || ['hysteria2', 'tuic', 'anytls', 'naive'].includes(protocol)) && (
-                <Card size="small" title="TLS 证书配置 (ACME 托管或节点本地路径)">
+                <Card size="small" title={tx('TLS 证书配置 (ACME 托管或节点本地路径)', 'TLS Certificate (ACME Managed or Node Path)')}>
                   {activeCoreType === 'sing-box' && (
                     <Alert
                       type="info"
                       showIcon
                       style={{ marginBottom: 16 }}
-                      title="启用 TLS 入站需要证书和私钥"
+                      title={tx('启用 TLS 入站需要证书和私钥', 'TLS inbound requires a certificate and private key')}
                       description={
                         <>
-                          {protocol === 'hysteria2' && 'Hysteria 2 的 QUIC 连接使用 TLS 加密，必须配置证书。'}
-                          请填写目标节点上可供内核读取的证书和私钥路径；使用可信证书时，SNI 域名应与证书匹配。
-                          也可以开启自动生成自签证书，在没有域名或证书时快速测试。
-                          自签证书会保存在目标节点，生成的订阅会自动跳过证书校验，无法验证服务器身份；正式使用建议配置可信证书。
+                          {protocol === 'hysteria2' && tx('Hysteria 2 的 QUIC 连接使用 TLS 加密，必须配置证书。', 'Hysteria 2 QUIC connections use TLS and require a certificate. ')}
+                          {tx(
+                            '请填写目标节点上可供内核读取的证书和私钥路径；使用可信证书时，SNI 域名应与证书匹配。也可以开启自动生成自签证书，在没有域名或证书时快速测试。自签证书会保存在目标节点，生成的订阅会自动跳过证书校验，无法验证服务器身份；正式使用建议配置可信证书。',
+                            'Enter the certificate and key paths readable by the core on the target node; when using a trusted cert, SNI should match it. Alternatively enable auto self-signed certs for quick testing without a domain (subscriptions will skip cert verification; use trusted certs for production).',
+                          )}
                         </>
                       }
                     />
                   )}
-                  <Form.Item name="tlsServerName" label="SNI 域名" extra="使用可信证书时，填写证书对应的域名">
+                  <Form.Item name="tlsServerName" label={tx('SNI 域名', 'SNI Domain')} extra={tx('使用可信证书时，填写证书对应的域名', 'Enter the certificate domain when using a trusted certificate')}>
                     <Input placeholder="node.example.com" />
                   </Form.Item>
                   <Form.Item
                     name="tlsManagedCertificateId"
-                    label="ACME 托管证书"
-                    extra="先在“证书管理”申请并下发到当前节点；续期后 Agent 会自动重启关联内核加载新证书。"
+                    label={tx('ACME 托管证书', 'ACME Managed Certificate')}
+                    extra={tx('先在“证书管理”申请并下发到当前节点；续期后 Agent 会自动重启关联内核加载新证书。', 'Issue and deploy on the Certificates page first; Agent automatically reloads the core on renewal.')}
                   >
                     <Select
                       allowClear
-                      placeholder="选择已下发到当前节点的证书，或留空手动填写路径"
+                      placeholder={tx('选择已下发到当前节点的证书，或留空手动填写路径', 'Select a certificate deployed to this node, or leave blank to enter paths')}
                       options={managedCertificates
                         .filter((certificate) => Boolean(certificate.nodePaths[String(watchedNodeId)]) && certificate.status === 'active')
                         .map((certificate) => ({
                           value: certificate.id,
-                          label: `${certificate.domains.join(', ')} · 到期 ${new Date(certificate.notAfter).toLocaleDateString()}`,
+                          label: `${certificate.domains.join(', ')} · ${tx('到期', 'Expires')} ${new Date(certificate.notAfter).toLocaleDateString()}`,
                         }))}
                     />
                   </Form.Item>
                   {activeCoreType === 'sing-box' && (
                     <div className="mcui-form-grid-2">
-                      <Form.Item name="tlsSelfSigned" label="自动生成自签证书 (无域名测试)" valuePropName="checked">
+                      <Form.Item name="tlsSelfSigned" label={tx('自动生成自签证书 (无域名测试)', 'Auto Self-Signed Cert (testing)')} valuePropName="checked">
                         <Switch />
                       </Form.Item>
                       <Form.Item
                         name="tlsInsecure"
-                        label="订阅标记跳过证书校验 (insecure)"
+                        label={tx('订阅标记跳过证书校验 (insecure)', 'Allow Insecure in Subscription')}
                         valuePropName="checked"
-                        extra="跳过校验无法验证服务器身份；自签证书的订阅始终跳过校验"
+                        extra={tx('跳过校验无法验证服务器身份；自签证书的订阅始终跳过校验', 'Skips server identity verification; always enabled for self-signed certs')}
                       >
                         <Switch />
                       </Form.Item>
@@ -2357,15 +2390,15 @@ export default function InboundsPage() {
                   <div className="mcui-form-grid-2">
                     <Form.Item
                       name="tlsCertFile"
-                      label="证书路径 (fullchain.pem)"
-                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: '请选择托管证书、填写节点路径，或开启自签证书' }] : []}
+                      label={tx('证书路径 (fullchain.pem)', 'Certificate Path (fullchain.pem)')}
+                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: tx('请选择托管证书、填写节点路径，或开启自签证书', 'Select a managed cert, enter a path, or enable self-signed') }] : []}
                     >
                       <Input placeholder="/etc/ssl/certs/node.pem" disabled={(activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)) || Boolean(tlsManagedCertificateId)} />
                     </Form.Item>
                     <Form.Item
                       name="tlsKeyFile"
-                      label="私钥路径 (privkey.key)"
-                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: '请选择托管证书、填写节点路径，或开启自签证书' }] : []}
+                      label={tx('私钥路径 (privkey.key)', 'Private Key Path (privkey.key)')}
+                      rules={activeCoreType === 'sing-box' && inboundEnabled !== false && !tlsSelfSigned && !tlsManagedCertificateId ? [{ required: true, whitespace: true, message: tx('请选择托管证书、填写节点路径，或开启自签证书', 'Select a managed cert, enter a path, or enable self-signed') }] : []}
                     >
                       <Input placeholder="/etc/ssl/private/node.key" disabled={(activeCoreType === 'sing-box' && Boolean(tlsSelfSigned)) || Boolean(tlsManagedCertificateId)} />
                     </Form.Item>

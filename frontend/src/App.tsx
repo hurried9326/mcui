@@ -194,11 +194,11 @@ export default function App() {
 
   useEffect(() => {
     if (!user) {
-      document.title = '登录 · MCUI 控制面板';
+      document.title = tx('登录 · MCUI 控制面板', 'Sign In · MCUI Panel');
       return;
     }
-    document.title = activeRouteMeta ? `${activeRouteMeta.label} · MCUI` : 'MCUI 控制面板';
-  }, [user, activeRouteMeta]);
+    document.title = activeRouteMeta ? `${activeRouteMeta.label} · MCUI` : tx('MCUI 控制面板', 'MCUI Panel');
+  }, [user, activeRouteMeta, tx]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -458,7 +458,7 @@ export default function App() {
                 />
                 <div className="mcui-header-title-wrap">
                   <Typography.Text strong className="mcui-header-title" style={{ fontSize: 14.5 }}>
-                    {activeRouteMeta?.label ?? 'MCUI 控制面板'}
+                    {activeRouteMeta?.label ?? tx('MCUI 控制面板', 'MCUI Panel')}
                   </Typography.Text>
                   {!isMobile && activeRouteMeta?.subtitle && (
                     <Typography.Text type="secondary" className="mcui-header-subtitle" style={{ fontSize: 12 }}>
@@ -536,11 +536,11 @@ export default function App() {
                   element={
                     <Result
                       status="404"
-                      title="页面不存在"
-                      subTitle={`未找到路径 ${location.pathname}，请返回控制面板概览页。`}
+                      title={tx('页面不存在', 'Page Not Found')}
+                      subTitle={tx(`未找到路径 ${location.pathname}，请返回控制面板概览页。`, `Path ${location.pathname} was not found.`)}
                       extra={
                         <Button type="primary" onClick={() => navigate('/overview')}>
-                          返回概览
+                          {tx('返回概览', 'Back to Overview')}
                         </Button>
                       }
                     />

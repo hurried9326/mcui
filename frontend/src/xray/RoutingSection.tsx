@@ -31,12 +31,13 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useMemo, useState } from 'react';
 import { copyToClipboard, type XrayRoutingRule } from '../api';
+import { useI18n } from '../i18n';
 import {
-  BLOCK_DOMAINS_OPTIONS,
-  DOMAINS_OPTIONS,
-  IPS_OPTIONS,
+  getBlockDomainsOptions,
+  getDomainsOptions,
+  getIpsOptions,
+  getRoutingRulePresets,
   ROUTING_DOMAIN_STRATEGIES,
-  ROUTING_RULE_PRESETS,
   SERVICES_OPTIONS,
 } from './constants';
 import { parseCommaList, summarizeRoutingRule, validateRoutingRule } from './outboundAdapter';
@@ -97,8 +98,6 @@ function dedupeOptions(
   }
   return out;
 }
-
-const ALL_DOMAIN_OPTIONS = dedupeOptions([DOMAINS_OPTIONS, BLOCK_DOMAINS_OPTIONS, SERVICES_OPTIONS]);
 
 function extractRuleForm(rule?: XrayRoutingRule | null): RuleFormState {
   if (!rule) {
@@ -182,6 +181,7 @@ export default function RoutingSection({
   inboundTagOptions,
   clientEmailOptions,
 }: RoutingSectionProps) {
+  const { tx } = useI18n();
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
   const [editingRuleIdx, setEditingRuleIdx] = useState<number | null>(null);
   const [ruleTab, setRuleTab] = useState<'form' | 'json'>('form');
@@ -191,6 +191,15 @@ export default function RoutingSection({
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
   const [importJsonText, setImportJsonText] = useState('');
+
+  const ipsOptions = useMemo(() => getIpsOptions(tx), [tx]);
+  const domainsOptions = useMemo(() => getDomainsOptions(tx), [tx]);
+  const blockDomainsOptions = useMemo(() => getBlockDomainsOptions(tx), [tx]);
+  const routingRulePresets = useMemo(() => getRoutingRulePresets(tx), [tx]);
+  const allDomainOptions = useMemo(
+    () => dedupeOptions([domainsOptions, blockDomainsOptions, SERVICES_OPTIONS]),
+    [domainsOptions, blockDomainsOptions],
+  );
 
   const targetType = Form.useWatch('targetType', ruleForm) || 'outbound';
 
@@ -259,12 +268,12 @@ export default function RoutingSection({
       try {
         const parsed = JSON.parse(ruleJsonText) as XrayRoutingRule;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('规则 JSON 必须是对象');
+          throw new Error(tx('规则 JSON 必须是对象', 'Rule JSON must be an object'));
         }
         ruleForm.resetFields();
         ruleForm.setFieldsValue(extractRuleForm(parsed));
       } catch (err) {
-        message.error(err instanceof Error ? err.message : '规则 JSON 格式错误');
+        message.error(err instanceof Error ? err.message : tx('规则 JSON 格式错误', 'Invalid rule JSON format'));
         return;
       }
     }
@@ -272,7 +281,7 @@ export default function RoutingSection({
   };
 
   const saveRule = (nextRule: XrayRoutingRule) => {
-    const err = validateRoutingRule(nextRule);
+    const err = validateRoutingRule(nextRule, tx);
     if (err) {
       message.error(err);
       return;
@@ -289,7 +298,9 @@ export default function RoutingSection({
       if (nextRule.outboundTag === 'blocked') syncOutbound(draft, 'blocked', blockedSettings);
     });
     setRuleModalOpen(false);
-    message.success(editingRuleIdx === null ? '已添加路由规则' : '已更新路由规则');
+    message.success(
+      editingRuleIdx === null ? tx('已添加路由规则', 'Routing rule added') : tx('已更新路由规则', 'Routing rule updated'),
+    );
   };
 
   const handleRuleModalOk = async () => {
@@ -297,11 +308,11 @@ export default function RoutingSection({
       try {
         const parsed = JSON.parse(ruleJsonText) as XrayRoutingRule;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('规则 JSON 必须是对象');
+          throw new Error(tx('规则 JSON 必须是对象', 'Rule JSON must be an object'));
         }
         saveRule({ type: 'field', ...parsed });
       } catch (err) {
-        message.error(err instanceof Error ? err.message : 'JSON 解析失败');
+        message.error(err instanceof Error ? err.message : tx('JSON 解析失败', 'Failed to parse JSON'));
       }
       return;
     }
@@ -310,7 +321,7 @@ export default function RoutingSection({
   };
 
   const applyPreset = (presetKey: string) => {
-    const preset = ROUTING_RULE_PRESETS.find((p) => p.key === presetKey);
+    const preset = routingRulePresets.find((p) => p.key === presetKey);
     if (!preset) return;
     mutateTemplate((draft) => {
       if (!draft.routing) draft.routing = { rules: [] };
@@ -320,7 +331,7 @@ export default function RoutingSection({
       if (cloned.outboundTag === 'direct') syncOutbound(draft, 'direct', directSettings);
       if (cloned.outboundTag === 'blocked') syncOutbound(draft, 'blocked', blockedSettings);
     });
-    message.success(`已追加预设规则：${preset.label}`);
+    message.success(tx(`已追加预设规则：${preset.label}`, `Added preset rule: ${preset.label}`));
   };
 
   const handleImportRulesJson = () => {
@@ -332,11 +343,13 @@ export default function RoutingSection({
           ? ((parsed as any).rules as XrayRoutingRule[])
           : null;
       if (!list) {
-        throw new Error('请输入规则 JSON 数组，或包含 rules 数组的对象');
+        throw new Error(
+          tx('请输入规则 JSON 数组，或包含 rules 数组的对象', 'Please enter a rules JSON array or an object containing a rules array'),
+        );
       }
       for (let i = 0; i < list.length; i += 1) {
-        const err = validateRoutingRule(list[i]);
-        if (err) throw new Error(`第 ${i + 1} 条规则无效：${err}`);
+        const err = validateRoutingRule(list[i], tx);
+        if (err) throw new Error(tx(`第 ${i + 1} 条规则无效：${err}`, `Rule #${i + 1} is invalid: ${err}`));
       }
       mutateTemplate((draft) => {
         if (!draft.routing) draft.routing = { rules: [] };
@@ -346,9 +359,13 @@ export default function RoutingSection({
       });
       setImportModalOpen(false);
       setImportJsonText('');
-      message.success(`已${importMode === 'replace' ? '覆盖' : '追加'}导入 ${list.length} 条规则`);
+      message.success(
+        importMode === 'replace'
+          ? tx(`已覆盖导入 ${list.length} 条规则`, `Replaced with ${list.length} imported rules`)
+          : tx(`已追加导入 ${list.length} 条规则`, `Appended ${list.length} imported rules`),
+      );
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '规则 JSON 导入失败');
+      message.error(err instanceof Error ? err.message : tx('规则 JSON 导入失败', 'Failed to import rules JSON'));
     }
   };
 
@@ -364,7 +381,7 @@ export default function RoutingSection({
 
   const ruleColumns: ColumnsType<XrayRoutingRule & { __idx: number }> = [
     {
-      title: '启用',
+      title: tx('启用', 'Enabled'),
       width: 68,
       render: (_, row) => (
         <Switch
@@ -380,7 +397,7 @@ export default function RoutingSection({
       ),
     },
     {
-      title: '顺序',
+      title: tx('顺序', 'Order'),
       width: 100,
       render: (_, row) => (
         <Space size={2}>
@@ -403,11 +420,11 @@ export default function RoutingSection({
       ),
     },
     {
-      title: '目标出站 / 均衡器',
+      title: tx('目标出站 / 均衡器', 'Target Outbound / Balancer'),
       width: 170,
       render: (_, row) => {
         if (row.balancerTag) {
-          return <Tag color="purple">均衡: {row.balancerTag}</Tag>;
+          return <Tag color="purple">{tx('均衡', 'Balancer')}: {row.balancerTag}</Tag>;
         }
         const tag = row.outboundTag || '-';
         const color = tag === 'blocked' ? 'red' : tag === 'direct' ? 'green' : 'blue';
@@ -415,26 +432,26 @@ export default function RoutingSection({
       },
     },
     {
-      title: '匹配条件与备注',
+      title: tx('匹配条件与备注', 'Matchers & Note'),
       render: (_, row) => (
         <Space orientation="vertical" size={2}>
           <Space size={6} wrap>
-            {row.enabled === false && <Tag color="default">已禁用</Tag>}
+            {row.enabled === false && <Tag color="default">{tx('已禁用', 'Disabled')}</Tag>}
             {row.comment && <Tag color="cyan">{row.comment}</Tag>}
           </Space>
           <Text style={{ fontSize: 13 }} type={row.enabled === false ? 'secondary' : undefined}>
-            {summarizeRoutingRule(row)}
+            {summarizeRoutingRule(row, tx)}
           </Text>
         </Space>
       ),
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       width: 155,
       render: (_, row) => (
         <Space size={4}>
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEditRule(row.__idx)}>
-            编辑
+            {tx('编辑', 'Edit')}
           </Button>
           <Button
             type="link"
@@ -449,10 +466,10 @@ export default function RoutingSection({
               });
             }}
           >
-            复制
+            {tx('复制', 'Clone')}
           </Button>
           <Popconfirm
-            title="确认删除该路由规则？"
+            title={tx('确认删除该路由规则？', 'Delete this routing rule?')}
             onConfirm={() => {
               mutateTemplate((draft) => {
                 draft.routing?.rules?.splice(row.__idx, 1);
@@ -478,18 +495,23 @@ export default function RoutingSection({
         items={[
         {
           key: 'basic',
-          label: '基础分流 (RoutingBasic)',
+          label: tx('基础分流 (RoutingBasic)', 'Basic Routing (RoutingBasic)'),
           children: (
             <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
               <Alert
                 type="info"
                 showIcon
-                title="未命中下方任何路由规则的流量，将由第一个出站（默认出站）转发。直连 / 屏蔽规则会自动联动创建对应的 direct / blocked 出站。"
+                title={tx(
+                  '未命中下方任何路由规则的流量，将由第一个出站（默认出站）转发。直连 / 屏蔽规则会自动联动创建对应的 direct / blocked 出站。',
+                  'Traffic matching no rule below goes through the first outbound (default outbound). Direct / block rules automatically manage direct / blocked outbounds.',
+                )}
               />
 
               <div className="mcui-form-grid-2">
                 <div className="mcui-field">
-                  <Text className="mcui-field-label">路由域名解析策略 (domainStrategy)</Text>
+                  <Text className="mcui-field-label">
+                    {tx('路由域名解析策略 (domainStrategy)', 'Routing Domain Strategy (domainStrategy)')}
+                  </Text>
                   <Select
                     style={{ width: '100%' }}
                     value={domainStrategy}
@@ -497,10 +519,19 @@ export default function RoutingSection({
                       value: v,
                       label:
                         v === 'IPIfNonMatch'
-                          ? 'IPIfNonMatch (域名未匹配时再解析 IP 匹配)'
+                          ? tx(
+                              'IPIfNonMatch (域名未匹配时再解析 IP 匹配)',
+                              'IPIfNonMatch (resolve IP only if domain does not match)',
+                            )
                           : v === 'IPOnDemand'
-                            ? 'IPOnDemand (遇到 IP 规则即触发解析)'
-                            : 'AsIs (仅按域名/目标原生匹配)',
+                            ? tx(
+                                'IPOnDemand (遇到 IP 规则即触发解析)',
+                                'IPOnDemand (resolve immediately when hitting IP rule)',
+                              )
+                            : tx(
+                                'AsIs (仅按域名/目标原生匹配)',
+                                'AsIs (match domain/target as-is without DNS resolution)',
+                              ),
                     }))}
                     onChange={(val) => {
                       mutateTemplate((draft) => {
@@ -512,7 +543,9 @@ export default function RoutingSection({
                 </div>
 
                 <div className="mcui-field">
-                  <Text className="mcui-field-label">默认出站 (outbounds[0])</Text>
+                  <Text className="mcui-field-label">
+                    {tx('默认出站 (outbounds[0])', 'Default Outbound (outbounds[0])')}
+                  </Text>
                   <Select
                     style={{ width: '100%' }}
                     value={defaultOutboundTag}
@@ -527,10 +560,12 @@ export default function RoutingSection({
               </div>
 
               <div className="mcui-form-section">
-                <div className="mcui-form-section-title">一键屏蔽规则 (自动路由到 blocked)</div>
+                <div className="mcui-form-section-title">
+                  {tx('一键屏蔽规则 (自动路由到 blocked)', 'Quick Block Rules (route to blocked)')}
+                </div>
                 <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                   <Space style={{ justifyContent: 'space-between', width: '100%' }}>
-                    <span>屏蔽 BitTorrent / PT 流量 (bittorrent 协议)</span>
+                    <span>{tx('屏蔽 BitTorrent / PT 流量 (bittorrent 协议)', 'Block BitTorrent / PT Traffic (bittorrent protocol)')}</span>
                     <Switch
                       checked={torrentBlocked}
                       onChange={(checked) => {
@@ -546,13 +581,13 @@ export default function RoutingSection({
                   </Space>
 
                   <div>
-                    <Text>屏蔽目标 IP / GeoIP</Text>
+                    <Text>{tx('屏蔽目标 IP / GeoIP', 'Block Target IP / GeoIP')}</Text>
                     <Select
                       mode="tags"
                       style={{ width: '100%', marginTop: 4 }}
-                      placeholder="选择或输入 CIDR / geoip:private / geoip:cn"
+                      placeholder={tx('选择或输入 CIDR / geoip:private / geoip:cn', 'Select or enter CIDR / geoip:private / geoip:cn')}
                       value={blockedIPs}
-                      options={IPS_OPTIONS}
+                      options={ipsOptions}
                       onChange={(v) => {
                         mutateTemplate((draft) => {
                           ruleSetter(draft, 'blocked', 'ip', v);
@@ -563,13 +598,13 @@ export default function RoutingSection({
                   </div>
 
                   <div>
-                    <Text>屏蔽目标域名 / GeoSite</Text>
+                    <Text>{tx('屏蔽目标域名 / GeoSite', 'Block Target Domain / GeoSite')}</Text>
                     <Select
                       mode="tags"
                       style={{ width: '100%', marginTop: 4 }}
-                      placeholder="选择或输入 geosite:category-ads-all / domain:example.com"
+                      placeholder={tx('选择或输入 geosite:category-ads-all / domain:example.com', 'Select or enter geosite:category-ads-all / domain:example.com')}
                       value={blockedDomains}
-                      options={BLOCK_DOMAINS_OPTIONS}
+                      options={blockDomainsOptions}
                       onChange={(v) => {
                         mutateTemplate((draft) => {
                           ruleSetter(draft, 'blocked', 'domain', v);
@@ -582,16 +617,18 @@ export default function RoutingSection({
               </div>
 
               <div className="mcui-form-section">
-                <div className="mcui-form-section-title">直连与指定出口分流</div>
+                <div className="mcui-form-section-title">
+                  {tx('直连与指定出口分流', 'Direct & Egress Routing')}
+                </div>
                 <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                   <div>
-                    <Text>直连目标 IP (路由到 direct)</Text>
+                    <Text>{tx('直连目标 IP (路由到 direct)', 'Direct Target IPs (route to direct)')}</Text>
                     <Select
                       mode="tags"
                       style={{ width: '100%', marginTop: 4 }}
-                      placeholder="选择或输入 geoip:cn / geoip:private"
+                      placeholder={tx('选择或输入 geoip:cn / geoip:private', 'Select or enter geoip:cn / geoip:private')}
                       value={directIPs}
-                      options={IPS_OPTIONS}
+                      options={ipsOptions}
                       onChange={(v) => {
                         mutateTemplate((draft) => {
                           ruleSetter(draft, 'direct', 'ip', v);
@@ -602,13 +639,13 @@ export default function RoutingSection({
                   </div>
 
                   <div>
-                    <Text>直连目标域名 (路由到 direct)</Text>
+                    <Text>{tx('直连目标域名 (路由到 direct)', 'Direct Target Domains (route to direct)')}</Text>
                     <Select
                       mode="tags"
                       style={{ width: '100%', marginTop: 4 }}
-                      placeholder="选择或输入 geosite:cn / geosite:apple"
+                      placeholder={tx('选择或输入 geosite:cn / geosite:apple', 'Select or enter geosite:cn / geosite:apple')}
                       value={directDomains}
-                      options={DOMAINS_OPTIONS}
+                      options={domainsOptions}
                       onChange={(v) => {
                         mutateTemplate((draft) => {
                           ruleSetter(draft, 'direct', 'domain', v);
@@ -619,11 +656,16 @@ export default function RoutingSection({
                   </div>
 
                   <div>
-                    <Text>强制 IPv4 出口域名 (自动同步 IPv4 Freedom 出站)</Text>
+                    <Text>
+                      {tx('强制 IPv4 出口域名 (自动同步 IPv4 Freedom 出站)', 'Force IPv4 Egress Domains (auto-syncs IPv4 Freedom outbound)')}
+                    </Text>
                     <Select
                       mode="tags"
                       style={{ width: '100%', marginTop: 4 }}
-                      placeholder="选择或输入需要走 IPv4 出口的服务，如 geosite:openai / geosite:google"
+                      placeholder={tx(
+                        '选择或输入需要走 IPv4 出口的服务，如 geosite:openai / geosite:google',
+                        'Select or enter services to route via IPv4, e.g. geosite:openai / geosite:google',
+                      )}
                       value={ipv4Domains}
                       options={SERVICES_OPTIONS}
                       onChange={(v) => {
@@ -641,23 +683,23 @@ export default function RoutingSection({
         },
         {
           key: 'rules',
-          label: `路由规则 (${rules.length})`,
+          label: tx(`路由规则 (${rules.length})`, `Routing Rules (${rules.length})`),
           children: (
             <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
               <Space wrap>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openAddRule}>
-                  添加规则
+                  {tx('添加规则', 'Add Rule')}
                 </Button>
                 <Dropdown
                   menu={{
-                    items: ROUTING_RULE_PRESETS.map((p) => ({
+                    items: routingRulePresets.map((p) => ({
                       key: p.key,
                       label: p.label,
                       onClick: () => applyPreset(p.key),
                     })),
                   }}
                 >
-                  <Button icon={<PlusOutlined />}>快捷预设规则</Button>
+                  <Button icon={<PlusOutlined />}>{tx('快捷预设规则', 'Quick Presets')}</Button>
                 </Dropdown>
                 <Button
                   icon={<ImportOutlined />}
@@ -666,17 +708,17 @@ export default function RoutingSection({
                     setImportModalOpen(true);
                   }}
                 >
-                  导入规则 JSON
+                  {tx('导入规则 JSON', 'Import Rules JSON')}
                 </Button>
                 <Button
                   icon={<CopyOutlined />}
                   onClick={() =>
                     copyToClipboard(JSON.stringify(rules, null, 2)).then(() =>
-                      message.success('已复制全部路由规则 JSON'),
+                      message.success(tx('已复制全部路由规则 JSON', 'Copied all routing rules JSON')),
                     )
                   }
                 >
-                  复制规则 JSON
+                  {tx('复制规则 JSON', 'Copy Rules JSON')}
                 </Button>
               </Space>
 
@@ -687,7 +729,16 @@ export default function RoutingSection({
                 columns={ruleColumns}
                 dataSource={ruleRows}
                 pagination={false}
-                locale={{ emptyText: <Empty description="暂无自定义路由规则，可点击添加或使用基础分流" /> }}
+                locale={{
+                  emptyText: (
+                    <Empty
+                      description={tx(
+                        '暂无自定义路由规则，可点击添加或使用基础分流',
+                        'No custom routing rules; click Add or use Basic Routing',
+                      )}
+                    />
+                  ),
+                }}
               />
             </Space>
           ),
@@ -697,12 +748,16 @@ export default function RoutingSection({
       {/* Rule Edit/Add Modal */}
       <Modal
         open={ruleModalOpen}
-        title={editingRuleIdx === null ? '添加路由规则' : `编辑路由规则 #${editingRuleIdx + 1}`}
+        title={
+          editingRuleIdx === null
+            ? tx('添加路由规则', 'Add Routing Rule')
+            : tx(`编辑路由规则 #${editingRuleIdx + 1}`, `Edit Routing Rule #${editingRuleIdx + 1}`)
+        }
         width={720}
         onCancel={() => setRuleModalOpen(false)}
         onOk={handleRuleModalOk}
-        okText="保存规则"
-        cancelText="取消"
+        okText={tx('保存规则', 'Save Rule')}
+        cancelText={tx('取消', 'Cancel')}
         destroyOnHidden
       >
         <Tabs
@@ -711,86 +766,89 @@ export default function RoutingSection({
           items={[
             {
               key: 'form',
-              label: '可视化表单',
+              label: tx('可视化表单', 'Visual Form'),
               children: (
                 <Form form={ruleForm} layout="vertical" size="middle">
                   <div className="mcui-form-grid-2">
-                    <Form.Item label="启用此规则 (enabled)" name="enabled" valuePropName="checked">
+                    <Form.Item label={tx('启用此规则 (enabled)', 'Enable Rule (enabled)')} name="enabled" valuePropName="checked">
                       <Switch />
                     </Form.Item>
-                    <Form.Item label="备注 (comment，仅面板展示不下发核心)" name="comment">
-                      <Input placeholder="例如：屏蔽 BT / OpenAI 走日本" />
+                    <Form.Item label={tx('备注 (comment，仅面板展示不下发核心)', 'Note (comment, panel-only)')} name="comment">
+                      <Input placeholder={tx('例如：屏蔽 BT / OpenAI 走日本', 'e.g. Block BT / Route OpenAI via JP')} />
                     </Form.Item>
                   </div>
 
                   <div className="mcui-form-grid-2">
-                    <Form.Item label="转发目标类型" name="targetType">
+                    <Form.Item label={tx('转发目标类型', 'Target Type')} name="targetType">
                       <Radio.Group optionType="button" buttonStyle="solid">
-                        <Radio.Button value="outbound">指定出站 (outboundTag)</Radio.Button>
-                        <Radio.Button value="balancer">负载均衡 (balancerTag)</Radio.Button>
+                        <Radio.Button value="outbound">{tx('指定出站 (outboundTag)', 'Outbound (outboundTag)')}</Radio.Button>
+                        <Radio.Button value="balancer">{tx('负载均衡 (balancerTag)', 'Balancer (balancerTag)')}</Radio.Button>
                       </Radio.Group>
                     </Form.Item>
 
                     {targetType === 'outbound' ? (
                       <Form.Item
-                        label="目标出站 Tag (outboundTag)"
+                        label={tx('目标出站 Tag (outboundTag)', 'Target Outbound Tag (outboundTag)')}
                         name="outboundTag"
-                        rules={[{ required: true, message: '请选择或输入目标出站 Tag' }]}
+                        rules={[{ required: true, message: tx('请选择或输入目标出站 Tag', 'Please select or enter target outbound tag') }]}
                       >
                         <AutoComplete options={outboundTagOptions} placeholder="direct / blocked / proxy-out" />
                       </Form.Item>
                     ) : (
                       <Form.Item
-                        label="目标负载均衡 Tag (balancerTag)"
+                        label={tx('目标负载均衡 Tag (balancerTag)', 'Target Balancer Tag (balancerTag)')}
                         name="balancerTag"
-                        rules={[{ required: true, message: '请选择目标负载均衡器' }]}
+                        rules={[{ required: true, message: tx('请选择目标负载均衡器', 'Please select a target balancer') }]}
                       >
-                        <Select options={balancerTagOptions} placeholder="选择负载均衡器" />
+                        <Select options={balancerTagOptions} placeholder={tx('选择负载均衡器', 'Select balancer')} />
                       </Form.Item>
                     )}
                   </div>
 
                   <div className="mcui-form-grid-2">
-                    <Form.Item label="入站 Tag (inboundTag)" name="inboundTag">
+                    <Form.Item label={tx('入站 Tag (inboundTag)', 'Inbound Tag (inboundTag)')} name="inboundTag">
                       <Select
                         mode="tags"
                         options={inboundTagOptions}
-                        placeholder="留空则匹配所有入站"
+                        placeholder={tx('留空则匹配所有入站', 'Leave empty to match all inbounds')}
                       />
                     </Form.Item>
-                    <Form.Item label="协议嗅探类型 (protocol)" name="protocol">
+                    <Form.Item label={tx('协议嗅探类型 (protocol)', 'Sniffed Protocol (protocol)')} name="protocol">
                       <Select
                         mode="tags"
                         options={['http', 'tls', 'bittorrent', 'quic'].map((v) => ({ value: v, label: v }))}
-                        placeholder="如 bittorrent / http / tls"
+                        placeholder={tx('如 bittorrent / http / tls', 'e.g. bittorrent / http / tls')}
                       />
                     </Form.Item>
                   </div>
 
-                  <Form.Item label="域名匹配 (domain)" name="domain">
+                  <Form.Item label={tx('域名匹配 (domain)', 'Domain Match (domain)')} name="domain">
                     <Select
                       mode="tags"
-                      options={ALL_DOMAIN_OPTIONS}
-                      placeholder="例如 geosite:cn, full:example.com, regexp:.*\\.cn$"
+                      options={allDomainOptions}
+                      placeholder={tx(
+                        '例如 geosite:cn, full:example.com, regexp:.*\\.cn$',
+                        'e.g. geosite:cn, full:example.com, regexp:.*\\.cn$',
+                      )}
                     />
                   </Form.Item>
 
-                  <Form.Item label="目标 IP 匹配 (ip)" name="ip">
+                  <Form.Item label={tx('目标 IP 匹配 (ip)', 'Destination IP Match (ip)')} name="ip">
                     <Select
                       mode="tags"
-                      options={IPS_OPTIONS}
-                      placeholder="例如 geoip:private, geoip:cn, 1.1.1.1/32"
+                      options={ipsOptions}
+                      placeholder={tx('例如 geoip:private, geoip:cn, 1.1.1.1/32', 'e.g. geoip:private, geoip:cn, 1.1.1.1/32')}
                     />
                   </Form.Item>
 
                   <div className="mcui-form-grid-3">
-                    <Form.Item label="目标端口 (port)" name="port">
+                    <Form.Item label={tx('目标端口 (port)', 'Destination Port (port)')} name="port">
                       <Input placeholder="80,443,1000-2000" />
                     </Form.Item>
-                    <Form.Item label="传输网络 (network)" name="network">
+                    <Form.Item label={tx('传输网络 (network)', 'Network')} name="network">
                       <Select
                         options={[
-                          { value: '', label: '全部 (TCP+UDP)' },
+                          { value: '', label: tx('全部 (TCP+UDP)', 'All (TCP+UDP)') },
                           { value: 'tcp', label: 'tcp' },
                           { value: 'udp', label: 'udp' },
                           { value: 'tcp,udp', label: 'tcp,udp' },
@@ -798,24 +856,24 @@ export default function RoutingSection({
                       />
                     </Form.Item>
                     <Form.Item label="vlessRoute" name="vlessRoute">
-                      <Input placeholder="可选 VLESS route port" />
+                      <Input placeholder={tx('可选 VLESS route port', 'Optional VLESS route port')} />
                     </Form.Item>
-                    <Form.Item label="源 IP (sourceIP / 逗号分隔)" name="sourceIP">
+                    <Form.Item label={tx('源 IP (sourceIP / 逗号分隔)', 'Source IP (sourceIP, comma-separated)')} name="sourceIP">
                       <Input placeholder="10.0.0.0/8, geoip:private" />
                     </Form.Item>
-                    <Form.Item label="源端口 (sourcePort)" name="sourcePort">
-                      <Input placeholder="例如 1000-65535" />
+                    <Form.Item label={tx('源端口 (sourcePort)', 'Source Port (sourcePort)')} name="sourcePort">
+                      <Input placeholder={tx('例如 1000-65535', 'e.g. 1000-65535')} />
                     </Form.Item>
-                    <Form.Item label="本地端口 (localPort)" name="localPort">
-                      <Input placeholder="可选" />
+                    <Form.Item label={tx('本地端口 (localPort)', 'Local Port (localPort)')} name="localPort">
+                      <Input placeholder={tx('可选', 'Optional')} />
                     </Form.Item>
                   </div>
 
-                  <Form.Item label="指定用户邮箱 (user)" name="user">
+                  <Form.Item label={tx('指定用户邮箱 (user)', 'User Emails (user)')} name="user">
                     <Select
                       mode="tags"
                       options={clientEmailOptions}
-                      placeholder="留空则对所有用户生效"
+                      placeholder={tx('留空则对所有用户生效', 'Leave empty to apply to all users')}
                     />
                   </Form.Item>
 
@@ -823,9 +881,9 @@ export default function RoutingSection({
                     {(fields, { add, remove }) => (
                       <div>
                         <Space style={{ marginBottom: 8 }}>
-                          <Text strong>HTTP 头部属性匹配 (attrs)</Text>
+                          <Text strong>{tx('HTTP 头部属性匹配 (attrs)', 'HTTP Header Attributes (attrs)')}</Text>
                           <Button size="small" icon={<PlusOutlined />} onClick={() => add({ key: '', value: '' })}>
-                            添加属性
+                            {tx('添加属性', 'Add Attr')}
                           </Button>
                         </Space>
                         {fields.map((field) => (
@@ -835,13 +893,13 @@ export default function RoutingSection({
                             style={{ marginBottom: 8 }}
                           >
                             <Form.Item name={[field.name, 'key']} style={{ flex: 1, minWidth: 180, marginBottom: 0 }}>
-                              <Input placeholder="Header 键，如 :method 或 User-Agent" />
+                              <Input placeholder={tx('Header 键，如 :method 或 User-Agent', 'Header key, e.g. :method or User-Agent')} />
                             </Form.Item>
                             <Form.Item name={[field.name, 'value']} style={{ flex: 1, minWidth: 180, marginBottom: 0 }}>
-                              <Input placeholder="匹配值，如 GET" />
+                              <Input placeholder={tx('匹配值，如 GET', 'Match value, e.g. GET')} />
                             </Form.Item>
                             <Button danger size="small" onClick={() => remove(field.name)}>
-                              移除
+                              {tx('移除', 'Remove')}
                             </Button>
                           </div>
                         ))}
@@ -853,7 +911,7 @@ export default function RoutingSection({
             },
             {
               key: 'json',
-              label: 'JSON 配置',
+              label: tx('JSON 配置', 'JSON Config'),
               children: (
                 <Space orientation="vertical" size="small" style={{ width: '100%' }}>
                   <Space>
@@ -862,14 +920,18 @@ export default function RoutingSection({
                       icon={<SyncOutlined />}
                       onClick={() => handleRuleTabChange('form')}
                     >
-                      同步回表单
+                      {tx('同步回表单', 'Sync to Form')}
                     </Button>
                     <Button
                       size="small"
                       icon={<CopyOutlined />}
-                      onClick={() => copyToClipboard(ruleJsonText).then(() => message.success('已复制规则 JSON'))}
+                      onClick={() =>
+                        copyToClipboard(ruleJsonText).then(() =>
+                          message.success(tx('已复制规则 JSON', 'Copied rule JSON')),
+                        )
+                      }
                     >
-                      复制 JSON
+                      {tx('复制 JSON', 'Copy JSON')}
                     </Button>
                   </Space>
                   <Input.TextArea
@@ -889,12 +951,12 @@ export default function RoutingSection({
       {/* Import Rules Modal */}
       <Modal
         open={importModalOpen}
-        title="导入路由规则 JSON"
+        title={tx('导入路由规则 JSON', 'Import Routing Rules JSON')}
         width={640}
         onCancel={() => setImportModalOpen(false)}
         onOk={handleImportRulesJson}
-        okText="执行导入"
-        cancelText="取消"
+        okText={tx('执行导入', 'Import')}
+        cancelText={tx('取消', 'Cancel')}
       >
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Radio.Group
@@ -902,15 +964,18 @@ export default function RoutingSection({
             onChange={(e) => setImportMode(e.target.value)}
             optionType="button"
           >
-            <Radio.Button value="append">追加到现有规则末尾</Radio.Button>
-            <Radio.Button value="replace">覆盖替换全部规则</Radio.Button>
+            <Radio.Button value="append">{tx('追加到现有规则末尾', 'Append to existing rules')}</Radio.Button>
+            <Radio.Button value="replace">{tx('覆盖替换全部规则', 'Replace all rules')}</Radio.Button>
           </Radio.Group>
           <Input.TextArea
             className="mono"
             rows={12}
             value={importJsonText}
             onChange={(e) => setImportJsonText(e.target.value)}
-            placeholder='粘贴 JSON 数组 [ { "type": "field", ... } ] 或 { "rules": [...] }'
+            placeholder={tx(
+              '粘贴 JSON 数组 [ { "type": "field", ... } ] 或 { "rules": [...] }',
+              'Paste JSON array [ { "type": "field", ... } ] or { "rules": [...] }',
+            )}
             style={{ fontSize: 12 }}
           />
         </Space>

@@ -5,6 +5,7 @@ import { ClusterOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest, type CoreType, type NodeItem } from './api';
 import { getCoreDescriptor, getInstalledCores } from './cores';
+import { useI18n } from './i18n';
 import XrayRoutingPage from './XrayRoutingPage';
 import SingboxRoutingPage from './SingboxRoutingPage';
 
@@ -61,6 +62,7 @@ function writeStoredRoutingSelection(nodeId: number, core: RoutingCoreType) {
 }
 
 export default function RoutingPage() {
+  const { tx } = useI18n();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [dirty, setDirty] = useState(false);
@@ -154,10 +156,10 @@ export default function RoutingPage() {
 
     if (dirty) {
       Modal.confirm({
-        title: '存在未保存的路由修改',
-        content: '切换节点将丢弃当前未保存的修改，是否继续？',
-        okText: '放弃修改并切换',
-        cancelText: '继续编辑',
+        title: tx('存在未保存的路由修改', 'Unsaved routing changes'),
+        content: tx('切换节点将丢弃当前未保存的修改，是否继续？', 'Switching nodes will discard unsaved changes. Continue?'),
+        okText: tx('放弃修改并切换', 'Discard & Switch'),
+        cancelText: tx('继续编辑', 'Keep Editing'),
         okButtonProps: { danger: true },
         onOk: applySwitch,
       });
@@ -182,10 +184,10 @@ export default function RoutingPage() {
 
     if (dirty) {
       Modal.confirm({
-        title: '存在未保存的路由修改',
-        content: '切换内核将丢弃当前未保存的修改，是否继续？',
-        okText: '放弃修改并切换',
-        cancelText: '继续编辑',
+        title: tx('存在未保存的路由修改', 'Unsaved routing changes'),
+        content: tx('切换内核将丢弃当前未保存的修改，是否继续？', 'Switching cores will discard unsaved changes. Continue?'),
+        okText: tx('放弃修改并切换', 'Discard & Switch'),
+        cancelText: tx('继续编辑', 'Keep Editing'),
         okButtonProps: { danger: true },
         onOk: applySwitch,
       });
@@ -210,19 +212,19 @@ export default function RoutingPage() {
   const coreOptions = useMemo(
     () =>
       SUPPORTED_CORES.map((ct) => {
-        const desc = getCoreDescriptor(ct);
+        const desc = getCoreDescriptor(ct, tx);
         const slot = selectedNode?.cores?.find((c) => c.coreType === ct);
         return {
           value: ct,
           label: slot?.installed
-            ? `${desc.name} (${slot.installedVersion || '已安装'})`
-            : `${desc.name} (未安装)`,
+            ? `${desc.name} (${slot.installedVersion || tx('已安装', 'Installed')})`
+            : `${desc.name} (${tx('未安装', 'Uninstalled')})`,
           installed: Boolean(slot?.installed),
           version: slot?.installedVersion || '',
           desc,
         };
       }),
-    [selectedNode],
+    [selectedNode, tx],
   );
 
   const selectors = (
@@ -233,7 +235,7 @@ export default function RoutingPage() {
         value={selectedNodeId || undefined}
         onChange={(v) => handleSelectNode(Number(v))}
         suffixIcon={<ClusterOutlined />}
-        placeholder="选择目标节点"
+        placeholder={tx('选择目标节点', 'Select target node')}
         style={{ minWidth: 220 }}
         filterOption={(input, option) =>
           (option?.searchText ?? '').includes(input.trim().toLowerCase())
@@ -250,7 +252,7 @@ export default function RoutingPage() {
               <Space size={4}>
                 {d.installedCores.length > 0 ? (
                   d.installedCores.map((ct) => {
-                    const desc = getCoreDescriptor(ct);
+                    const desc = getCoreDescriptor(ct, tx);
                     return (
                       <Tag key={ct} color={desc.tagColor} style={{ marginInlineEnd: 0 }}>
                         {desc.name}
@@ -258,7 +260,7 @@ export default function RoutingPage() {
                     );
                   })
                 ) : (
-                  <Tag style={{ marginInlineEnd: 0 }}>未装内核</Tag>
+                  <Tag style={{ marginInlineEnd: 0 }}>{tx('未装内核', 'No Core')}</Tag>
                 )}
               </Space>
             </div>
@@ -276,7 +278,7 @@ export default function RoutingPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <Typography.Text strong={d.installed}>{d.desc.name}</Typography.Text>
               <Tag color={d.installed ? d.desc.tagColor : 'default'} style={{ marginInlineEnd: 0 }}>
-                {d.installed ? d.version || '已安装' : '未安装'}
+                {d.installed ? d.version || tx('已安装', 'Installed') : tx('未安装', 'Uninstalled')}
               </Tag>
             </div>
           );
@@ -298,9 +300,9 @@ export default function RoutingPage() {
   if (!nodesLoading && nodes.length === 0) {
     return (
       <Card className="mcui-card">
-        <Empty description="暂无纳管节点，请先前往节点管理添加服务器">
+        <Empty description={tx('暂无纳管节点，请先前往节点管理添加服务器', 'No managed nodes yet — add a node first')}>
           <Button type="primary" onClick={() => navigate('/nodes')}>
-            前往节点管理
+            {tx('前往节点管理', 'Go to Nodes')}
           </Button>
         </Empty>
       </Card>

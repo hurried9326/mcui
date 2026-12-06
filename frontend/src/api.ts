@@ -1,3 +1,5 @@
+import { tr } from './i18n';
+
 export type CoreType = 'xray' | 'sing-box' | 'mita' | (string & {});
 export type CoreState = 'uninstalled' | 'installing' | 'stopped' | 'running' | 'error';
 export type ProtocolType =
@@ -231,6 +233,7 @@ export interface LDAPSettings {
   insecureSkipVerify: boolean;
   bindDn: string;
   bindPassword?: string;
+  clearBindPassword?: boolean;
   baseDn: string;
   userFilter: string;
   emailAttr: string;
@@ -430,17 +433,21 @@ export interface BackupSettings {
   schedule: 'off' | 'daily' | 'weekly';
   target: 's3' | 'webdav' | 'telegram';
   encryptPassphrase?: string;
+  clearEncryptPassphrase?: boolean;
   s3Endpoint?: string;
   s3Region?: string;
   s3Bucket?: string;
   s3Prefix?: string;
   s3AccessKey?: string;
   s3SecretKey?: string;
+  clearS3SecretKey?: boolean;
   s3PathStyle: boolean;
   webdavUrl?: string;
   webdavUsername?: string;
   webdavPassword?: string;
+  clearWebdavPassword?: boolean;
   telegramBotToken?: string;
+  clearTelegramBotToken?: boolean;
   telegramChatId?: string;
   lastBackupAt?: number;
   lastBackupError?: string;
@@ -689,5 +696,5 @@ export async function copyToClipboard(text: string): Promise<void> {
     document.body.removeChild(ta);
     if (ok) return;
   }
-  throw new Error('复制失败，请手动复制');
+  throw new Error(tr('复制失败，请手动复制', 'Copy failed, please copy manually'));
 }

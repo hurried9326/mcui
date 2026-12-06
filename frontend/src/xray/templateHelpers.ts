@@ -1,4 +1,5 @@
 import type { XrayOutbound, XrayRoutingBalancer, XrayRoutingRule } from '../api';
+import { tr, type TxFn } from '../i18n';
 import type { XrayTemplateState } from './types';
 
 export const BITTORRENT_PROTOCOLS = ['bittorrent'];
@@ -222,7 +223,11 @@ export function resolveLoopbackFallback(t: XrayTemplateState, fallbackTag?: stri
   return balancerTagFromLoopback(fallbackTag) || fallbackTag;
 }
 
-export function ensureBalancerLoopback(t: XrayTemplateState, targetBalancerTag: string): void {
+export function ensureBalancerLoopback(
+  t: XrayTemplateState,
+  targetBalancerTag: string,
+  tx: TxFn = tr,
+): void {
   const lbTag = loopbackTagFor(targetBalancerTag);
   if (!Array.isArray(t.outbounds)) t.outbounds = [];
   const existingIdx = t.outbounds.findIndex((o) => o.tag === lbTag);
@@ -253,7 +258,7 @@ export function ensureBalancerLoopback(t: XrayTemplateState, targetBalancerTag: 
     t.routing.rules.splice(insertAt, 0, {
       type: 'field',
       enabled: true,
-      comment: `均衡回落 -> ${targetBalancerTag}`,
+      comment: tx(`均衡回落 -> ${targetBalancerTag}`, `Balancer fallback -> ${targetBalancerTag}`),
       inboundTag: [lbTag],
       balancerTag: targetBalancerTag,
     });

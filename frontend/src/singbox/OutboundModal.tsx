@@ -14,11 +14,12 @@ import {
   message,
 } from 'antd';
 import { useEffect, useState } from 'react';
+import { useI18n } from '../i18n';
 import {
   SINGBOX_FINGERPRINTS,
-  SINGBOX_OUTBOUND_PROTOCOLS,
   SINGBOX_SS_METHODS,
-  SINGBOX_TRANSPORTS,
+  getSingboxOutboundProtocols,
+  getSingboxTransports,
 } from './constants';
 import { parseShareLinkToSingboxOutbound } from './outboundLinkParser';
 import type { SingboxOutbound } from './types';
@@ -223,10 +224,14 @@ export default function SingboxOutboundModal({
   onCancel,
   onSave,
 }: SingboxOutboundModalProps) {
+  const { tx } = useI18n();
   const [form] = Form.useForm<FormValues>();
   const [activeTab, setActiveTab] = useState<'form' | 'json'>('form');
   const [jsonText, setJsonText] = useState('');
   const [linkInput, setLinkInput] = useState('');
+
+  const outboundProtocols = getSingboxOutboundProtocols(tx);
+  const transports = getSingboxTransports(tx);
 
   const type = Form.useWatch('type', form) || 'vless';
   const transportType = Form.useWatch('transportType', form) || '';
@@ -251,9 +256,9 @@ export default function SingboxOutboundModal({
       const extracted = extractForm(parsed);
       form.setFieldsValue(extracted);
       setJsonText(JSON.stringify(parsed, null, 2));
-      message.success(`已解析 ${parsed.type} 链接并填充表单`);
+      message.success(tx(`已解析 ${parsed.type} 链接并填充表单`, `Parsed ${parsed.type} link and filled form`));
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '链接解析失败');
+      message.error(err instanceof Error ? err.message : tx('链接解析失败', 'Failed to parse link'));
     }
   };
 
@@ -269,7 +274,7 @@ export default function SingboxOutboundModal({
       form.setFieldsValue(extractForm(parsed));
       setActiveTab('form');
     } catch {
-      message.error('JSON 语法有误，无法切回表单');
+      message.error(tx('JSON 语法有误，无法切回表单', 'Invalid JSON syntax, cannot switch back to form'));
     }
   };
 
@@ -278,17 +283,17 @@ export default function SingboxOutboundModal({
       try {
         const parsed = JSON.parse(jsonText) as SingboxOutbound;
         if (!parsed?.tag?.trim() || !parsed?.type?.trim()) {
-          message.error('出站 JSON 必须包含 tag 和 type');
+          message.error(tx('出站 JSON 必须包含 tag 和 type', 'Outbound JSON must include tag and type'));
           return;
         }
         const originalTag = mode === 'edit' ? initialOutbound?.tag : undefined;
         if (parsed.tag !== originalTag && existingTags.includes(parsed.tag)) {
-          message.error(`标签 "${parsed.tag}" 已存在`);
+          message.error(tx(`标签 "${parsed.tag}" 已存在`, `Tag "${parsed.tag}" already exists`));
           return;
         }
         onSave(parsed);
       } catch {
-        message.error('JSON 语法有误');
+        message.error(tx('JSON 语法有误', 'Invalid JSON syntax'));
       }
       return;
     }
@@ -296,7 +301,7 @@ export default function SingboxOutboundModal({
     const originalTag = mode === 'edit' ? initialOutbound?.tag : undefined;
     const tag = vals.tag.trim();
     if (tag !== originalTag && existingTags.includes(tag)) {
-      message.error(`标签 "${tag}" 已存在`);
+      message.error(tx(`标签 "${tag}" 已存在`, `Tag "${tag}" already exists`));
       return;
     }
     onSave(buildOutboundFromForm(vals, initialOutbound));
@@ -308,24 +313,31 @@ export default function SingboxOutboundModal({
   return (
     <Modal
       open={open}
-      title={mode === 'add' ? '添加 sing-box 出站' : `编辑出站: ${initialOutbound?.tag || ''}`}
+      title={
+        mode === 'add'
+          ? tx('添加 sing-box 出站', 'Add sing-box Outbound')
+          : tx(`编辑出站: ${initialOutbound?.tag || ''}`, `Edit Outbound: ${initialOutbound?.tag || ''}`)
+      }
       width={720}
       onCancel={onCancel}
       onOk={() => void handleOk()}
-      okText="保存出站"
-      cancelText="取消"
+      okText={tx('保存出站', 'Save Outbound')}
+      cancelText={tx('取消', 'Cancel')}
       destroyOnHidden
     >
       <Space orientation="vertical" size={12} style={{ width: '100%' }}>
         <Space.Compact style={{ width: '100%' }}>
           <Input
             prefix={<LinkOutlined />}
-            placeholder="粘贴分享链接一键解析填充 (vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks://)"
+            placeholder={tx(
+              '粘贴分享链接一键解析填充 (vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks://)',
+              'Paste share link to parse & fill (vless:// / vmess:// / trojan:// / ss:// / hy2:// / tuic:// / socks://)',
+            )}
             value={linkInput}
             onChange={(e) => setLinkInput(e.target.value)}
           />
           <Button type="primary" ghost onClick={handleParseLink} disabled={!linkInput.trim()}>
-            解析填充
+            {tx('解析填充', 'Parse & Fill')}
           </Button>
         </Space.Compact>
 
@@ -335,19 +347,19 @@ export default function SingboxOutboundModal({
           items={[
             {
               key: 'form',
-              label: '可视化表单',
+              label: tx('可视化表单', 'Visual Form'),
               children: (
                 <Form form={form} layout="vertical" size="small">
                   <div className="mcui-form-grid-2">
                     <Form.Item
                       name="tag"
-                      label="标签 (tag)"
-                      rules={[{ required: true, whitespace: true, message: '请输入唯一标签' }]}
+                      label={tx('标签 (tag)', 'Tag (tag)')}
+                      rules={[{ required: true, whitespace: true, message: tx('请输入唯一标签', 'Please enter a unique tag') }]}
                     >
-                      <Input placeholder="例如 proxy-hk" />
+                      <Input placeholder={tx('例如 proxy-hk', 'e.g. proxy-hk')} />
                     </Form.Item>
-                    <Form.Item name="type" label="协议类型 (type)" rules={[{ required: true }]}>
-                      <Select options={SINGBOX_OUTBOUND_PROTOCOLS} />
+                    <Form.Item name="type" label={tx('协议类型 (type)', 'Protocol Type (type)')} rules={[{ required: true }]}>
+                      <Select options={outboundProtocols} />
                     </Form.Item>
                   </div>
 
@@ -355,15 +367,15 @@ export default function SingboxOutboundModal({
                     <div className="mcui-form-grid-2">
                       <Form.Item
                         name="server"
-                        label="服务器地址 (server)"
-                        rules={[{ required: true, message: '请输入服务器地址' }]}
+                        label={tx('服务器地址 (server)', 'Server Address (server)')}
+                        rules={[{ required: true, message: tx('请输入服务器地址', 'Please enter server address') }]}
                       >
-                        <Input placeholder="example.com 或 IP" />
+                        <Input placeholder={tx('example.com 或 IP', 'example.com or IP')} />
                       </Form.Item>
                       <Form.Item
                         name="server_port"
-                        label="端口 (server_port)"
-                        rules={[{ required: true, message: '请输入端口' }]}
+                        label={tx('端口 (server_port)', 'Port (server_port)')}
+                        rules={[{ required: true, message: tx('请输入端口', 'Please enter port') }]}
                       >
                         <InputNumber min={1} max={65535} style={{ width: '100%' }} />
                       </Form.Item>
@@ -372,11 +384,11 @@ export default function SingboxOutboundModal({
 
                   {(type === 'vless' || type === 'vmess' || type === 'tuic') && (
                     <div className="mcui-form-grid-2">
-                      <Form.Item name="uuid" label="UUID" rules={[{ required: true, message: '请输入 UUID' }]}>
+                      <Form.Item name="uuid" label="UUID" rules={[{ required: true, message: tx('请输入 UUID', 'Please enter UUID') }]}>
                         <Input className="mono" />
                       </Form.Item>
                       {type === 'vless' && (
-                        <Form.Item name="flow" label="Flow (可选)">
+                        <Form.Item name="flow" label={tx('Flow (可选)', 'Flow (optional)')}>
                           <Select
                             allowClear
                             options={[{ value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' }]}
@@ -384,7 +396,7 @@ export default function SingboxOutboundModal({
                         </Form.Item>
                       )}
                       {type === 'vmess' && (
-                        <Form.Item name="vmessSecurity" label="加密方式">
+                        <Form.Item name="vmessSecurity" label={tx('加密方式', 'Encryption')}>
                           <Select
                             options={['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero'].map((v) => ({
                               value: v,
@@ -394,7 +406,7 @@ export default function SingboxOutboundModal({
                         </Form.Item>
                       )}
                       {type === 'tuic' && (
-                        <Form.Item name="congestion_control" label="拥塞控制">
+                        <Form.Item name="congestion_control" label={tx('拥塞控制', 'Congestion Control')}>
                           <Select options={['bbr', 'cubic', 'new_reno'].map((v) => ({ value: v, label: v }))} />
                         </Form.Item>
                       )}
@@ -403,10 +415,10 @@ export default function SingboxOutboundModal({
 
                   {type === 'shadowsocks' && (
                     <div className="mcui-form-grid-2">
-                      <Form.Item name="method" label="加密方式 (method)" rules={[{ required: true }]}>
+                      <Form.Item name="method" label={tx('加密方式 (method)', 'Method (method)')} rules={[{ required: true }]}>
                         <Select showSearch options={SINGBOX_SS_METHODS} />
                       </Form.Item>
-                      <Form.Item name="password" label="密码 (password)" rules={[{ required: true }]}>
+                      <Form.Item name="password" label={tx('密码 (password)', 'Password (password)')} rules={[{ required: true }]}>
                         <Input.Password />
                       </Form.Item>
                     </div>
@@ -415,8 +427,8 @@ export default function SingboxOutboundModal({
                   {(type === 'trojan' || type === 'hysteria2' || type === 'anytls' || type === 'tuic') && (
                     <Form.Item
                       name="password"
-                      label="密码 (password)"
-                      rules={type === 'tuic' ? undefined : [{ required: true, message: '请输入密码' }]}
+                      label={tx('密码 (password)', 'Password (password)')}
+                      rules={type === 'tuic' ? undefined : [{ required: true, message: tx('请输入密码', 'Please enter password') }]}
                     >
                       <Input.Password />
                     </Form.Item>
@@ -424,10 +436,10 @@ export default function SingboxOutboundModal({
 
                   {(type === 'socks' || type === 'http') && (
                     <div className="mcui-form-grid-2">
-                      <Form.Item name="username" label="用户名 (可选)">
+                      <Form.Item name="username" label={tx('用户名 (可选)', 'Username (optional)')}>
                         <Input />
                       </Form.Item>
-                      <Form.Item name="password" label="密码 (可选)">
+                      <Form.Item name="password" label={tx('密码 (可选)', 'Password (optional)')}>
                         <Input.Password />
                       </Form.Item>
                     </div>
@@ -436,15 +448,15 @@ export default function SingboxOutboundModal({
                   {['vless', 'vmess', 'trojan'].includes(type) && (
                     <>
                       <Divider style={{ margin: '8px 0' }} />
-                      <Form.Item name="transportType" label="传输层 (transport)">
-                        <Select options={SINGBOX_TRANSPORTS} />
+                      <Form.Item name="transportType" label={tx('传输层 (transport)', 'Transport (transport)')}>
+                        <Select options={transports} />
                       </Form.Item>
                       {(transportType === 'ws' || transportType === 'httpupgrade' || transportType === 'http') && (
                         <div className="mcui-form-grid-2">
-                          <Form.Item name="transportPath" label="路径 (path)">
+                          <Form.Item name="transportPath" label={tx('路径 (path)', 'Path (path)')}>
                             <Input placeholder="/" />
                           </Form.Item>
-                          <Form.Item name="transportHost" label="Host / 伪装域名">
+                          <Form.Item name="transportHost" label={tx('Host / 伪装域名', 'Host / Spoof Domain')}>
                             <Input placeholder="example.com" />
                           </Form.Item>
                         </div>
@@ -462,17 +474,17 @@ export default function SingboxOutboundModal({
                       <Divider style={{ margin: '8px 0' }} />
                       <Space size={24} wrap style={{ marginBottom: 8 }}>
                         {!['hysteria2', 'tuic', 'anytls'].includes(type) && (
-                          <Form.Item name="tlsEnabled" label="启用 TLS" valuePropName="checked" style={{ marginBottom: 0 }}>
+                          <Form.Item name="tlsEnabled" label={tx('启用 TLS', 'Enable TLS')} valuePropName="checked" style={{ marginBottom: 0 }}>
                             <Switch />
                           </Form.Item>
                         )}
                         {needsTls && type === 'vless' && (
-                          <Form.Item name="realityEnabled" label="启用 REALITY" valuePropName="checked" style={{ marginBottom: 0 }}>
+                          <Form.Item name="realityEnabled" label={tx('启用 REALITY', 'Enable REALITY')} valuePropName="checked" style={{ marginBottom: 0 }}>
                             <Switch />
                           </Form.Item>
                         )}
                         {needsTls && (
-                          <Form.Item name="tlsInsecure" label="跳过证书验证 (insecure)" valuePropName="checked" style={{ marginBottom: 0 }}>
+                          <Form.Item name="tlsInsecure" label={tx('跳过证书验证 (insecure)', 'Skip Cert Verification (insecure)')} valuePropName="checked" style={{ marginBottom: 0 }}>
                             <Switch />
                           </Form.Item>
                         )}
@@ -481,9 +493,9 @@ export default function SingboxOutboundModal({
                       {needsTls && (
                         <div className="mcui-form-grid-2">
                           <Form.Item name="tlsServerName" label="SNI (server_name)">
-                            <Input placeholder="留空则使用服务器地址" />
+                            <Input placeholder={tx('留空则使用服务器地址', 'Leave blank to use server address')} />
                           </Form.Item>
-                          <Form.Item name="utlsFingerprint" label="uTLS 指纹">
+                          <Form.Item name="utlsFingerprint" label={tx('uTLS 指纹', 'uTLS Fingerprint')}>
                             <Select allowClear options={SINGBOX_FINGERPRINTS} />
                           </Form.Item>
                         </div>
@@ -494,7 +506,7 @@ export default function SingboxOutboundModal({
                           <Form.Item
                             name="realityPublicKey"
                             label="REALITY Public Key"
-                            rules={[{ required: true, message: '请输入 public_key' }]}
+                            rules={[{ required: true, message: tx('请输入 public_key', 'Please enter public_key') }]}
                           >
                             <Input className="mono" />
                           </Form.Item>
@@ -507,10 +519,10 @@ export default function SingboxOutboundModal({
                   )}
 
                   <Divider style={{ margin: '8px 0' }} />
-                  <Form.Item name="detour" label="前置链式代理 (detour)">
+                  <Form.Item name="detour" label={tx('前置链式代理 (detour)', 'Upstream Chained Proxy (detour)')}>
                     <Select
                       allowClear
-                      placeholder="留空则直连目标服务器"
+                      placeholder={tx('留空则直连目标服务器', 'Leave blank to connect directly')}
                       options={targetOptions
                         .filter((t) => t !== form.getFieldValue('tag'))
                         .map((t) => ({ value: t, label: t }))}
@@ -521,10 +533,10 @@ export default function SingboxOutboundModal({
             },
             {
               key: 'json',
-              label: '原始 JSON',
+              label: tx('原始 JSON', 'Raw JSON'),
               children: (
                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                  <Alert type="info" showIcon title="可直接编辑 sing-box 出站 JSON 对象，保存时按 JSON 结构写入。" />
+                  <Alert type="info" showIcon title={tx('可直接编辑 sing-box 出站 JSON 对象，保存时按 JSON 结构写入。', 'Directly edit the sing-box outbound JSON object; saved as JSON structure.')} />
                   <Input.TextArea
                     className="mono"
                     rows={16}

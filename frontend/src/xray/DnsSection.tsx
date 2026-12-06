@@ -27,12 +27,13 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useMemo, useState } from 'react';
 import type { XrayDnsConfig, XrayDnsServerEntry, XrayDnsServerObject, XrayFakeDnsEntry } from '../api';
+import { useI18n } from '../i18n';
 import {
-  BLOCK_DOMAINS_OPTIONS,
   DNS_PRESETS,
   DNS_QUERY_STRATEGIES,
-  DOMAINS_OPTIONS,
-  IPS_OPTIONS,
+  getBlockDomainsOptions,
+  getDomainsOptions,
+  getIpsOptions,
 } from './constants';
 import { parseCommaList } from './outboundAdapter';
 import type { XrayTemplateState } from './types';
@@ -151,10 +152,15 @@ function isPrivateDnsAddress(addr: string): boolean {
 }
 
 export default function DnsSection({ template, mutateTemplate }: DnsSectionProps) {
+  const { tx } = useI18n();
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [editingServerIdx, setEditingServerIdx] = useState<number | null>(null);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [serverForm] = Form.useForm<DnsServerFormState>();
+
+  const domainsOptions = useMemo(() => getDomainsOptions(tx), [tx]);
+  const blockDomainsOptions = useMemo(() => getBlockDomainsOptions(tx), [tx]);
+  const ipsOptions = useMemo(() => getIpsOptions(tx), [tx]);
 
   const [newHostKey, setNewHostKey] = useState('');
   const [newHostVals, setNewHostVals] = useState('');
@@ -220,7 +226,11 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
       }
     });
     setServerModalOpen(false);
-    message.success(editingServerIdx === null ? '已添加 DNS 服务器' : '已更新 DNS 服务器');
+    message.success(
+      editingServerIdx === null
+        ? tx('已添加 DNS 服务器', 'DNS server added')
+        : tx('已更新 DNS 服务器', 'DNS server updated'),
+    );
   };
 
   const moveServer = (idx: number, delta: number) => {
@@ -243,7 +253,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
         mode === 'replace' ? [...presetServers] : [...(draft.dns.servers || []), ...presetServers];
     });
     setPresetsModalOpen(false);
-    message.success('已应用 DNS 预设');
+    message.success(tx('已应用 DNS 预设', 'DNS preset applied'));
   };
 
   const hostRows = useMemo(() => {
@@ -258,7 +268,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
     const key = newHostKey.trim();
     const vals = parseCommaList(newHostVals);
     if (!key || vals.length === 0) {
-      message.warning('请输入域名与映射 IP/目标');
+      message.warning(tx('请输入域名与映射 IP/目标', 'Please enter a domain and mapped IP/target'));
       return;
     }
     mutateTemplate((draft) => {
@@ -272,7 +282,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
 
   const serverColumns: ColumnsType<{ entry: XrayDnsServerEntry; __idx: number }> = [
     {
-      title: '顺序',
+      title: tx('顺序', 'Order'),
       width: 95,
       render: (_, row) => (
         <Space size={2}>
@@ -295,7 +305,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
       ),
     },
     {
-      title: 'DNS 地址',
+      title: tx('DNS 地址', 'DNS Address'),
       render: (_, row) => {
         const addr = serverAddr(row.entry);
         return (
@@ -308,19 +318,19 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
       },
     },
     {
-      title: '作用域 / 期望 IP',
+      title: tx('作用域 / 期望 IP', 'Scope / Expected IPs'),
       render: (_, row) => {
-        if (typeof row.entry === 'string') return <Text type="secondary">全局默认</Text>;
+        if (typeof row.entry === 'string') return <Text type="secondary">{tx('全局默认', 'Global default')}</Text>;
         const parts: string[] = [];
-        if (row.entry.domains?.length) parts.push(`域名:${row.entry.domains.join(',')}`);
+        if (row.entry.domains?.length) parts.push(`${tx('域名', 'Domains')}:${row.entry.domains.join(',')}`);
         const exp = row.entry.expectedIPs || row.entry.expectIPs;
-        if (exp?.length) parts.push(`期望IP:${exp.join(',')}`);
+        if (exp?.length) parts.push(`${tx('期望IP', 'ExpectedIPs')}:${exp.join(',')}`);
         if (row.entry.queryStrategy) parts.push(row.entry.queryStrategy);
-        return <Text type="secondary">{parts.join(' | ') || '默认参数'}</Text>;
+        return <Text type="secondary">{parts.join(' | ') || tx('默认参数', 'Default options')}</Text>;
       },
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       width: 120,
       render: (_, row) => (
         <Space size={4}>
@@ -333,10 +343,10 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
               setServerModalOpen(true);
             }}
           >
-            编辑
+            {tx('编辑', 'Edit')}
           </Button>
           <Popconfirm
-            title="删除该 DNS 服务器？"
+            title={tx('删除该 DNS 服务器？', 'Delete this DNS server?')}
             onConfirm={() =>
               mutateTemplate((draft) => {
                 draft.dns?.servers?.splice(row.__idx, 1);
@@ -359,11 +369,11 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
         <Space>
-          <Text strong>启用节点内置 Xray DNS 模块</Text>
+          <Text strong>{tx('启用节点内置 Xray DNS 模块', 'Enable Built-in Xray DNS Module')}</Text>
           <Switch checked={Boolean(dns)} onChange={toggleDns} />
         </Space>
         <Space>
-          <Text strong>FakeDNS 虚拟 IP 池 ({fakedns.length})</Text>
+          <Text strong>{tx(`FakeDNS 虚拟 IP 池 (${fakedns.length})`, `FakeDNS Virtual IP Pool (${fakedns.length})`)}</Text>
           <Switch
             checked={Boolean(template.fakedns && template.fakedns.length > 0)}
             onChange={(checked) =>
@@ -383,12 +393,20 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
         <Alert
           type="warning"
           showIcon
-          title="检测到 DNS 服务器包含内网地址（如 localhost / 127.0.0.1），且路由规则存在 geoip:private -> blocked。若出站域名需要内网 DNS 解析，请确认路由规则顺序或对 dns.tag 放行直连。"
+          title={tx(
+            '检测到 DNS 服务器包含内网地址（如 localhost / 127.0.0.1），且路由规则存在 geoip:private -> blocked。若出站域名需要内网 DNS 解析，请确认路由规则顺序或对 dns.tag 放行直连。',
+            'A private DNS server address (e.g. localhost / 127.0.0.1) is configured while routing blocks geoip:private. Ensure routing rule order or allow direct traffic for dns.tag if needed.',
+          )}
         />
       )}
 
       {!dns && (!template.fakedns || template.fakedns.length === 0) ? (
-        <Empty description="当前未启用 Xray 内置 DNS 与 FakeDNS，节点将使用系统默认解析。" />
+        <Empty
+          description={tx(
+            '当前未启用 Xray 内置 DNS 与 FakeDNS，节点将使用系统默认解析。',
+            'Built-in Xray DNS and FakeDNS are disabled; the node will use system DNS resolution.',
+          )}
+        />
       ) : (
         <Tabs
           type="card"
@@ -397,7 +415,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
               ? [
                   {
                     key: 'servers',
-                    label: `DNS 服务器 (${servers.length})`,
+                    label: tx(`DNS 服务器 (${servers.length})`, `DNS Servers (${servers.length})`),
                     children: (
                       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                         <Space wrap>
@@ -409,13 +427,16 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                               setServerModalOpen(true);
                             }}
                           >
-                            添加 DNS 服务器
+                            {tx('添加 DNS 服务器', 'Add DNS Server')}
                           </Button>
                           <Button
                             icon={<ThunderboltOutlined />}
                             onClick={() => setPresetsModalOpen(true)}
                           >
-                            从 DNS 预设导入 (Cloudflare / Google / AdGuard)
+                            {tx(
+                              '从 DNS 预设导入 (Cloudflare / Google / AdGuard)',
+                              'Import from DNS Presets (Cloudflare / Google / AdGuard)',
+                            )}
                           </Button>
                         </Space>
 
@@ -426,26 +447,30 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                           columns={serverColumns}
                           dataSource={serverRows}
                           pagination={false}
-                          locale={{ emptyText: <Empty description="暂无 DNS 服务器" /> }}
+                          locale={{ emptyText: <Empty description={tx('暂无 DNS 服务器', 'No DNS servers configured')} /> }}
                         />
                       </Space>
                     ),
                   },
                   {
                     key: 'settings',
-                    label: 'DNS 全局设置',
+                    label: tx('DNS 全局设置', 'Global DNS Settings'),
                     children: (
                       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                         <div className="mcui-form-grid-3">
                           <div className="mcui-field">
-                            <Text className="mcui-field-label">DNS 路由入站 Tag (dns.tag)</Text>
+                            <Text className="mcui-field-label">
+                              {tx('DNS 路由入站 Tag (dns.tag)', 'DNS Routing Inbound Tag (dns.tag)')}
+                            </Text>
                             <Input
                               value={dns.tag || 'dns_inbound'}
                               onChange={(e) => patchDns({ tag: e.target.value })}
                             />
                           </div>
                           <div className="mcui-field">
-                            <Text className="mcui-field-label">查询策略 (queryStrategy)</Text>
+                            <Text className="mcui-field-label">
+                              {tx('查询策略 (queryStrategy)', 'Query Strategy (queryStrategy)')}
+                            </Text>
                             <Select
                               style={{ width: '100%' }}
                               value={dns.queryStrategy || 'UseIP'}
@@ -454,9 +479,11 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                             />
                           </div>
                           <div className="mcui-field">
-                            <Text className="mcui-field-label">EDNS Client IP (clientIp，可选)</Text>
+                            <Text className="mcui-field-label">
+                              {tx('EDNS Client IP (clientIp，可选)', 'EDNS Client IP (clientIp, optional)')}
+                            </Text>
                             <Input
-                              placeholder="如 114.114.114.114"
+                              placeholder={tx('如 114.114.114.114', 'e.g. 114.114.114.114')}
                               value={dns.clientIp || ''}
                               onChange={(e) => patchDns({ clientIp: e.target.value })}
                             />
@@ -469,35 +496,35 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                               checked={Boolean(dns.disableCache)}
                               onChange={(v) => patchDns({ disableCache: v })}
                             />
-                            <Text>禁用缓存 (disableCache)</Text>
+                            <Text>{tx('禁用缓存 (disableCache)', 'Disable Cache (disableCache)')}</Text>
                           </Space>
                           <Space>
                             <Switch
                               checked={Boolean(dns.disableFallback)}
                               onChange={(v) => patchDns({ disableFallback: v })}
                             />
-                            <Text>禁用回落 (disableFallback)</Text>
+                            <Text>{tx('禁用回落 (disableFallback)', 'Disable Fallback (disableFallback)')}</Text>
                           </Space>
                           <Space>
                             <Switch
                               checked={Boolean(dns.disableFallbackIfMatch)}
                               onChange={(v) => patchDns({ disableFallbackIfMatch: v })}
                             />
-                            <Text>域名命中即不回落</Text>
+                            <Text>{tx('域名命中即不回落', 'Disable Fallback If Matched')}</Text>
                           </Space>
                           <Space>
                             <Switch
                               checked={Boolean(dns.enableParallelQuery)}
                               onChange={(v) => patchDns({ enableParallelQuery: v })}
                             />
-                            <Text>并发查询</Text>
+                            <Text>{tx('并发查询', 'Parallel Query')}</Text>
                           </Space>
                           <Space>
                             <Switch
                               checked={Boolean(dns.useSystemHosts)}
                               onChange={(v) => patchDns({ useSystemHosts: v })}
                             />
-                            <Text>使用系统 Hosts</Text>
+                            <Text>{tx('使用系统 Hosts', 'Use System Hosts')}</Text>
                           </Space>
                           <Space>
                             <Switch
@@ -512,24 +539,24 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                   },
                   {
                     key: 'hosts',
-                    label: `静态 Hosts (${hostRows.length})`,
+                    label: tx(`静态 Hosts (${hostRows.length})`, `Static Hosts (${hostRows.length})`),
                     children: (
                       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                         <Space wrap>
                           <Input
-                            placeholder="域名或 geosite，如 dns.google"
+                            placeholder={tx('域名或 geosite，如 dns.google', 'Domain or geosite, e.g. dns.google')}
                             value={newHostKey}
                             onChange={(e) => setNewHostKey(e.target.value)}
                             style={{ width: 220 }}
                           />
                           <Input
-                            placeholder="映射 IP 或域名，多个逗号分隔"
+                            placeholder={tx('映射 IP 或域名，多个逗号分隔', 'Mapped IP or domain, comma-separated')}
                             value={newHostVals}
                             onChange={(e) => setNewHostVals(e.target.value)}
                             style={{ width: 260 }}
                           />
                           <Button type="primary" icon={<PlusOutlined />} onClick={addHostMapping}>
-                            添加 Hosts
+                            {tx('添加 Hosts', 'Add Hosts')}
                           </Button>
                         </Space>
 
@@ -539,9 +566,9 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                           pagination={false}
                           dataSource={hostRows}
                           columns={[
-                            { title: '域名 / Rule', dataIndex: 'domain', width: 240 },
+                            { title: tx('域名 / Rule', 'Domain / Rule'), dataIndex: 'domain', width: 240 },
                             {
-                              title: '映射目标',
+                              title: tx('映射目标', 'Mapped Targets'),
                               render: (_, row) => (
                                 <Space wrap>
                                   {row.values.map((v) => (
@@ -551,7 +578,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                               ),
                             },
                             {
-                              title: '操作',
+                              title: tx('操作', 'Actions'),
                               width: 90,
                               render: (_, row) => (
                                 <Button
@@ -564,7 +591,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                                     })
                                   }
                                 >
-                                  删除
+                                  {tx('删除', 'Delete')}
                                 </Button>
                               ),
                             },
@@ -592,7 +619,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                             })
                           }
                         >
-                          添加 IPv6 FakeDNS 池
+                          {tx('添加 IPv6 FakeDNS 池', 'Add IPv6 FakeDNS Pool')}
                         </Button>
                         <Table<XrayFakeDnsEntry>
                           rowKey={(_, idx) => String(idx)}
@@ -630,7 +657,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                               ),
                             },
                             {
-                              title: '操作',
+                              title: tx('操作', 'Actions'),
                               width: 90,
                               render: (_, __, idx) => (
                                 <Button
@@ -646,7 +673,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
                                     })
                                   }
                                 >
-                                  删除
+                                  {tx('删除', 'Delete')}
                                 </Button>
                               ),
                             },
@@ -664,54 +691,63 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
       {/* DNS Server Modal */}
       <Modal
         open={serverModalOpen}
-        title={editingServerIdx === null ? '添加 DNS 服务器' : '编辑 DNS 服务器'}
+        title={
+          editingServerIdx === null
+            ? tx('添加 DNS 服务器', 'Add DNS Server')
+            : tx('编辑 DNS 服务器', 'Edit DNS Server')
+        }
         width={680}
         onCancel={() => setServerModalOpen(false)}
         onOk={handleSaveServer}
-        okText="保存"
-        cancelText="取消"
+        okText={tx('保存', 'Save')}
+        cancelText={tx('取消', 'Cancel')}
         destroyOnHidden
       >
         <Form form={serverForm} layout="vertical" size="middle">
           <div className="mcui-form-grid-2">
             <Form.Item
-              label="DNS 服务器地址 (address)"
+              label={tx('DNS 服务器地址 (address)', 'DNS Server Address (address)')}
               name="address"
-              rules={[{ required: true, message: '请输入 DNS 地址' }]}
+              rules={[{ required: true, message: tx('请输入 DNS 地址', 'Please enter DNS address') }]}
             >
-              <Input placeholder="1.1.1.1 或 https://dns.google/dns-query 或 localhost" />
+              <Input
+                placeholder={tx(
+                  '1.1.1.1 或 https://dns.google/dns-query 或 localhost',
+                  '1.1.1.1 or https://dns.google/dns-query or localhost',
+                )}
+              />
             </Form.Item>
-            <Form.Item label="端口 (port)" name="port">
+            <Form.Item label={tx('端口 (port)', 'Port (port)')} name="port">
               <InputNumber min={1} max={65535} style={{ width: '100%' }} placeholder="53" />
             </Form.Item>
-            <Form.Item label="查询策略 (queryStrategy)" name="queryStrategy">
+            <Form.Item label={tx('查询策略 (queryStrategy)', 'Query Strategy (queryStrategy)')} name="queryStrategy">
               <Select options={DNS_QUERY_STRATEGIES.map((v) => ({ value: v, label: v }))} />
             </Form.Item>
-            <Form.Item label="出站路由标识 (tag，可选)" name="tag">
-              <Input placeholder="供 routing.inboundTag 匹配" />
+            <Form.Item label={tx('出站路由标识 (tag，可选)', 'Outbound Routing Tag (tag, optional)')} name="tag">
+              <Input placeholder={tx('供 routing.inboundTag 匹配', 'For routing.inboundTag matching')} />
             </Form.Item>
-            <Form.Item label="clientIP (可选)" name="clientIP">
+            <Form.Item label={tx('clientIP (可选)', 'clientIP (optional)')} name="clientIP">
               <Input placeholder="EDNS Client Subnet" />
             </Form.Item>
-            <Form.Item label="超时 (timeoutMs)" name="timeoutMs">
+            <Form.Item label={tx('超时 (timeoutMs)', 'Timeout (timeoutMs)')} name="timeoutMs">
               <InputNumber min={100} style={{ width: '100%' }} placeholder="4000" />
             </Form.Item>
           </div>
 
-          <Form.Item label="仅对该域名列表生效 (domains，可选)" name="domains">
+          <Form.Item label={tx('仅对该域名列表生效 (domains，可选)', 'Domains Scope (domains, optional)')} name="domains">
             <Select
               mode="tags"
-              options={[...DOMAINS_OPTIONS, ...BLOCK_DOMAINS_OPTIONS]}
-              placeholder="例如 geosite:cn"
+              options={[...domainsOptions, ...blockDomainsOptions]}
+              placeholder={tx('例如 geosite:cn', 'e.g. geosite:cn')}
             />
           </Form.Item>
 
           <div className="mcui-form-grid-2">
-            <Form.Item label="期望返回 IP (expectedIPs，可选)" name="expectedIPs">
-              <Select mode="tags" options={IPS_OPTIONS} placeholder="如 geoip:cn" />
+            <Form.Item label={tx('期望返回 IP (expectedIPs，可选)', 'Expected IPs (expectedIPs, optional)')} name="expectedIPs">
+              <Select mode="tags" options={ipsOptions} placeholder={tx('如 geoip:cn', 'e.g. geoip:cn')} />
             </Form.Item>
-            <Form.Item label="排除返回 IP (unexpectedIPs，可选)" name="unexpectedIPs">
-              <Select mode="tags" options={IPS_OPTIONS} placeholder="如 geoip:private" />
+            <Form.Item label={tx('排除返回 IP (unexpectedIPs，可选)', 'Unexpected IPs (unexpectedIPs, optional)')} name="unexpectedIPs">
+              <Select mode="tags" options={ipsOptions} placeholder={tx('如 geoip:private', 'e.g. geoip:private')} />
             </Form.Item>
           </div>
 
@@ -735,7 +771,7 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
       {/* DNS Presets Modal */}
       <Modal
         open={presetsModalOpen}
-        title="选择内置 DNS 快速预设"
+        title={tx('选择内置 DNS 快速预设', 'Select Built-in DNS Preset')}
         width={640}
         footer={null}
         onCancel={() => setPresetsModalOpen(false)}
@@ -770,10 +806,10 @@ export default function DnsSection({ template, mutateTemplate }: DnsSectionProps
               </div>
               <Space>
                 <Button size="small" onClick={() => applyDnsPreset(preset.servers, 'append')}>
-                  追加
+                  {tx('追加', 'Append')}
                 </Button>
                 <Button size="small" type="primary" onClick={() => applyDnsPreset(preset.servers, 'replace')}>
-                  替换列表
+                  {tx('替换列表', 'Replace List')}
                 </Button>
               </Space>
             </div>

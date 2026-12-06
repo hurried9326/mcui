@@ -1,4 +1,5 @@
 import type { CoreState, CoreType, InboundItem, NodeCore, NodeItem, ProtocolType } from './api';
+import { tr, type TxFn } from './i18n';
 
 export type TransportType = 'tcp' | 'ws' | 'grpc' | 'xhttp' | 'httpupgrade' | (string & {});
 export type SecurityType = 'none' | 'tls' | 'reality';
@@ -61,103 +62,111 @@ const SINGBOX_PROTOCOLS: CoreProtocolOption[] = [
 
 const CORE_ORDER: string[] = ['xray', 'sing-box', 'mita'];
 
-const DEFAULT_AWAITING_CONFIG_HINT = '当前节点暂无启用中的入站配置，添加并启用入站后将自动启动';
-
-const CORE_DESCRIPTORS: Record<string, CoreDescriptor> = {
-  xray: {
-    type: 'xray',
-    name: 'Xray',
-    fullName: 'Xray-core',
-    shortTag: 'X',
-    description: 'XTLS / REALITY / XHTTP 全协议代理内核',
-    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
-    accentColor: '#2563eb',
-    accentBg: 'rgba(37, 99, 235, 0.12)',
-    tagColor: 'geekblue',
-    protocols: STANDARD_PROTOCOLS,
-    transports: [
-      { value: 'tcp', label: 'TCP (Raw)' },
-      { value: 'ws', label: 'WebSocket (WS)' },
-      { value: 'grpc', label: 'gRPC' },
-      { value: 'xhttp', label: 'XHTTP (SplitHTTP)' },
-      { value: 'httpupgrade', label: 'HTTPUpgrade' },
-    ],
-    securities: [
-      { value: 'reality', label: 'REALITY (免证书推荐)' },
-      { value: 'tls', label: 'TLS' },
-      { value: 'none', label: '无加密 (None)' },
-    ],
-    features: {
-      vlessEncryption: true,
-      reality: true,
-      ss2022: true,
-      ss2022SingleUserChaCha: true,
-      realityKeyGen: true,
-      ss2022KeyGen: true,
-      structuredProtocols: ['vless', 'trojan', 'vmess', 'shadowsocks'],
-    },
-  },
-  'sing-box': {
-    type: 'sing-box',
-    name: 'sing-box',
-    fullName: 'sing-box',
-    shortTag: 'S',
-    description: 'Hysteria 2 / TUIC / AnyTLS / REALITY 通用内核',
-    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
-    accentColor: '#0891b2',
-    accentBg: 'rgba(8, 145, 178, 0.12)',
-    tagColor: 'cyan',
-    protocols: SINGBOX_PROTOCOLS,
-    transports: [
-      { value: 'tcp', label: 'TCP' },
-      { value: 'ws', label: 'WebSocket (WS)' },
-      { value: 'grpc', label: 'gRPC' },
-      { value: 'httpupgrade', label: 'HTTPUpgrade' },
-    ],
-    securities: [
-      { value: 'reality', label: 'REALITY' },
-      { value: 'tls', label: 'TLS' },
-      { value: 'none', label: '无加密 (None)' },
-    ],
-    features: {
-      vlessEncryption: false,
-      reality: true,
-      ss2022: true,
-      ss2022SingleUserChaCha: true,
-      realityKeyGen: true,
-      ss2022KeyGen: true,
-      structuredProtocols: ['hysteria2', 'tuic', 'anytls', 'vless', 'shadowsocks', 'trojan', 'vmess', 'naive'],
-    },
-  },
-  mita: {
-    type: 'mita',
-    name: 'Mieru',
-    fullName: 'Mieru (mita)',
-    shortTag: 'M',
-    description: 'Mieru 高隐蔽传输代理内核',
-    awaitingConfigHint: '当前节点暂无启用中的入站配置或活跃客户端，添加入站并绑定有效客户端后将自动启动',
-    accentColor: '#7c3aed',
-    accentBg: 'rgba(124, 58, 237, 0.12)',
-    tagColor: 'purple',
-    protocols: [{ value: 'mieru', label: 'Mieru', usesTransport: false, usesSecurity: false }],
-    transports: [{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }],
-    securities: [{ value: 'none', label: '内置加密 (Native)' }],
-    features: {
-      vlessEncryption: false,
-      reality: false,
-      ss2022: false,
-      ss2022SingleUserChaCha: false,
-      realityKeyGen: false,
-      ss2022KeyGen: false,
-      structuredProtocols: ['mieru'],
-    },
-  },
-};
-
-export function getCoreDescriptor(coreType?: CoreType | null): CoreDescriptor {
+export function getCoreDescriptor(coreType?: CoreType | null, tx: TxFn = tr): CoreDescriptor {
+  const defaultHint = tx(
+    '当前节点暂无启用中的入站配置，添加并启用入站后将自动启动',
+    'No enabled inbound on this node yet; core will auto-start once an enabled inbound is added.',
+  );
   const key = (coreType || '').trim();
-  if (key && CORE_DESCRIPTORS[key]) {
-    return CORE_DESCRIPTORS[key];
+  if (key === 'xray') {
+    return {
+      type: 'xray',
+      name: 'Xray',
+      fullName: 'Xray-core',
+      shortTag: 'X',
+      description: tx('XTLS / REALITY / XHTTP 全协议代理内核', 'Full-protocol proxy core (XTLS / REALITY / XHTTP)'),
+      awaitingConfigHint: defaultHint,
+      accentColor: '#2563eb',
+      accentBg: 'rgba(37, 99, 235, 0.12)',
+      tagColor: 'geekblue',
+      protocols: STANDARD_PROTOCOLS,
+      transports: [
+        { value: 'tcp', label: 'TCP (Raw)' },
+        { value: 'ws', label: 'WebSocket (WS)' },
+        { value: 'grpc', label: 'gRPC' },
+        { value: 'xhttp', label: 'XHTTP (SplitHTTP)' },
+        { value: 'httpupgrade', label: 'HTTPUpgrade' },
+      ],
+      securities: [
+        { value: 'reality', label: tx('REALITY (免证书推荐)', 'REALITY (Recommended, certless)') },
+        { value: 'tls', label: 'TLS' },
+        { value: 'none', label: tx('无加密 (None)', 'None') },
+      ],
+      features: {
+        vlessEncryption: true,
+        reality: true,
+        ss2022: true,
+        ss2022SingleUserChaCha: true,
+        realityKeyGen: true,
+        ss2022KeyGen: true,
+        structuredProtocols: ['vless', 'trojan', 'vmess', 'shadowsocks'],
+      },
+    };
+  }
+  if (key === 'sing-box') {
+    return {
+      type: 'sing-box',
+      name: 'sing-box',
+      fullName: 'sing-box',
+      shortTag: 'S',
+      description: tx('Hysteria 2 / TUIC / AnyTLS / REALITY 通用内核', 'Universal proxy core (Hysteria 2 / TUIC / AnyTLS / REALITY)'),
+      awaitingConfigHint: defaultHint,
+      accentColor: '#0891b2',
+      accentBg: 'rgba(8, 145, 178, 0.12)',
+      tagColor: 'cyan',
+      protocols: SINGBOX_PROTOCOLS,
+      transports: [
+        { value: 'tcp', label: 'TCP' },
+        { value: 'ws', label: 'WebSocket (WS)' },
+        { value: 'grpc', label: 'gRPC' },
+        { value: 'httpupgrade', label: 'HTTPUpgrade' },
+      ],
+      securities: [
+        { value: 'reality', label: 'REALITY' },
+        { value: 'tls', label: 'TLS' },
+        { value: 'none', label: tx('无加密 (None)', 'None') },
+      ],
+      features: {
+        vlessEncryption: false,
+        reality: true,
+        ss2022: true,
+        ss2022SingleUserChaCha: true,
+        realityKeyGen: true,
+        ss2022KeyGen: true,
+        structuredProtocols: ['hysteria2', 'tuic', 'anytls', 'vless', 'shadowsocks', 'trojan', 'vmess', 'naive'],
+      },
+    };
+  }
+  if (key === 'mita') {
+    return {
+      type: 'mita',
+      name: 'Mieru',
+      fullName: 'Mieru (mita)',
+      shortTag: 'M',
+      description: tx('Mieru 高隐蔽传输代理内核', 'Mieru stealth transport proxy core'),
+      awaitingConfigHint: tx(
+        '当前节点暂无启用中的入站配置或活跃客户端，添加入站并绑定有效客户端后将自动启动',
+        'No enabled inbound or active client on this node yet; core will auto-start once configured.',
+      ),
+      accentColor: '#7c3aed',
+      accentBg: 'rgba(124, 58, 237, 0.12)',
+      tagColor: 'purple',
+      protocols: [{ value: 'mieru', label: 'Mieru', usesTransport: false, usesSecurity: false }],
+      transports: [
+        { value: 'tcp', label: 'TCP' },
+        { value: 'udp', label: 'UDP' },
+      ],
+      securities: [{ value: 'none', label: tx('内置加密 (Native)', 'Native Encryption') }],
+      features: {
+        vlessEncryption: false,
+        reality: false,
+        ss2022: false,
+        ss2022SingleUserChaCha: false,
+        realityKeyGen: false,
+        ss2022KeyGen: false,
+        structuredProtocols: ['mieru'],
+      },
+    };
   }
   const label = key || 'unknown';
   return {
@@ -165,8 +174,8 @@ export function getCoreDescriptor(coreType?: CoreType | null): CoreDescriptor {
     name: label,
     fullName: label,
     shortTag: label.slice(0, 1).toUpperCase() || 'C',
-    description: '扩展代理内核插槽',
-    awaitingConfigHint: DEFAULT_AWAITING_CONFIG_HINT,
+    description: tx('扩展代理内核插槽', 'Extended proxy core slot'),
+    awaitingConfigHint: defaultHint,
     accentColor: '#6366f1',
     accentBg: 'rgba(99, 102, 241, 0.12)',
     tagColor: 'blue',
@@ -179,7 +188,7 @@ export function getCoreDescriptor(coreType?: CoreType | null): CoreDescriptor {
     securities: [
       { value: 'tls', label: 'TLS' },
       { value: 'reality', label: 'REALITY' },
-      { value: 'none', label: '无加密 (None)' },
+      { value: 'none', label: tx('无加密 (None)', 'None') },
     ],
     features: {
       vlessEncryption: false,
@@ -199,21 +208,24 @@ export interface CoreStateMeta {
   dotClass: string;
 }
 
-export const CORE_STATE_META: Record<CoreState, CoreStateMeta> = {
-  running: { label: '运行中', tagColor: 'success', dotClass: 'mcui-dot-online' },
-  stopped: { label: '已停止', tagColor: 'default', dotClass: 'mcui-dot-offline' },
-  installing: { label: '安装中', tagColor: 'processing', dotClass: 'mcui-dot-processing' },
-  error: { label: '异常', tagColor: 'error', dotClass: 'mcui-dot-error' },
-  uninstalled: { label: '未安装', tagColor: 'default', dotClass: 'mcui-dot-offline' },
-};
-
 export interface CoreDisplayState extends CoreStateMeta {
   awaitingConfig: boolean;
   hint?: string;
 }
 
-export function getCoreStateMeta(state?: CoreState): CoreStateMeta {
-  return (state && CORE_STATE_META[state]) || CORE_STATE_META.uninstalled;
+export function getCoreStateMeta(state?: CoreState, tx: TxFn = tr): CoreStateMeta {
+  switch (state) {
+    case 'running':
+      return { label: tx('运行中', 'Running'), tagColor: 'success', dotClass: 'mcui-dot-online' };
+    case 'stopped':
+      return { label: tx('已停止', 'Stopped'), tagColor: 'default', dotClass: 'mcui-dot-offline' };
+    case 'installing':
+      return { label: tx('安装中', 'Installing'), tagColor: 'processing', dotClass: 'mcui-dot-processing' };
+    case 'error':
+      return { label: tx('异常', 'Error'), tagColor: 'error', dotClass: 'mcui-dot-error' };
+    default:
+      return { label: tx('未安装', 'Uninstalled'), tagColor: 'default', dotClass: 'mcui-dot-offline' };
+  }
 }
 
 export function isCoreAwaitingConfig(
@@ -229,18 +241,19 @@ export function isCoreAwaitingConfig(
 
 export function getCoreDisplayState(
   core?: Pick<NodeCore, 'coreType' | 'installed' | 'state' | 'errorMsg' | 'configHash'> | null,
+  tx: TxFn = tr,
 ): CoreDisplayState {
   if (core && isCoreAwaitingConfig(core)) {
     return {
-      label: '待配置',
+      label: tx('待配置', 'Awaiting Config'),
       tagColor: 'warning',
       dotClass: 'mcui-dot-warn',
       awaitingConfig: true,
-      hint: getCoreDescriptor(core.coreType).awaitingConfigHint,
+      hint: getCoreDescriptor(core.coreType, tx).awaitingConfigHint,
     };
   }
   return {
-    ...getCoreStateMeta(core?.state),
+    ...getCoreStateMeta(core?.state, tx),
     awaitingConfig: false,
   };
 }

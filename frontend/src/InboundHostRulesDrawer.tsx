@@ -395,7 +395,7 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
               name="remark"
               label={tx('节点显示别名 (留空沿用入站备注)', 'Display Remark (blank = inbound remark)')}
             >
-              <Input placeholder="例如: 香港-CF优选 / 广州中转" />
+              <Input placeholder={tx('例如: 香港-CF优选 / 广州中转', 'e.g. HK-CF / Relay-1')} />
             </Form.Item>
             <Form.Item
               name="port"

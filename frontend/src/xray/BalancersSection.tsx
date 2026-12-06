@@ -20,6 +20,7 @@ import {
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useMemo, useState } from 'react';
 import type { XrayRoutingBalancer } from '../api';
+import { useI18n } from '../i18n';
 import {
   balancerTagFromLoopback,
   ensureBalancerLoopback,
@@ -40,13 +41,6 @@ export interface BalancersSectionProps {
   mutateTemplate: (mutator: (draft: XrayTemplateState) => void) => void;
 }
 
-const BALANCER_STRATEGIES = [
-  { value: 'random', label: 'Random (随机)' },
-  { value: 'roundRobin', label: 'RoundRobin (轮询)' },
-  { value: 'leastPing', label: 'LeastPing (最低延迟，自动启用 Observatory)' },
-  { value: 'leastLoad', label: 'LeastLoad (最低负载，自动启用 BurstObservatory)' },
-];
-
 interface BalancerFormState {
   tag: string;
   selector: string[];
@@ -60,9 +54,32 @@ interface BalancerFormState {
 }
 
 export default function BalancersSection({ template, mutateTemplate }: BalancersSectionProps) {
+  const { tx } = useI18n();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [form] = Form.useForm<BalancerFormState>();
+
+  const balancerStrategies = useMemo(
+    () => [
+      { value: 'random', label: tx('Random (随机)', 'Random') },
+      { value: 'roundRobin', label: tx('RoundRobin (轮询)', 'RoundRobin') },
+      {
+        value: 'leastPing',
+        label: tx(
+          'LeastPing (最低延迟，自动启用 Observatory)',
+          'LeastPing (lowest latency, auto-enables Observatory)',
+        ),
+      },
+      {
+        value: 'leastLoad',
+        label: tx(
+          'LeastLoad (最低负载，自动启用 BurstObservatory)',
+          'LeastLoad (lowest load, auto-enables BurstObservatory)',
+        ),
+      },
+    ],
+    [tx],
+  );
 
   const strategy = Form.useWatch('strategy', form) || 'random';
   const balancers = template.routing?.balancers || [];
@@ -80,16 +97,22 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
   const originalTag = editingBalancer?.tag;
 
   const fallbackOptions = useMemo(() => {
-    const obGroup = outboundTags.map((tag) => ({ label: `出站: ${tag}`, value: `ob:${tag}` }));
+    const obGroup = outboundTags.map((tag) => ({
+      label: tx(`出站: ${tag}`, `Outbound: ${tag}`),
+      value: `ob:${tag}`,
+    }));
     const blGroup = balancers
       .map((b) => b.tag)
       .filter((t) => Boolean(t) && t !== originalTag)
-      .map((tag) => ({ label: `均衡器(自动回环): ${tag}`, value: `bl:${tag}` }));
+      .map((tag) => ({
+        label: tx(`均衡器(自动回环): ${tag}`, `Balancer (auto loopback): ${tag}`),
+        value: `bl:${tag}`,
+      }));
     const groups = [];
-    if (obGroup.length > 0) groups.push({ label: '出站节点', options: obGroup });
-    if (blGroup.length > 0) groups.push({ label: '其他负载均衡器', options: blGroup });
+    if (obGroup.length > 0) groups.push({ label: tx('出站节点', 'Outbounds'), options: obGroup });
+    if (blGroup.length > 0) groups.push({ label: tx('其他负载均衡器', 'Other Balancers'), options: blGroup });
     return groups;
-  }, [outboundTags, balancers, originalTag]);
+  }, [outboundTags, balancers, originalTag, tx]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -133,7 +156,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
     const vals = await form.validateFields();
     const newTag = vals.tag.trim();
     if (!vals.selector || vals.selector.length === 0) {
-      message.error('至少需要一个出站匹配前缀 (selector)');
+      message.error(tx('至少需要一个出站匹配前缀 (selector)', 'At least one outbound selector prefix is required'));
       return;
     }
 
@@ -144,7 +167,12 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
         targetBalancerForLoopback = vals.fallbackTarget.slice(3);
         const cycle = findBalancerFallbackCycle(balancers, newTag, targetBalancerForLoopback);
         if (cycle) {
-          message.error(`回落目标形成环路：${cycle.join(' -> ')}`);
+          message.error(
+            tx(
+              `回落目标形成环路：${cycle.join(' -> ')}`,
+              `Fallback targets form a cycle: ${cycle.join(' -> ')}`,
+            ),
+          );
           return;
         }
         nextFallbackTag = loopbackTagFor(targetBalancerForLoopback);
@@ -195,7 +223,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       }
 
       if (targetBalancerForLoopback) {
-        ensureBalancerLoopback(draft, targetBalancerForLoopback);
+        ensureBalancerLoopback(draft, targetBalancerForLoopback, tx);
       }
       if (oldFallback && isBalancerLoopbackTag(oldFallback)) {
         const oldTarget = balancerTagFromLoopback(oldFallback);
@@ -208,7 +236,11 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
     });
 
     setModalOpen(false);
-    message.success(editingIdx === null ? '已添加负载均衡器' : '已更新负载均衡器');
+    message.success(
+      editingIdx === null
+        ? tx('已添加负载均衡器', 'Balancer added')
+        : tx('已更新负载均衡器', 'Balancer updated'),
+    );
   };
 
   const handleDelete = (idx: number) => {
@@ -227,7 +259,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       removeBalancerLoopbackIfOrphaned(draft, target.tag);
       syncObservatories(draft);
     });
-    message.success(`已删除负载均衡器 "${target.tag}"`);
+    message.success(tx(`已删除负载均衡器 "${target.tag}"`, `Deleted balancer "${target.tag}"`));
   };
 
   const columns: ColumnsType<XrayRoutingBalancer & { __idx: number }> = [
@@ -238,7 +270,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       render: (t: string) => <Tag color="purple">{t}</Tag>,
     },
     {
-      title: '出站匹配 (selector)',
+      title: tx('出站匹配 (selector)', 'Outbound Selector'),
       render: (_, row) => (
         <Space wrap size={4}>
           {(row.selector || []).map((s) => (
@@ -248,19 +280,19 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       ),
     },
     {
-      title: '调度策略',
+      title: tx('调度策略', 'Strategy'),
       width: 130,
       render: (_, row) => <Tag color="blue">{row.strategy?.type || 'random'}</Tag>,
     },
     {
-      title: '回落目标 (fallbackTag)',
+      title: tx('回落目标 (fallbackTag)', 'Fallback (fallbackTag)'),
       width: 190,
       render: (_, row) => {
         if (!row.fallbackTag) return <Text type="secondary">-</Text>;
         if (isBalancerLoopbackTag(row.fallbackTag)) {
           return (
             <Tag color="geekblue">
-              回环均衡: {resolveLoopbackFallback(template, row.fallbackTag)}
+              {tx('回环均衡', 'Loopback Balancer')}: {resolveLoopbackFallback(template, row.fallbackTag)}
             </Tag>
           );
         }
@@ -268,7 +300,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
       },
     },
     {
-      title: '操作',
+      title: tx('操作', 'Actions'),
       width: 130,
       render: (_, row) => (
         <Space size={4}>
@@ -281,9 +313,12 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
               setModalOpen(true);
             }}
           >
-            编辑
+            {tx('编辑', 'Edit')}
           </Button>
-          <Popconfirm title={`确认删除均衡器 "${row.tag}"？`} onConfirm={() => handleDelete(row.__idx)}>
+          <Popconfirm
+            title={tx(`确认删除均衡器 "${row.tag}"？`, `Delete balancer "${row.tag}"?`)}
+            onConfirm={() => handleDelete(row.__idx)}
+          >
             <Button type="link" size="small" danger icon={<DeleteOutlined />} />
           </Popconfirm>
         </Space>
@@ -303,7 +338,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
         items={[
           {
             key: 'list',
-            label: `均衡器列表 (${balancers.length})`,
+            label: tx(`均衡器列表 (${balancers.length})`, `Balancers (${balancers.length})`),
             children: (
               <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                 <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
@@ -315,10 +350,13 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                       setModalOpen(true);
                     }}
                   >
-                    添加负载均衡器
+                    {tx('添加负载均衡器', 'Add Balancer')}
                   </Button>
                   <Text type="secondary">
-                    使用 leastPing / leastLoad 或配置了 fallbackTag 时，系统会自动同步 observatory / burstObservatory。
+                    {tx(
+                      '使用 leastPing / leastLoad 或配置了 fallbackTag 时，系统会自动同步 observatory / burstObservatory。',
+                      'Observatory / burstObservatory is automatically synced when using leastPing / leastLoad or configuring fallbackTag.',
+                    )}
                   </Text>
                 </Space>
 
@@ -329,29 +367,42 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                   columns={columns}
                   dataSource={rows}
                   pagination={false}
-                  locale={{ emptyText: <Empty description="暂无负载均衡器" /> }}
+                  locale={{ emptyText: <Empty description={tx('暂无负载均衡器', 'No balancers configured')} /> }}
                 />
               </Space>
             ),
           },
           {
             key: 'observatory',
-            label: `连接测速器 (${burst ? 'BurstObservatory' : obs ? 'Observatory' : '未启用'})`,
+            label: tx(
+              `连接测速器 (${burst ? 'BurstObservatory' : obs ? 'Observatory' : '未启用'})`,
+              `Connection Prober (${burst ? 'BurstObservatory' : obs ? 'Observatory' : 'Disabled'})`,
+            ),
             children: !obs && !burst ? (
-              <Empty description="当前没有需要测速的均衡器。添加 leastPing / leastLoad 或设置 fallbackTag 后将自动生成测速器配置。" />
+              <Empty
+                description={tx(
+                  '当前没有需要测速的均衡器。添加 leastPing / leastLoad 或设置 fallbackTag 后将自动生成测速器配置。',
+                  'No balancers currently require probing. Add a leastPing / leastLoad balancer or set fallbackTag to generate prober settings.',
+                )}
+              />
             ) : (
               <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                 {burst && (
                   <div className="mcui-form-section">
-                    <div className="mcui-form-section-title">BurstObservatory 并发测速设置</div>
+                    <div className="mcui-form-section-title">
+                      {tx('BurstObservatory 并发测速设置', 'BurstObservatory Concurrent Probing Settings')}
+                    </div>
                     <Alert
                       type="info"
                       showIcon
                       style={{ marginBottom: 12 }}
-                      title="leastLoad 或带 fallbackTag 的 random/roundRobin 依赖 burstObservatory，subjectSelector 会随均衡器列表自动同步。"
+                      title={tx(
+                        'leastLoad 或带 fallbackTag 的 random/roundRobin 依赖 burstObservatory，subjectSelector 会随均衡器列表自动同步。',
+                        'leastLoad or random/roundRobin with fallbackTag relies on burstObservatory; subjectSelector syncs automatically with balancers.',
+                      )}
                     />
                     <div style={{ marginBottom: 12 }}>
-                      <Text strong>自动探测目标 (subjectSelector)</Text>
+                      <Text strong>{tx('自动探测目标 (subjectSelector)', 'Auto Probe Targets (subjectSelector)')}</Text>
                       <div style={{ marginTop: 6 }}>
                         <Space wrap>
                           {(burst.subjectSelector || []).map((sel: string) => (
@@ -365,7 +416,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
 
                     <div className="mcui-form-grid-3">
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">测速目标 URL (destination)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('测速目标 URL (destination)', 'Probe Target URL (destination)')}
+                        </Text>
                         <Input
                           value={burst.pingConfig?.destination || ''}
                           onChange={(e) =>
@@ -380,7 +433,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">探测周期 (interval)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('探测周期 (interval)', 'Probe Interval (interval)')}
+                        </Text>
                         <Input
                           value={burst.pingConfig?.interval || '1m'}
                           onChange={(e) =>
@@ -395,7 +450,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">超时时间 (timeout)</Text>
+                        <Text className="mcui-field-label">{tx('超时时间 (timeout)', 'Timeout (timeout)')}</Text>
                         <Input
                           value={burst.pingConfig?.timeout || '5s'}
                           onChange={(e) =>
@@ -410,7 +465,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">采样次数 (sampling)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('采样次数 (sampling)', 'Sampling Count (sampling)')}
+                        </Text>
                         <InputNumber
                           min={1}
                           style={{ width: '100%' }}
@@ -427,7 +484,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">HTTP 方法 (httpMethod)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('HTTP 方法 (httpMethod)', 'HTTP Method (httpMethod)')}
+                        </Text>
                         <Select
                           style={{ width: '100%' }}
                           value={burst.pingConfig?.httpMethod || 'HEAD'}
@@ -444,7 +503,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">连通性检查 URL (connectivity，可选)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('连通性检查 URL (connectivity，可选)', 'Connectivity Check URL (connectivity, optional)')}
+                        </Text>
                         <Input
                           value={burst.pingConfig?.connectivity || ''}
                           onChange={(e) =>
@@ -464,9 +525,11 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
 
                 {obs && (
                   <div className="mcui-form-section">
-                    <div className="mcui-form-section-title">Observatory 后台测速设置</div>
+                    <div className="mcui-form-section-title">
+                      {tx('Observatory 后台测速设置', 'Observatory Background Probing Settings')}
+                    </div>
                     <div style={{ marginBottom: 12 }}>
-                      <Text strong>自动探测目标 (subjectSelector)</Text>
+                      <Text strong>{tx('自动探测目标 (subjectSelector)', 'Auto Probe Targets (subjectSelector)')}</Text>
                       <div style={{ marginTop: 6 }}>
                         <Space wrap>
                           {(obs.subjectSelector || []).map((sel: string) => (
@@ -479,7 +542,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                     </div>
                     <div className="mcui-form-grid-2-switch">
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">测速 URL (probeURL)</Text>
+                        <Text className="mcui-field-label">{tx('测速 URL (probeURL)', 'Probe URL (probeURL)')}</Text>
                         <Input
                           value={obs.probeURL || ''}
                           onChange={(e) =>
@@ -490,7 +553,9 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">探测间隔 (probeInterval)</Text>
+                        <Text className="mcui-field-label">
+                          {tx('探测间隔 (probeInterval)', 'Probe Interval (probeInterval)')}
+                        </Text>
                         <Input
                           value={obs.probeInterval || '1m'}
                           onChange={(e) =>
@@ -501,7 +566,7 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
                         />
                       </div>
                       <div className="mcui-field">
-                        <Text className="mcui-field-label">并发测速</Text>
+                        <Text className="mcui-field-label">{tx('并发测速', 'Concurrent Probing')}</Text>
                         <div style={{ paddingTop: 4 }}>
                           <Switch
                             checked={obs.enableConcurrency !== false}
@@ -524,110 +589,134 @@ export default function BalancersSection({ template, mutateTemplate }: Balancers
 
       <Modal
         open={modalOpen}
-        title={editingIdx === null ? '添加负载均衡器' : `编辑负载均衡器：${originalTag || ''}`}
+        title={
+          editingIdx === null
+            ? tx('添加负载均衡器', 'Add Balancer')
+            : tx(`编辑负载均衡器：${originalTag || ''}`, `Edit Balancer: ${originalTag || ''}`)
+        }
         width={680}
         onCancel={() => setModalOpen(false)}
         onOk={handleSave}
-        okText="保存"
-        cancelText="取消"
+        okText={tx('保存', 'Save')}
+        cancelText={tx('取消', 'Cancel')}
         destroyOnHidden
       >
         <Form form={form} layout="vertical" size="middle">
           <div className="mcui-form-grid-2">
             <Form.Item
-              label="均衡器 Tag"
+              label={tx('均衡器 Tag', 'Balancer Tag')}
               name="tag"
               rules={[
-                { required: true, message: '请输入均衡器 Tag' },
+                { required: true, message: tx('请输入均衡器 Tag', 'Please enter a balancer tag') },
                 {
                   validator: async (_, val) => {
                     const clean = (val || '').trim();
                     if (!clean) return;
                     if (['mcui-api', 'direct', 'blocked'].includes(clean)) {
-                      throw new Error('不能使用保留 Tag');
+                      throw new Error(tx('不能使用保留 Tag', 'Cannot use a reserved tag'));
                     }
                     const dupBalancer = balancers.some(
                       (b, idx) => idx !== editingIdx && b.tag === clean,
                     );
                     const dupOutbound = outbounds.some((o) => o.tag === clean);
                     if (dupBalancer || dupOutbound) {
-                      throw new Error(`Tag "${clean}" 已被其他出站或均衡器使用`);
+                      throw new Error(
+                        tx(
+                          `Tag "${clean}" 已被其他出站或均衡器使用`,
+                          `Tag "${clean}" is already used by another outbound or balancer`,
+                        ),
+                      );
                     }
                   },
                 },
               ]}
             >
-              <Input placeholder="例如 proxy-pool" />
+              <Input placeholder={tx('例如 proxy-pool', 'e.g. proxy-pool')} />
             </Form.Item>
 
-            <Form.Item label="调度策略 (strategy.type)" name="strategy" rules={[{ required: true }]}>
-              <Select options={BALANCER_STRATEGIES} />
+            <Form.Item label={tx('调度策略 (strategy.type)', 'Strategy (strategy.type)')} name="strategy" rules={[{ required: true }]}>
+              <Select options={balancerStrategies} />
             </Form.Item>
           </div>
 
           <Form.Item
-            label="出站匹配选择器 (selector，按 Tag 前缀匹配多个出站)"
+            label={tx(
+              '出站匹配选择器 (selector，按 Tag 前缀匹配多个出站)',
+              'Outbound Selector (selector, matches outbounds by tag prefix)',
+            )}
             name="selector"
-            rules={[{ required: true, message: '请至少输入或选择一个出站 Tag 前缀' }]}
+            rules={[{ required: true, message: tx('请至少输入或选择一个出站 Tag 前缀', 'Please enter or select at least one outbound tag prefix') }]}
           >
             <Select
               mode="tags"
               options={outboundTags.map((t) => ({ value: t, label: t }))}
-              placeholder="例如 proxy- (匹配所有 proxy- 开头的出站)"
+              placeholder={tx('例如 proxy- (匹配所有 proxy- 开头的出站)', 'e.g. proxy- (matches all outbounds starting with proxy-)')}
             />
           </Form.Item>
 
           <Form.Item
-            label="回落目标 (fallbackTag，所有候选不可用时转发至此)"
+            label={tx(
+              '回落目标 (fallbackTag，所有候选不可用时转发至此)',
+              'Fallback Target (fallbackTag, used when all candidates fail)',
+            )}
             name="fallbackTarget"
-            tooltip="支持选择单出站，或选择另一个均衡器（自动生成 _bl_ 回环出站与路由规则）"
+            tooltip={tx(
+              '支持选择单出站，或选择另一个均衡器（自动生成 _bl_ 回环出站与路由规则）',
+              'Select a single outbound or another balancer (auto-generates _bl_ loopback outbound and routing rule)',
+            )}
           >
-            <Select allowClear options={fallbackOptions} placeholder="可选回落出站或均衡器" />
+            <Select
+              allowClear
+              options={fallbackOptions}
+              placeholder={tx('可选回落出站或均衡器', 'Optional fallback outbound or balancer')}
+            />
           </Form.Item>
 
           {strategy === 'leastLoad' && (
             <div className="mcui-form-section">
-              <div className="mcui-form-section-title">LeastLoad 高级参数</div>
+              <div className="mcui-form-section-title">
+                {tx('LeastLoad 高级参数', 'LeastLoad Advanced Settings')}
+              </div>
               <div className="mcui-form-grid-3">
-                <Form.Item label="期望可用数 (expected)" name="expected">
+                <Form.Item label={tx('期望可用数 (expected)', 'Expected Healthy Count (expected)')} name="expected">
                   <InputNumber min={1} style={{ width: '100%' }} />
                 </Form.Item>
-                <Form.Item label="最大 RTT (maxRTT)" name="maxRTT">
+                <Form.Item label={tx('最大 RTT (maxRTT)', 'Max RTT (maxRTT)')} name="maxRTT">
                   <Input placeholder="1s" />
                 </Form.Item>
-                <Form.Item label="带宽波动容差 (tolerance)" name="tolerance">
+                <Form.Item label={tx('带宽波动容差 (tolerance)', 'Bandwidth Tolerance (tolerance)')} name="tolerance">
                   <InputNumber min={0} step={0.01} style={{ width: '100%' }} />
                 </Form.Item>
               </div>
-              <Form.Item label="Baselines (如 100ms)" name="baselines">
-                <Select mode="tags" placeholder="输入基准延迟，如 100ms, 500ms" />
+              <Form.Item label={tx('Baselines (如 100ms)', 'Baselines (e.g. 100ms)')} name="baselines">
+                <Select mode="tags" placeholder={tx('输入基准延迟，如 100ms, 500ms', 'Enter baseline latencies, e.g. 100ms, 500ms')} />
               </Form.Item>
               <Form.List name="costs">
                 {(fields, { add, remove }) => (
                   <div>
                     <Space style={{ marginBottom: 8 }}>
-                      <Text strong>节点权重调节 (Costs)</Text>
+                      <Text strong>{tx('节点权重调节 (Costs)', 'Node Weight Adjustment (Costs)')}</Text>
                       <Button
                         size="small"
                         icon={<PlusOutlined />}
                         onClick={() => add({ match: '', value: 1, regexp: false })}
                       >
-                        添加权重
+                        {tx('添加权重', 'Add Cost')}
                       </Button>
                     </Space>
                     {fields.map((field) => (
                       <div key={field.key} className="mcui-inline-row" style={{ marginBottom: 8 }}>
                         <Form.Item name={[field.name, 'match']} style={{ flex: 1, minWidth: 160, marginBottom: 0 }}>
-                          <Input placeholder="Tag 前缀或正则" />
+                          <Input placeholder={tx('Tag 前缀或正则', 'Tag prefix or regexp')} />
                         </Form.Item>
                         <Form.Item name={[field.name, 'value']} style={{ marginBottom: 0 }}>
-                          <InputNumber step={0.1} placeholder="权重" style={{ width: 100 }} />
+                          <InputNumber step={0.1} placeholder={tx('权重', 'Weight')} style={{ width: 100 }} />
                         </Form.Item>
                         <Form.Item name={[field.name, 'regexp']} valuePropName="checked" style={{ marginBottom: 0 }}>
-                          <Switch checkedChildren="正则" unCheckedChildren="前缀" />
+                          <Switch checkedChildren={tx('正则', 'Regexp')} unCheckedChildren={tx('前缀', 'Prefix')} />
                         </Form.Item>
                         <Button danger size="small" onClick={() => remove(field.name)}>
-                          删除
+                          {tx('删除', 'Delete')}
                         </Button>
                       </div>
                     ))}

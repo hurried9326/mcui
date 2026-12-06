@@ -27,6 +27,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, type CoreType, type NodeCore } from './api';
 import { CoreSlotEmblem } from './CoreWidgets';
 import { getCoreDescriptor, getCoreDisplayState } from './cores';
+import { useI18n } from './i18n';
 
 interface CoreSlotCardProps {
   nodeId: number;
@@ -47,9 +48,10 @@ export default function CoreSlotCard({
   onOpenRouting,
   onOpenSingboxRouting,
 }: CoreSlotCardProps) {
+  const { tx } = useI18n();
   const qc = useQueryClient();
-  const meta = getCoreDescriptor(slot.coreType);
-  const stateMeta = getCoreDisplayState(slot);
+  const meta = getCoreDescriptor(slot.coreType, tx);
+  const stateMeta = getCoreDisplayState(slot, tx);
   const [selectedVer, setSelectedVer] = useState<string>('');
   const [customRepository, setCustomRepository] = useState('');
   const [customAsset, setCustomAsset] = useState('');
@@ -72,9 +74,9 @@ export default function CoreSlotCard({
     try {
       const fresh = await apiRequest<string[]>(`${versionsURL}${versionsURL.includes('?') ? '&' : '?'}refresh=1`);
       qc.setQueryData(['core-versions', slot.coreType, singboxSource], fresh);
-      message.success(`${meta.name} 版本列表已刷新`);
+      message.success(tx(`${meta.name} 版本列表已刷新`, `${meta.name} version list refreshed`));
     } catch (e) {
-      message.error(e instanceof Error ? e.message : `刷新 ${meta.name} 版本失败`);
+      message.error(e instanceof Error ? e.message : tx(`刷新 ${meta.name} 版本失败`, `Failed to refresh ${meta.name} versions`));
     }
   };
 
@@ -96,7 +98,7 @@ export default function CoreSlotCard({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success(`已向 Agent 下发 ${meta.name} 安装指令`);
+      message.success(tx(`已向 Agent 下发 ${meta.name} 安装指令`, `Dispatched ${meta.name} install command to Agent`));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -109,7 +111,7 @@ export default function CoreSlotCard({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['nodes'] });
-      message.success(`${meta.name} 操作成功`);
+      message.success(tx(`${meta.name} 操作成功`, `${meta.name} action succeeded`));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -123,7 +125,7 @@ export default function CoreSlotCard({
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      message.success(`${meta.name} 内核已卸载`);
+      message.success(tx(`${meta.name} 内核已卸载`, `${meta.name} core uninstalled`));
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -149,12 +151,12 @@ export default function CoreSlotCard({
               )}
               {slot.coreType === 'sing-box' && slot.v2rayApi && (
                 <Tag color="green" style={{ marginInlineEnd: 0 }}>
-                  按用户统计
+                  {tx('按用户统计', 'Per-user Stats')}
                 </Tag>
               )}
               <Tag color={stateMeta.tagColor} className="mcui-core-pill" style={{ marginInlineEnd: 0 }}>
                 <span className={`mcui-dot mcui-dot-sm ${stateMeta.dotClass}`} />
-                <span>{slot.state === 'installing' ? `安装中 ${slot.progressPct}%` : stateMeta.label}</span>
+                <span>{slot.state === 'installing' ? `${tx('安装中', 'Installing')} ${slot.progressPct}%` : stateMeta.label}</span>
               </Tag>
             </Space>
             <Tooltip title={meta.description}>
@@ -169,20 +171,20 @@ export default function CoreSlotCard({
         slot.installed && (
           <Space size={4} wrap>
             <Button size="small" icon={<ApartmentOutlined />} onClick={() => onOpenInbounds(slot.coreType)}>
-              入站
+              {tx('入站', 'Inbounds')}
             </Button>
             {slot.coreType === 'xray' && onOpenRouting && (
               <Button size="small" icon={<BranchesOutlined />} onClick={onOpenRouting}>
-                路由
+                {tx('路由', 'Routing')}
               </Button>
             )}
             {slot.coreType === 'sing-box' && onOpenSingboxRouting && (
               <Button size="small" icon={<BranchesOutlined />} onClick={onOpenSingboxRouting}>
-                路由
+                {tx('路由', 'Routing')}
               </Button>
             )}
             <Button size="small" icon={<CodeOutlined />} onClick={() => onOpenLogs(slot.coreType)}>
-              日志
+              {tx('日志', 'Logs')}
             </Button>
           </Space>
         )
@@ -195,11 +197,11 @@ export default function CoreSlotCard({
           <Alert
             type="info"
             showIcon
-            title={`${meta.fullName} 已安装，当前未启动`}
+            title={tx(`${meta.fullName} 已安装，当前未启动`, `${meta.fullName} installed, awaiting start`)}
             description={stateMeta.hint}
             action={
               <Button size="small" type="primary" ghost onClick={() => onOpenInbounds(slot.coreType)}>
-                去添加入站
+                {tx('去添加入站', 'Add Inbound')}
               </Button>
             }
           />
@@ -208,7 +210,7 @@ export default function CoreSlotCard({
         {slot.state === 'installing' && (
           <div>
             <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-              正在下载并校验 {meta.fullName} 二进制...
+              {tx(`正在下载并校验 ${meta.fullName} 二进制...`, `Downloading & verifying ${meta.fullName} binary...`)}
             </Typography.Text>
             <Progress percent={slot.progressPct || 15} status="active" size="small" style={{ marginTop: 4 }} />
           </div>
@@ -216,33 +218,58 @@ export default function CoreSlotCard({
 
         {slot.coreType === 'sing-box' && (
           <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-            <Select value={singboxSource} onChange={(value) => { setSingboxSource(value); setSelectedVer(''); }} options={[
-              { value: 'default', label: '默认源（支持用户流量统计）' },
-              { value: 'official', label: '官方源' },
-              { value: 'custom', label: '自定义 GitHub 仓库' },
-            ]} />
-            {singboxSource === 'official' && <Alert type="warning" showIcon title="官方版仅能粗略统计入站流量，无法按用户准确计量或执行流量配额" />}
-            {singboxSource !== 'custom' && versionsError && <Alert type="warning" showIcon title="无法获取所选安装源的版本列表" description="请检查该仓库是否已发布二进制包，或选择其他安装源。" />}
-            {singboxSource === 'custom' && <Space wrap style={{ width: '100%' }}>
-              <Input
-                style={{ minWidth: 220, flex: 1 }}
-                placeholder="仓库 owner/repo"
-                value={customRepository}
-                onChange={(event) => setCustomRepository(event.target.value)}
+            <Select
+              value={singboxSource}
+              onChange={(value) => {
+                setSingboxSource(value);
+                setSelectedVer('');
+              }}
+              options={[
+                { value: 'default', label: tx('默认源（支持用户流量统计）', 'Default Source (Per-user stats)') },
+                { value: 'official', label: tx('官方源', 'Official Release') },
+                { value: 'custom', label: tx('自定义 GitHub 仓库', 'Custom GitHub Repo') },
+              ]}
+            />
+            {singboxSource === 'official' && (
+              <Alert
+                type="warning"
+                showIcon
+                title={tx(
+                  '官方版仅能粗略统计入站流量，无法按用户准确计量或执行流量配额',
+                  'Official build only tracks inbound-level traffic and cannot enforce per-user quotas.',
+                )}
               />
-              <Input
-                style={{ minWidth: 220, flex: 1 }}
-                placeholder="自定义包名，可留空使用标准包名"
-                value={customAsset}
-                onChange={(event) => setCustomAsset(event.target.value)}
+            )}
+            {singboxSource !== 'custom' && versionsError && (
+              <Alert
+                type="warning"
+                showIcon
+                title={tx('无法获取所选安装源的版本列表', 'Failed to fetch version list for selected source')}
+                description={tx('请检查该仓库是否已发布二进制包，或选择其他安装源。', 'Check whether releases exist or try another source.')}
               />
-              <Input
-                style={{ minWidth: 260, flex: 1 }}
-                placeholder="SHA-256，可留空使用 GitHub 发布摘要"
-                value={customSHA256}
-                onChange={(event) => setCustomSHA256(event.target.value)}
-              />
-            </Space>}
+            )}
+            {singboxSource === 'custom' && (
+              <Space wrap style={{ width: '100%' }}>
+                <Input
+                  style={{ minWidth: 220, flex: 1 }}
+                  placeholder={tx('仓库 owner/repo', 'Repository owner/repo')}
+                  value={customRepository}
+                  onChange={(event) => setCustomRepository(event.target.value)}
+                />
+                <Input
+                  style={{ minWidth: 220, flex: 1 }}
+                  placeholder={tx('自定义包名，可留空使用标准包名', 'Custom asset name (optional)')}
+                  value={customAsset}
+                  onChange={(event) => setCustomAsset(event.target.value)}
+                />
+                <Input
+                  style={{ minWidth: 260, flex: 1 }}
+                  placeholder={tx('SHA-256，可留空使用 GitHub 发布摘要', 'SHA-256 (required for allowlisted custom repos)')}
+                  value={customSHA256}
+                  onChange={(event) => setCustomSHA256(event.target.value)}
+                />
+              </Space>
+            )}
           </Space>
         )}
 
@@ -250,7 +277,7 @@ export default function CoreSlotCard({
           {slot.coreType === 'sing-box' && singboxSource === 'custom' ? (
             <Input
               style={{ minWidth: 190, flex: '1 1 200px' }}
-              placeholder="输入仓库的版本标签"
+              placeholder={tx('输入仓库的版本标签', 'Enter release version tag')}
               value={selectedVer}
               onChange={(event) => setSelectedVer(event.target.value)}
             />
@@ -258,13 +285,13 @@ export default function CoreSlotCard({
             <Select
               style={{ minWidth: 190, flex: '1 1 200px' }}
               loading={loadingVers}
-              placeholder={`选择 ${meta.name} 版本 (默认最新)`}
+              placeholder={tx(`选择 ${meta.name} 版本 (默认最新)`, `Select ${meta.name} version (latest by default)`)}
               value={targetVersion || undefined}
               onChange={setSelectedVer}
               options={versions.map((v) => ({ label: v, value: v }))}
             />
           )}
-          <Tooltip title={`刷新 ${meta.name} 版本目录`}>
+          <Tooltip title={tx(`刷新 ${meta.name} 版本目录`, `Refresh ${meta.name} versions`)}>
             <Button icon={<SyncOutlined spin={loadingVers} />} onClick={refreshVersions} />
           </Tooltip>
           <Button
@@ -274,7 +301,7 @@ export default function CoreSlotCard({
             loading={installMutation.isPending}
             onClick={() => installMutation.mutate({ version: targetVersion || 'latest' })}
           >
-            {slot.installed ? '切换 / 升级' : `安装 ${meta.name}`}
+            {slot.installed ? tx('切换 / 升级', 'Switch / Upgrade') : tx(`安装 ${meta.name}`, `Install ${meta.name}`)}
           </Button>
         </div>
 
@@ -302,7 +329,7 @@ export default function CoreSlotCard({
                     loading={actionMutation.isPending}
                     onClick={() => actionMutation.mutate('start')}
                   >
-                    启动
+                    {tx('启动', 'Start')}
                   </Button>
                 </Tooltip>
               )}
@@ -314,7 +341,7 @@ export default function CoreSlotCard({
                   loading={actionMutation.isPending}
                   onClick={() => actionMutation.mutate('restart')}
                 >
-                  重启
+                  {tx('重启', 'Restart')}
                 </Button>
               </Tooltip>
               {slot.state === 'running' && (
@@ -325,12 +352,12 @@ export default function CoreSlotCard({
                   loading={actionMutation.isPending}
                   onClick={() => actionMutation.mutate('stop')}
                 >
-                  停止
+                  {tx('停止', 'Stop')}
                 </Button>
               )}
             </Space>
             <Popconfirm
-              title={`确认卸载该节点上的 ${meta.fullName} 内核？(需先清空该内核下的入站)`}
+              title={tx(`确认卸载该节点上的 ${meta.fullName} 内核？(需先清空该内核下的入站)`, `Uninstall ${meta.fullName} on this node? (Remove its inbounds first)`)}
               onConfirm={() => uninstallMutation.mutate()}
             >
               <Button
@@ -339,7 +366,7 @@ export default function CoreSlotCard({
                 disabled={!nodeOnline || slot.state === 'installing'}
                 loading={uninstallMutation.isPending}
               >
-                卸载内核
+                {tx('卸载内核', 'Uninstall')}
               </Button>
             </Popconfirm>
           </div>
