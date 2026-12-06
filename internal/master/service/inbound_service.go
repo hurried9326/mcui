@@ -10,6 +10,7 @@ import (
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/pkg/crypto"
 	"github.com/hurried9326/mcui/pkg/mieru"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"gorm.io/gorm"
 )
@@ -189,6 +190,11 @@ func validateSingboxInbound(protocol proto.ProtocolType, settings, stream map[st
 		for _, k := range []string{"upMbps", "up_mbps", "downMbps", "down_mbps"} {
 			if v, ok := settings[k].(float64); ok && v < 0 {
 				return fmt.Errorf("%s must not be negative", k)
+			}
+		}
+		if masq, ok := settings["masquerade"]; ok && masq != nil && masq != "" {
+			if err := netutil.ValidateHysteria2Masquerade(masq); err != nil {
+				return err
 			}
 		}
 	}

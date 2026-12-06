@@ -14,12 +14,31 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
+var probeSem = make(chan struct{}, 8)
+
+func acquireProbeSlot(ctx context.Context) error {
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	select {
+	case probeSem <- struct{}{}:
+		return nil
+	case <-waitCtx.Done():
+		return errors.New("too many concurrent probe requests")
+	}
+}
+
+func releaseProbeSlot() {
+	<-probeSem
+}
+
 func (s *Server) handleProbeReality(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req proto.RealityProbeRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
@@ -28,8 +47,9 @@ func (s *Server) handleProbeReality(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProbeOutbound(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	var req proto.OutboundProbeRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
@@ -44,6 +64,10 @@ func ProbeReality(ctx context.Context, req proto.RealityProbeRequest) proto.Real
 	if target == "" {
 		return proto.RealityProbeResponse{Error: "target is required"}
 	}
+	if err := acquireProbeSlot(ctx); err != nil {
+		return proto.RealityProbeResponse{Target: target, Error: err.Error()}
+	}
+	defer releaseProbeSlot()
 	host, port, err := splitTargetHostPort(target, "443")
 	if err != nil {
 		return proto.RealityProbeResponse{Target: target, Error: err.Error()}
@@ -61,7 +85,7 @@ func ProbeReality(ctx context.Context, req proto.RealityProbeRequest) proto.Real
 	defer cancel()
 
 	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: timeout},
+		NetDialer: netutil.NewSafeDialer(timeout, netutil.StrictPolicy()),
 		Config: &tls.Config{
 			ServerName: sni,
 			MinVersion: tls.VersionTLS13,
@@ -126,7 +150,13 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 	targetURL := strings.TrimSpace(req.TargetURL)
 	if targetURL == "" {
 		targetURL = "https://www.gstatic.com/generate_204"
+	} else if _, err := netutil.ValidateExternalURL(targetURL, false); err != nil {
+		return proto.OutboundProbeResponse{Tag: req.Tag, Mode: mode, Error: fmt.Sprintf("invalid probe targetUrl: %v", err)}
 	}
+	if err := acquireProbeSlot(ctx); err != nil {
+		return proto.OutboundProbeResponse{Tag: req.Tag, Mode: mode, Error: err.Error()}
+	}
+	defer releaseProbeSlot()
 
 	var ob map[string]any
 	if err := json.Unmarshal(req.Outbound, &ob); err != nil || ob == nil {
@@ -171,15 +201,7 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 		probeCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		start := time.Now()
-		ips, err := net.DefaultResolver.LookupIPAddr(probeCtx, host)
-		if err != nil || len(ips) == 0 {
-			errMsg := "DNS lookup failed"
-			if err != nil {
-				errMsg = err.Error()
-			}
-			return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: false, LatencyMs: int(time.Since(start).Milliseconds()), Error: errMsg}
-		}
-		udpConn, err := (&net.Dialer{Timeout: timeout}).DialContext(probeCtx, "udp", net.JoinHostPort(ips[0].IP.String(), strconv.Itoa(port)))
+		udpConn, err := netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext(probeCtx, "udp", addr)
 		if err != nil {
 			return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: false, LatencyMs: int(time.Since(start).Milliseconds()), Error: err.Error()}
 		}
@@ -195,7 +217,7 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 			sni = host
 		}
 		dialer := &tls.Dialer{
-			NetDialer: &net.Dialer{Timeout: timeout},
+			NetDialer: netutil.NewSafeDialer(timeout, netutil.StrictPolicy()),
 			Config:    &tls.Config{ServerName: sni, InsecureSkipVerify: true},
 		}
 		conn, err := dialer.DialContext(probeCtx, "tcp", addr)
@@ -207,7 +229,7 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "tls", Target: addr, OK: true, LatencyMs: latency}
 	}
 
-	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(probeCtx, "tcp", addr)
+	conn, err := netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext(probeCtx, "tcp", addr)
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "tcp", Target: addr, OK: false, LatencyMs: latency, Error: err.Error()}
@@ -217,13 +239,12 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 }
 
 func probeDirect(ctx context.Context, tag, mode, targetURL string, timeout time.Duration) proto.OutboundProbeResponse {
-	u, err := url.Parse(targetURL)
-	if err != nil || u.Host == "" {
-		targetURL = "https://www.gstatic.com/generate_204"
-		u, _ = url.Parse(targetURL)
+	u, err := netutil.ValidateExternalURL(targetURL, false)
+	if err != nil {
+		return proto.OutboundProbeResponse{Tag: tag, Mode: mode, Target: targetURL, Error: err.Error()}
 	}
 	if mode == "http" {
-		client := &http.Client{Timeout: timeout}
+		client := netutil.NewSafeHTTPClient(timeout, netutil.StrictPolicy(), false)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: targetURL, Error: err.Error()}
@@ -255,7 +276,7 @@ func probeDirect(ctx context.Context, tag, mode, targetURL string, timeout time.
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
-	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(probeCtx, "tcp", addr)
+	conn, err := netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext(probeCtx, "tcp", addr)
 	latency := int(time.Since(start).Milliseconds())
 	if err != nil {
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "tcp", Target: addr, LatencyMs: latency, Error: err.Error()}
@@ -265,17 +286,26 @@ func probeDirect(ctx context.Context, tag, mode, targetURL string, timeout time.
 }
 
 func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass, targetURL string, timeout time.Duration) proto.OutboundProbeResponse {
+	if _, err := netutil.ValidateExternalURL(targetURL, false); err != nil {
+		return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: proxyAddr, Error: err.Error()}
+	}
 	pu := &url.URL{Scheme: "http", Host: proxyAddr}
 	if user != "" {
 		pu.User = url.UserPassword(user, pass)
 	}
 	tr := &http.Transport{
 		Proxy:               http.ProxyURL(pu),
-		DialContext:         (&net.Dialer{Timeout: timeout}).DialContext,
+		DialContext:         netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext,
 		TLSHandshakeTimeout: timeout,
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: timeout}
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return netutil.ErrRedirectBlocked
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: proxyAddr, Error: err.Error()}
@@ -299,6 +329,9 @@ func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass, targetUR
 }
 
 func probeViaSOCKS5(ctx context.Context, tag, proxyAddr, user, pass, targetURL string, timeout time.Duration) proto.OutboundProbeResponse {
+	if _, err := netutil.ValidateExternalURL(targetURL, false); err != nil {
+		return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: proxyAddr, Error: err.Error()}
+	}
 	tr := &http.Transport{
 		DialContext: func(dctx context.Context, _, addr string) (net.Conn, error) {
 			return dialSOCKS5(dctx, proxyAddr, addr, user, pass, timeout)
@@ -306,7 +339,13 @@ func probeViaSOCKS5(ctx context.Context, tag, proxyAddr, user, pass, targetURL s
 		TLSHandshakeTimeout: timeout,
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: timeout}
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return netutil.ErrRedirectBlocked
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: proxyAddr, Error: err.Error()}
@@ -330,7 +369,7 @@ func probeViaSOCKS5(ctx context.Context, tag, proxyAddr, user, pass, targetURL s
 }
 
 func dialSOCKS5(ctx context.Context, proxyAddr, targetAddr, user, pass string, timeout time.Duration) (net.Conn, error) {
-	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", proxyAddr)
+	conn, err := netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, err
 	}

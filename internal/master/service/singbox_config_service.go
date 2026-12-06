@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -197,6 +198,9 @@ func validateSingboxConfig(in SingboxConfigInput) (normalizedSingboxConfig, erro
 		}
 		if _, exists := ruleTags[tag]; exists {
 			return normalizedSingboxConfig{}, fmt.Errorf("duplicate rule set tag %q", tag)
+		}
+		if err := netutil.ValidateSingboxRuleSet(ruleSet); err != nil {
+			return normalizedSingboxConfig{}, fmt.Errorf("rule_set[%d]: %w", i, err)
 		}
 		ruleTags[tag] = struct{}{}
 	}

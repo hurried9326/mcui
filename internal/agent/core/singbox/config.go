@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/hurried9326/mcui/pkg/crypto"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -52,7 +53,16 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 	userNames := make([]string, 0)
 	userSeen := make(map[string]struct{})
 
+	seenInboundTags := make(map[string]struct{}, len(spec.Inbounds))
 	for _, ib := range spec.Inbounds {
+		tag := strings.TrimSpace(ib.Tag)
+		if tag == "" {
+			return nil, "", fmt.Errorf("inbound tag is required")
+		}
+		if _, dup := seenInboundTags[tag]; dup {
+			return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
+		}
+		seenInboundTags[tag] = struct{}{}
 		if skipInbound(ib) {
 			continue
 		}
@@ -92,6 +102,11 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 		var ruleSets []map[string]any
 		if err := json.Unmarshal(spec.RuleSet, &ruleSets); err != nil || ruleSets == nil {
 			return nil, "", errors.New("invalid rule_set JSON")
+		}
+		for i, rs := range ruleSets {
+			if err := netutil.ValidateSingboxRuleSet(rs); err != nil {
+				return nil, "", fmt.Errorf("rule_set[%d]: %w", i, err)
+			}
 		}
 		routeCfg["rule_set"] = ruleSets
 	}
@@ -168,28 +183,8 @@ func renderEndpoints(raw json.RawMessage) ([]map[string]any, error) {
 }
 
 func skipInbound(ib proto.InboundSpec) bool {
-	if ib.Protocol != proto.ProtocolShadowsocks {
-		return false
-	}
-	var stream map[string]any
-	if len(ib.StreamSettings) > 0 {
-		_ = json.Unmarshal(ib.StreamSettings, &stream)
-	}
-	sec := strings.ToLower(strField(stream, "security", "none"))
-	if sec == "shadowtls" && len(ib.Users) == 0 {
-		return true
-	}
-	if len(ib.Users) > 0 {
-		return false
-	}
-	var settings map[string]any
-	if json.Unmarshal(ib.Settings, &settings) != nil {
-		return false
-	}
-	method, _ := settings["method"].(string)
-	// Single-user SS2022 ChaCha20 or legacy AEAD without per-user accounts must not stay active when zero active clients remain.
-	if method == "2022-blake3-chacha20-poly1305" || strings.HasPrefix(method, "2022-blake3-") {
-		return true
+	if ib.Protocol == proto.ProtocolShadowsocks {
+		return len(ib.Users) == 0
 	}
 	return false
 }
@@ -330,9 +325,12 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			}
 		}
 		if masq, ok := settings["masquerade"]; ok && masq != nil && masq != "" {
+			if err := netutil.ValidateHysteria2Masquerade(masq); err != nil {
+				return nil, err
+			}
 			out["masquerade"] = masq
 		}
-		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, true, []string{"h3"})
+		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, true, []string{"h3"})
 		if err != nil {
 			return nil, err
 		}
@@ -366,7 +364,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 		if heartbeat := strField(settings, "heartbeat", ""); heartbeat != "" {
 			out["heartbeat"] = heartbeat
 		}
-		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, true, []string{"h3"})
+		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, true, []string{"h3"})
 		if err != nil {
 			return nil, err
 		}
@@ -393,7 +391,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 		} else if ps, ok := settings["padding_scheme"]; ok && ps != nil {
 			out["padding_scheme"] = ps
 		}
-		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, true, nil)
+		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -415,7 +413,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			"listen_port": ib.Port,
 			"users":       users,
 		}
-		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, true, nil)
+		tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -445,7 +443,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			out["transport"] = tr
 		}
 		if security == "tls" || security == "reality" {
-			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, false, nil)
+			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, false, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -472,7 +470,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			out["transport"] = tr
 		}
 		if security == "tls" || security == "reality" {
-			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, false, nil)
+			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, false, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -500,7 +498,7 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			out["transport"] = tr
 		}
 		if security == "tls" {
-			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, false, nil)
+			tlsObj, err := renderTLS(ib.Tag, security, stream, certDir, managedCertDir, false, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -664,7 +662,7 @@ func renderTransport(network string, stream map[string]any) map[string]any {
 	}
 }
 
-func renderTLS(tag, security string, stream map[string]any, certDir string, requireTLS bool, defaultALPN []string) (map[string]any, error) {
+func renderTLS(tag, security string, stream map[string]any, certDir, managedCertDir string, requireTLS bool, defaultALPN []string) (map[string]any, error) {
 	if security == "reality" {
 		rMap, _ := stream["realitySettings"].(map[string]any)
 		if rMap == nil {
@@ -749,14 +747,31 @@ func renderTLS(tag, security string, stream map[string]any, certDir string, requ
 	}
 
 	if certPath != "" && keyPath != "" {
-		tlsObj["certificate_path"] = certPath
-		tlsObj["key_path"] = keyPath
+		allowed := allowedSingboxCertDirs(certDir, managedCertDir)
+		cleanCert, err := netutil.ValidatePathInDirs(certPath, allowed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid certificate_path: %w", err)
+		}
+		cleanKey, err := netutil.ValidatePathInDirs(keyPath, allowed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid key_path: %w", err)
+		}
+		tlsObj["certificate_path"] = cleanCert
+		tlsObj["key_path"] = cleanKey
 	} else if cert, hasCert := tlsMap["certificate"]; hasCert && cert != nil {
 		tlsObj["certificate"] = cert
 		if key, hasKey := tlsMap["key"]; hasKey && key != nil {
 			tlsObj["key"] = key
 		}
 	} else if acme, hasAcme := tlsMap["acme"]; hasAcme && acme != nil {
+		if acmeMap, ok := acme.(map[string]any); ok {
+			if dataDir := strField(acmeMap, "data_directory", ""); dataDir != "" {
+				allowed := allowedSingboxCertDirs(certDir, managedCertDir)
+				if _, err := netutil.ValidatePathInDirs(dataDir, allowed); err != nil {
+					return nil, fmt.Errorf("invalid acme data_directory: %w", err)
+				}
+			}
+		}
 		tlsObj["acme"] = acme
 	} else if boolField(tlsMap, "selfSigned", "self_signed") {
 		if certDir == "" {
@@ -773,6 +788,11 @@ func renderTLS(tag, security string, stream map[string]any, certDir string, requ
 	}
 
 	return tlsObj, nil
+}
+
+func allowedSingboxCertDirs(certDir, managedCertDir string) []string {
+	defaults := []string{"/etc/mcui/certs", "/etc/ssl", "/etc/letsencrypt", "/etc/pki", "/var/lib/mcui/certs"}
+	return netutil.ParseEnvDirs("MCUI_ALLOWED_CERT_DIRS", defaults, certDir, managedCertDir)
 }
 
 func ensureSelfSignedCert(certDir, tag, sni string) (string, string, error) {

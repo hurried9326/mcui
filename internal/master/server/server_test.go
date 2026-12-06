@@ -178,7 +178,8 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 		EnrollToken: createNodeEnv.Obj.EnrollToken,
 		DataDir:     agentDir,
 	}
-	cores := core.NewManager(xray.NewDriver(agentDir))
+	xrayDrv := xray.NewDriver(agentDir)
+	cores := core.NewManager(xrayDrv)
 	agentClient := agenttunnel.NewClient(filepath.Join(agentDir, "agent.json"), agentCfg, cores)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -224,7 +225,7 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 
 	// 5. Serve fake Xray release archive + SHA256 and trigger Remote Core Install from Master
 	zipBytes, zipSHA := buildFakeXrayZip(t)
-	releaseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	releaseSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/releases":
 			_, _ = w.Write([]byte(`[{"tag_name":"v26.10.31","prerelease":false,"draft":false}]`))
@@ -234,6 +235,7 @@ func TestFullWorkflow_BareAgent_RemoteInstallCore_MultiInboundClientSub(t *testi
 		}
 	}))
 	defer releaseSrv.Close()
+	xrayDrv.SetHTTPClientForTest(releaseSrv.Client())
 	srv.CoreService().SetReleasesURLForTest(releaseSrv.URL + "/releases")
 	srv.CoreService().SetArchiveURLForTest(releaseSrv.URL + "/Xray-linux-64.zip")
 	srv.CoreService().SetSHA256ForTest(zipSHA)

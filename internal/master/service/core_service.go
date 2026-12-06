@@ -20,6 +20,7 @@ import (
 
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/internal/master/tunnel"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -544,6 +545,13 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			if !githubRepositoryPattern.MatchString(repository) || strings.Contains(repository, "..") {
 				return proto.CoreStatus{}, errors.New("custom repository must be a GitHub owner/repository")
 			}
+			isBuiltInRepo := strings.EqualFold(repository, singboxDefaultRepository) || strings.EqualFold(repository, singboxOfficialRepository)
+			if !isAllowedCustomSingboxRepository(repository) {
+				return proto.CoreStatus{}, fmt.Errorf("custom repository %q is not in MCUI_ALLOWED_CUSTOM_REPOS allowlist", repository)
+			}
+			if !isBuiltInRepo && strings.TrimSpace(in.CustomSHA256) == "" {
+				return proto.CoreStatus{}, errors.New("customSha256 is required when installing from a third-party repository")
+			}
 			if in.CustomAsset != "" {
 				assetName = strings.TrimSpace(in.CustomAsset)
 			}
@@ -660,6 +668,22 @@ func (s *CoreService) resolveSingboxAssetFromRepository(ctx context.Context, rep
 	return githubReleaseAsset{}, fmt.Errorf("GitHub release %s missing asset %s", version, assetName)
 }
 
+func isAllowedCustomSingboxRepository(repository string) bool {
+	if strings.EqualFold(repository, singboxDefaultRepository) || strings.EqualFold(repository, singboxOfficialRepository) {
+		return true
+	}
+	raw := strings.TrimSpace(os.Getenv("MCUI_ALLOWED_CUSTOM_REPOS"))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.EqualFold(strings.TrimSpace(entry), repository) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *CoreService) downloadVerifiedArchive(ctx context.Context, archiveURL, expectedSHA256 string) (string, error) {
 	if !isAllowedSingboxArchiveURL(archiveURL, s.archiveURLForTest) {
 		return "", errors.New("sing-box release asset URL must use https://github.com")
@@ -668,7 +692,11 @@ func (s *CoreService) downloadVerifiedArchive(ctx context.Context, archiveURL, e
 	if err != nil {
 		return "", err
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	client := netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true)
+	if strings.TrimSpace(s.archiveURLForTest) != "" && archiveURL == strings.TrimSpace(s.archiveURLForTest) {
+		client = &http.Client{Timeout: 5 * time.Minute}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download sing-box release: %w", err)
 	}

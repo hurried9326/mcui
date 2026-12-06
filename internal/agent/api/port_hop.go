@@ -61,6 +61,8 @@ func (m *portHopManager) sync(ctx context.Context, coreType proto.CoreType, spec
 	return nil
 }
 
+const maxHopRuleSegments = 64
+
 func hopRulesForSpec(spec proto.DesiredCoreSpec) ([]hopRule, error) {
 	var rules []hopRule
 	for _, inbound := range spec.Inbounds {
@@ -83,6 +85,9 @@ func hopRulesForSpec(spec proto.DesiredCoreSpec) ([]hopRule, error) {
 			return nil, fmt.Errorf("hysteria2 inbound %q has an invalid listening port", inbound.Tag)
 		}
 		for _, portRange := range strings.Split(ports, ",") {
+			if len(rules) >= maxHopRuleSegments {
+				return nil, fmt.Errorf("hysteria2 hopPorts exceeds maximum %d segments", maxHopRuleSegments)
+			}
 			normalized, err := normalizeHopPortRange(strings.TrimSpace(portRange))
 			if err != nil {
 				return nil, fmt.Errorf("hysteria2 inbound %q hopPorts: %w", inbound.Tag, err)
@@ -115,32 +120,86 @@ func normalizeHopPortRange(value string) (string, error) {
 	return fmt.Sprintf("%d-%d", start, end), nil
 }
 
-func combineHopRules(byCore map[proto.CoreType][]hopRule) ([]hopRule, error) {
-	portsToTarget := make(map[int]int)
-	var rules []hopRule
-	for _, coreRules := range byCore {
-		for _, rule := range coreRules {
-			parts := strings.Split(rule.ports, "-")
-			start, _ := strconv.Atoi(parts[0])
-			end := start
-			if len(parts) == 2 {
-				end, _ = strconv.Atoi(parts[1])
-			}
-			for port := start; port <= end; port++ {
-				if previous, exists := portsToTarget[port]; exists && previous != rule.port {
-					return nil, fmt.Errorf("managed Hysteria 2 port %d maps to multiple listener ports", port)
-				}
-				portsToTarget[port] = rule.port
-			}
-			rules = append(rules, rule)
+type hopInterval struct {
+	start int
+	end   int
+	port  int
+}
+
+func parseHopRuleInterval(rule hopRule) (hopInterval, error) {
+	parts := strings.Split(rule.ports, "-")
+	if len(parts) < 1 || len(parts) > 2 {
+		return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
+	}
+	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil || start < 1 || start > 65535 {
+		return hopInterval{}, fmt.Errorf("invalid hop port %q", rule.ports)
+	}
+	end := start
+	if len(parts) == 2 {
+		end, err = strconv.Atoi(strings.TrimSpace(parts[1]))
+		if err != nil || end < start || end > 65535 {
+			return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
 		}
 	}
-	sort.Slice(rules, func(i, j int) bool {
-		if rules[i].ports == rules[j].ports {
-			return rules[i].port < rules[j].port
+	return hopInterval{start: start, end: end, port: rule.port}, nil
+}
+
+func formatHopInterval(iv hopInterval) hopRule {
+	if iv.start == iv.end {
+		return hopRule{ports: strconv.Itoa(iv.start), port: iv.port}
+	}
+	return hopRule{ports: fmt.Sprintf("%d-%d", iv.start, iv.end), port: iv.port}
+}
+
+func combineHopRules(byCore map[proto.CoreType][]hopRule) ([]hopRule, error) {
+	var intervals []hopInterval
+	for _, coreRules := range byCore {
+		for _, rule := range coreRules {
+			if len(intervals) >= maxHopRuleSegments {
+				return nil, fmt.Errorf("total Hysteria 2 hopPort segments exceed maximum %d", maxHopRuleSegments)
+			}
+			iv, err := parseHopRuleInterval(rule)
+			if err != nil {
+				return nil, err
+			}
+			intervals = append(intervals, iv)
 		}
-		return rules[i].ports < rules[j].ports
+	}
+	if len(intervals) == 0 {
+		return nil, nil
+	}
+	sort.Slice(intervals, func(i, j int) bool {
+		if intervals[i].start != intervals[j].start {
+			return intervals[i].start < intervals[j].start
+		}
+		if intervals[i].end != intervals[j].end {
+			return intervals[i].end < intervals[j].end
+		}
+		return intervals[i].port < intervals[j].port
 	})
+	merged := []hopInterval{intervals[0]}
+	for _, cur := range intervals[1:] {
+		last := &merged[len(merged)-1]
+		if cur.start <= last.end {
+			if cur.port != last.port {
+				return nil, fmt.Errorf("managed Hysteria 2 port %d maps to multiple listener ports", cur.start)
+			}
+			if cur.end > last.end {
+				last.end = cur.end
+			}
+			continue
+		}
+		if cur.start == last.end+1 && cur.port == last.port {
+			last.end = cur.end
+			continue
+		}
+		merged = append(merged, cur)
+	}
+	rules := make([]hopRule, 0, len(merged))
+	for _, iv := range merged {
+		rules = append(rules, formatHopInterval(iv))
+	}
 	return rules, nil
 }
 

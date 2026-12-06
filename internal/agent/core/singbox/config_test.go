@@ -82,24 +82,27 @@ func TestRenderConfigProtocolsAndAPIs(t *testing.T) {
 		},
 	})
 
+	certFile := filepath.Join(certDir, "c.pem")
+	keyFile := filepath.Join(certDir, "k.pem")
+
 	trojanStream, _ := json.Marshal(map[string]any{
 		"network":     "ws",
 		"security":    "tls",
 		"wsSettings":  map[string]any{"path": "/trojan", "headers": map[string]any{"Host": "cdn.example.com"}},
-		"tlsSettings": map[string]any{"serverName": "cdn.example.com", "certificates": []map[string]any{{"certificateFile": "/tmp/c.pem", "keyFile": "/tmp/k.pem"}}},
+		"tlsSettings": map[string]any{"serverName": "cdn.example.com", "certificates": []map[string]any{{"certificateFile": certFile, "keyFile": keyFile}}},
 	})
 
 	vmessStream, _ := json.Marshal(map[string]any{
 		"network":             "httpupgrade",
 		"security":            "tls",
 		"httpupgradeSettings": map[string]any{"path": "/hu", "host": "hu.example.com"},
-		"tlsSettings":         map[string]any{"serverName": "hu.example.com", "certificates": []map[string]any{{"certificateFile": "/tmp/c.pem", "keyFile": "/tmp/k.pem"}}},
+		"tlsSettings":         map[string]any{"serverName": "hu.example.com", "certificates": []map[string]any{{"certificateFile": certFile, "keyFile": keyFile}}},
 	})
 
 	naiveStream, _ := json.Marshal(map[string]any{
 		"network":     "tcp",
 		"security":    "tls",
-		"tlsSettings": map[string]any{"serverName": "naive.example.com", "certificates": []map[string]any{{"certificateFile": "/tmp/c.pem", "keyFile": "/tmp/k.pem"}}},
+		"tlsSettings": map[string]any{"serverName": "naive.example.com", "certificates": []map[string]any{{"certificateFile": certFile, "keyFile": keyFile}}},
 	})
 
 	users := []proto.InboundUserSpec{{

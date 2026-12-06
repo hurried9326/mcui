@@ -23,6 +23,7 @@ import (
 
 	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/pkg/mieru"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -35,17 +36,30 @@ type Driver struct {
 	cmd                     *exec.Cmd
 	done                    chan struct{}
 	logs                    *core.RingLog
+	httpClient              *http.Client
 	previous                map[string]proto.TrafficCounter
 }
 
 func NewDriver(dataDir string) *Driver {
 	dir, _ := filepath.Abs(filepath.Join(dataDir, "cores", "mita"))
-	d := &Driver{dir: dir, state: proto.CoreUninstalled, logs: core.NewRingLog(500)}
+	d := &Driver{
+		dir:        dir,
+		state:      proto.CoreUninstalled,
+		logs:       core.NewRingLog(500),
+		httpClient: netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true),
+	}
 	if st, err := os.Stat(d.bin()); err == nil && !st.IsDir() {
 		d.state = proto.CoreStopped
 		d.version = version(d.bin())
 	}
 	return d
+}
+
+// SetHTTPClientForTest overrides the archive download HTTP client in tests.
+func (d *Driver) SetHTTPClientForTest(client *http.Client) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.httpClient = client
 }
 func (d *Driver) bin() string      { return filepath.Join(d.dir, "mita") }
 func (d *Driver) cfg() string      { return filepath.Join(d.dir, "config.json") }
@@ -87,6 +101,9 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) (ret
 	if _, err := hex.DecodeString(req.SHA256); err != nil {
 		return errors.New("mita SHA-256 must be 64 hexadecimal characters")
 	}
+	if _, err := netutil.ValidateHTTPURL(req.ArchiveURL, true); err != nil {
+		return fmt.Errorf("invalid mita download URL: %w", err)
+	}
 	d.mu.Lock()
 	if d.state == proto.CoreInstalling {
 		d.mu.Unlock()
@@ -115,7 +132,13 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) (ret
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(request)
+	d.mu.Lock()
+	client := d.httpClient
+	d.mu.Unlock()
+	if client == nil {
+		client = netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true)
+	}
+	resp, err := client.Do(request)
 	if err != nil {
 		return err
 	}

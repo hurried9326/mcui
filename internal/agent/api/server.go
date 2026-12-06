@@ -93,6 +93,7 @@ func (s *Server) handleListCores(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleInstallCore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req proto.InstallCoreRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -145,6 +146,7 @@ func (s *Server) handleInstallCoreArchive(w http.ResponseWriter, r *http.Request
 	archivePath := archive.Name()
 	defer archive.Close()
 	const maxArchiveSize = 256 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveSize+1)
 	written, err := io.Copy(archive, io.LimitReader(r.Body, maxArchiveSize+1))
 	if err != nil || written > maxArchiveSize {
 		_ = os.Remove(archivePath)
@@ -177,6 +179,7 @@ func (s *Server) handleInstallCoreArchive(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUninstallCore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req proto.UninstallCoreRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -196,6 +199,7 @@ func (s *Server) handleUninstallCore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCoreAction(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req proto.CoreActionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -226,6 +230,7 @@ func (s *Server) handleCoreAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApplyState(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	var spec proto.DesiredCoreSpec
 	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -271,6 +276,7 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotImplemented, proto.APIEnvelope[any]{Msg: "self-update is not enabled"})
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req proto.AgentUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})

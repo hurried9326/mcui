@@ -19,11 +19,12 @@ import (
 )
 
 func TestDownloadRejectsOversizedArchive(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "268435457")
 	}))
 	defer srv.Close()
 	d := NewDriver(t.TempDir())
+	d.SetHTTPClientForTest(srv.Client())
 	err := d.downloadArchive(context.Background(), srv.URL, filepath.Join(t.TempDir(), "archive"), strings.Repeat("0", 64))
 	if err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("oversized archive: %v", err)

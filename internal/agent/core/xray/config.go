@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/hurried9326/mcui/pkg/crypto"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -48,7 +49,19 @@ func RenderConfigWithCertificateDir(spec proto.DesiredCoreSpec, apiPort int, man
 		},
 	})
 
+	seenInboundTags := make(map[string]struct{}, len(spec.Inbounds))
 	for _, ib := range spec.Inbounds {
+		tag := strings.TrimSpace(ib.Tag)
+		if tag == "" {
+			return nil, "", fmt.Errorf("inbound tag is required")
+		}
+		if tag == reservedAPITag {
+			return nil, "", fmt.Errorf("inbound tag %q is reserved", reservedAPITag)
+		}
+		if _, dup := seenInboundTags[tag]; dup {
+			return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
+		}
+		seenInboundTags[tag] = struct{}{}
 		if skipEmptySS2022Inbound(ib) {
 			continue
 		}
@@ -379,6 +392,9 @@ func renderInbound(ib proto.InboundSpec, managedCertDirs ...string) (map[string]
 			if err := resolveManagedCertificate(stream, managedCertDir); err != nil {
 				return nil, err
 			}
+			if err := validateXrayCertificatePaths(stream, managedCertDir); err != nil {
+				return nil, err
+			}
 			out["streamSettings"] = stream
 		}
 	}
@@ -420,5 +436,40 @@ func resolveManagedCertificate(stream map[string]any, certDir string) error {
 	}
 	delete(tlsSettings, "managedCertificateId")
 	tlsSettings["certificates"] = []any{map[string]any{"certificateFile": certPath, "keyFile": keyPath}}
+	return nil
+}
+
+func allowedXrayCertDirs(managedCertDir string) []string {
+	defaults := []string{"/etc/mcui/certs", "/etc/ssl", "/etc/letsencrypt", "/etc/pki", "/var/lib/mcui/certs"}
+	return netutil.ParseEnvDirs("MCUI_ALLOWED_CERT_DIRS", defaults, managedCertDir)
+}
+
+func validateXrayCertificatePaths(stream map[string]any, managedCertDir string) error {
+	tlsSettings, _ := stream["tlsSettings"].(map[string]any)
+	if tlsSettings == nil {
+		return nil
+	}
+	allowed := allowedXrayCertDirs(managedCertDir)
+	for _, key := range []string{"certificateFile", "keyFile"} {
+		if v, _ := tlsSettings[key].(string); strings.TrimSpace(v) != "" {
+			if _, err := netutil.ValidatePathInDirs(v, allowed); err != nil {
+				return fmt.Errorf("invalid %s: %w", key, err)
+			}
+		}
+	}
+	certs, _ := tlsSettings["certificates"].([]any)
+	for _, item := range certs {
+		obj, _ := item.(map[string]any)
+		if obj == nil {
+			continue
+		}
+		for _, key := range []string{"certificateFile", "keyFile"} {
+			if v, _ := obj[key].(string); strings.TrimSpace(v) != "" {
+				if _, err := netutil.ValidatePathInDirs(v, allowed); err != nil {
+					return fmt.Errorf("invalid %s: %w", key, err)
+				}
+			}
+		}
+	}
 	return nil
 }

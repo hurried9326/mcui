@@ -26,6 +26,7 @@ import (
 
 	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/pkg/crypto"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -47,20 +48,29 @@ type Driver struct {
 	stopCh      chan struct{}
 	logs        *core.RingLog
 	h2cClient   *http.Client
+	httpClient  *http.Client
 	clash       *clashTrafficTracker
 }
 
 func NewDriver(dataDir string) *Driver {
 	dir, _ := filepath.Abs(filepath.Join(dataDir, "cores", "sing-box"))
 	d := &Driver{
-		baseDir:   dir,
-		state:     proto.CoreUninstalled,
-		logs:      core.NewRingLog(500),
-		h2cClient: newH2CClient(),
-		clash:     newClashTrafficTracker(),
+		baseDir:    dir,
+		state:      proto.CoreUninstalled,
+		logs:       core.NewRingLog(500),
+		h2cClient:  newH2CClient(),
+		httpClient: netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true),
+		clash:      newClashTrafficTracker(),
 	}
 	d.refreshInstalledVersion()
 	return d
+}
+
+// SetHTTPClientForTest overrides the archive download HTTP client in tests.
+func (d *Driver) SetHTTPClientForTest(client *http.Client) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.httpClient = client
 }
 
 func (d *Driver) Type() proto.CoreType { return proto.CoreSingbox }
@@ -366,11 +376,19 @@ func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 
 	if err != nil {
 		return fmt.Errorf("invalid sing-box SHA-256: %w", err)
 	}
+	if _, err := netutil.ValidateHTTPURL(url, true); err != nil {
+		return fmt.Errorf("invalid sing-box download URL: %w", err)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Minute}
+	d.mu.Lock()
+	client := d.httpClient
+	d.mu.Unlock()
+	if client == nil {
+		client = netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true)
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("download archive: %w", err)

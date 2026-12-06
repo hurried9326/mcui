@@ -62,7 +62,8 @@ func TestMitaFullWorkflow(t *testing.T) {
 		t.Fatal(node.Msg)
 	}
 	agentDir := filepath.Join(root, "agent")
-	mgr := core.NewManager(mita.NewDriver(agentDir))
+	mitaDrv := mita.NewDriver(agentDir)
+	mgr := core.NewManager(mitaDrv)
 	cfg := &agentcfg.Config{MasterURL: ts.URL, EnrollToken: node.Obj.EnrollToken, DataDir: agentDir}
 	client := agenttunnel.NewClient(filepath.Join(agentDir, "agent.json"), cfg, mgr)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -102,8 +103,9 @@ esac
 	_ = tw.Close()
 	_ = gz.Close()
 	sum := sha256.Sum256(buf.Bytes())
-	archive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
+	archive := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
 	defer archive.Close()
+	mitaDrv.SetHTTPClientForTest(archive.Client())
 	srv.CoreService().SetArchiveURLForTest(archive.URL)
 	srv.CoreService().SetSHA256ForTest(hex.EncodeToString(sum[:]))
 	_, install := doAdminJSON[proto.CoreStatus](t, "POST", ts.URL+"/api/nodes/1/cores/install", token, service.InstallNodeCoreInput{CoreType: proto.CoreMita, Version: "v3.39.0"})

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/hurried9326/mcui/internal/agent/core"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -43,16 +44,25 @@ type Driver struct {
 	cmd         *exec.Cmd
 	stopCh      chan struct{}
 	logs        *core.RingLog
+	httpClient  *http.Client
 }
 
 func NewDriver(dataDir string) *Driver {
 	d := &Driver{
-		baseDir: filepath.Join(dataDir, "cores", "xray"),
-		state:   proto.CoreUninstalled,
-		logs:    core.NewRingLog(500),
+		baseDir:    filepath.Join(dataDir, "cores", "xray"),
+		state:      proto.CoreUninstalled,
+		logs:       core.NewRingLog(500),
+		httpClient: netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true),
 	}
 	d.refreshInstalledVersion()
 	return d
+}
+
+// SetHTTPClientForTest overrides the archive download HTTP client in tests.
+func (d *Driver) SetHTTPClientForTest(client *http.Client) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.httpClient = client
 }
 
 func (d *Driver) Type() proto.CoreType { return proto.CoreXray }
@@ -220,11 +230,19 @@ func (d *Driver) downloadArchive(ctx context.Context, url, dest, expectedSHA256 
 	if err != nil {
 		return fmt.Errorf("invalid xray SHA-256: %w", err)
 	}
+	if _, err := netutil.ValidateHTTPURL(url, true); err != nil {
+		return fmt.Errorf("invalid xray download URL: %w", err)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 5 * time.Minute}
+	d.mu.Lock()
+	client := d.httpClient
+	d.mu.Unlock()
+	if client == nil {
+		client = netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true)
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("download archive: %w", err)
@@ -301,29 +319,72 @@ func extractZip(zipPath, destDir string) error {
 	}
 	defer zr.Close()
 
+	const (
+		maxZipEntries    = 1024
+		maxZipFileBytes  = 256 << 20
+		maxZipTotalBytes = 512 << 20
+	)
+	if len(zr.File) > maxZipEntries {
+		return fmt.Errorf("zip archive contains too many entries (%d > %d)", len(zr.File), maxZipEntries)
+	}
+
+	binName := "xray"
+	if runtime.GOOS == "windows" {
+		binName = "xray.exe"
+	}
+	allowed := map[string]os.FileMode{
+		binName:       0o755,
+		"geoip.dat":   0o644,
+		"geosite.dat": 0o644,
+	}
+	seen := make(map[string]bool, len(allowed))
+	var totalWritten int64
+
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		base := filepath.Base(f.Name)
-		if base == "." || base == ".." {
+		mode, ok := allowed[base]
+		if !ok {
 			continue
 		}
+		if !f.Mode().IsRegular() {
+			return fmt.Errorf("zip entry %q is not a regular file", base)
+		}
+		if seen[base] {
+			return fmt.Errorf("duplicate zip entry %q", base)
+		}
+		seen[base] = true
+		if f.UncompressedSize64 > maxZipFileBytes {
+			return fmt.Errorf("zip entry %q exceeds maximum allowed size", base)
+		}
+
 		target := filepath.Join(destDir, base)
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 		if err != nil {
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, io.LimitReader(rc, 256<<20))
-		out.Close()
+		written, copyErr := io.Copy(out, io.LimitReader(rc, maxZipFileBytes+1))
+		closeErr := out.Close()
 		rc.Close()
 		if copyErr != nil {
 			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if written > maxZipFileBytes {
+			return fmt.Errorf("zip entry %q exceeds maximum allowed size", base)
+		}
+		totalWritten += written
+		if totalWritten > maxZipTotalBytes {
+			return errors.New("extracted xray archive exceeds total size limit")
 		}
 	}
 	return nil
