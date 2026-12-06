@@ -380,3 +380,11 @@
 | **F8** | `sysinfo.Collector` 将公网 IPv4/IPv6 探测异步并发化并增加指数退避缓存（1–10 分钟），通过 `net.ParseIP` 严格校验地址族，彻底消除断网时心跳阻塞 | `agent/sysinfo/collector.go` |
 | **F9** | 补齐前端全部页面及 `xray/*`、`singbox/*` 组件、共享模块（`api.ts`、`cores.ts`、`theme.ts`、`CoreWidgets.tsx`、`CoreSlotCard.tsx`）中英双语翻译（支持响应式实时切换），并修复 `sub/page.go` `?lang=en` 下复制提示硬编码中文及 `CertificatesPage` 遗漏 `'issuing'` 状态展示 | `frontend/src/**`, `internal/master/sub/page.go` |
 | **F10** | `InboundsPage.tsx` 自定义排序改用 `record.id` 在完整 `filtered` 数组中定位真实下标（`filtered.findIndex`），修复第 2 页及以上移动顺序错乱问题 | `frontend/src/InboundsPage.tsx` |
+
+### 第二阶段验证结果（基线 `2766273`）
+
+- **本地静态检查**：`gofmt`、前端全仓未翻译中文扫描、`git diff --check` 全部通过。
+- **远程 `uk:/root/mcui` 回归验证**：
+  - `go vet -mod=readonly ./...`：通过。
+  - `go test -race -mod=readonly -count=1 -timeout 180s ./...`：全部 13 个有测试代码的包（含各模块新增 `audit_phase2_test.go`）全部 **PASS**。
+  - `cd frontend && pnpm exec tsc --noEmit`：通过（0 类型错误）。
