@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -61,7 +62,7 @@ type NotifyService struct {
 func NewNotifyService(gdb *gorm.DB) *NotifyService {
 	return &NotifyService{
 		db:         gdb,
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		httpClient: netutil.NewDynamicSafeHTTPClient(15*time.Second, netutil.IntegrationPolicy, false),
 	}
 }
 
@@ -112,6 +113,34 @@ func (s *NotifyService) UpdateSettings(in NotificationSettings) (NotificationSet
 	if err != nil {
 		return NotificationSettings{}, err
 	}
+	if strings.TrimSpace(in.TelegramBotToken) != "" && strings.TrimSpace(in.TelegramBotToken) != secretMaskValue {
+		if err := validateTelegramBotToken(in.TelegramBotToken); err != nil {
+			return NotificationSettings{}, err
+		}
+	}
+	if strings.TrimSpace(in.WebhookURL) != "" {
+		if _, uerr := netutil.ValidateHTTPURL(in.WebhookURL, false); uerr != nil {
+			return NotificationSettings{}, errors.New("webhookUrl must be a valid http or https URL")
+		}
+	}
+	if isMaskedSecretReuse(in.WebhookSecret, existing.WebhookSecret) {
+		if normalizedEndpointKey(in.WebhookURL) != normalizedEndpointKey(existing.WebhookURL) {
+			return NotificationSettings{}, errors.New("webhookSecret must be re-entered when changing webhookUrl")
+		}
+	}
+	nextSMTPPort := in.SMTPPort
+	if nextSMTPPort <= 0 || nextSMTPPort > 65535 {
+		nextSMTPPort = 587
+	}
+	if isMaskedSecretReuse(in.SMTPPassword, existing.SMTPPassword) {
+		if !strings.EqualFold(strings.TrimSpace(in.SMTPHost), strings.TrimSpace(existing.SMTPHost)) ||
+			nextSMTPPort != existing.SMTPPort ||
+			strings.TrimSpace(in.SMTPUsername) != strings.TrimSpace(existing.SMTPUsername) ||
+			(existing.SMTPUseTLS && !in.SMTPUseTLS) {
+			return NotificationSettings{}, errors.New("smtpPassword must be re-entered when changing SMTP host, port, username, or disabling TLS")
+		}
+	}
+
 	next := in
 	next.TelegramBotToken = preserveSecret(in.TelegramBotToken, existing.TelegramBotToken)
 	next.WebhookSecret = preserveSecret(in.WebhookSecret, existing.WebhookSecret)
@@ -156,7 +185,7 @@ func (s *NotifyService) Notify(eventType, title, body string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := s.dispatch(ctx, eventType, title, body, false); err != nil {
-			slog.Warn("notification dispatch error", "event", eventType, "err", err)
+			slog.Warn("notification dispatch error", "event", eventType, "err", sanitizeTelegramError(err))
 		}
 	}()
 }
@@ -228,7 +257,11 @@ func (s *NotifyService) dispatch(ctx context.Context, eventType, title, body str
 }
 
 func (s *NotifyService) sendTelegram(ctx context.Context, token, chatIDs, text string) error {
-	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", strings.TrimSpace(token))
+	trimmedToken := strings.TrimSpace(token)
+	if err := validateTelegramBotToken(trimmedToken); err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", trimmedToken)
 	var errs []string
 	for _, rawID := range strings.Split(chatIDs, ",") {
 		cid := strings.TrimSpace(rawID)
@@ -241,18 +274,18 @@ func (s *NotifyService) sendTelegram(ctx context.Context, token, chatIDs, text s
 		})
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, sanitizeTelegramMessage(err.Error()))
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := s.httpClient.Do(req)
 		if err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, sanitizeTelegramMessage(err.Error()))
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-			errs = append(errs, fmt.Sprintf("chat %s status %d: %s", cid, resp.StatusCode, strings.TrimSpace(string(b))))
+			errs = append(errs, fmt.Sprintf("chat %s status %d: %s", cid, resp.StatusCode, sanitizeTelegramMessage(strings.TrimSpace(string(b)))))
 		}
 		resp.Body.Close()
 	}
@@ -263,6 +296,9 @@ func (s *NotifyService) sendTelegram(ctx context.Context, token, chatIDs, text s
 }
 
 func (s *NotifyService) sendWebhook(ctx context.Context, targetURL, secret, eventType, title, body string) error {
+	if _, err := netutil.ValidateHTTPURL(targetURL, false); err != nil {
+		return err
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"event":     eventType,
 		"title":     title,
@@ -329,7 +365,7 @@ func (s *NotifyService) sendEmail(ctx context.Context, cfg NotificationSettings,
 	}
 
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	dialer := netutil.NewSafeDialer(15*time.Second, netutil.IntegrationPolicy())
 	var (
 		conn net.Conn
 		err  error

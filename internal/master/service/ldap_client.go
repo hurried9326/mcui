@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hurried9326/mcui/pkg/netutil"
 )
 
 // Minimal RFC 4511 LDAPv3 client (BER encoding/decoding, Simple Bind, LDAPS/StartTLS,
@@ -63,12 +65,13 @@ func dialLDAP(ctx context.Context, host string, port int, useTLS, startTLS, inse
 		MinVersion:         tls.VersionTLS12,
 	}
 
+	dialer := netutil.NewSafeDialer(timeout, netutil.IntegrationPolicy())
 	var conn net.Conn
 	var err error
 	if useTLS {
-		conn, err = (&tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: tlsCfg}).DialContext(ctx, "tcp", addr)
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsCfg}).DialContext(ctx, "tcp", addr)
 	} else {
-		conn, err = (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("connect LDAP %s: %w", addr, err)

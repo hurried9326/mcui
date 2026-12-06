@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/model"
@@ -23,6 +24,7 @@ var ErrTOTPRequired = errors.New("two-factor authentication code required")
 
 type AuthService struct {
 	db        *gorm.DB
+	mu        sync.RWMutex
 	secret    []byte
 	dummyHash []byte
 }
@@ -189,6 +191,29 @@ func (s *AuthService) ChangeCredentials(userID uint, currentPassword, newUsernam
 	return s.db.Save(&u).Error
 }
 
+// ReloadSecret refreshes the in-memory session HMAC key from the database,
+// creating one if absent (for example after restoring an older snapshot).
+func (s *AuthService) ReloadSecret() error {
+	var row model.Setting
+	err := s.db.Where("key = ?", sessionSecretSettingKey).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		sec, gerr := crypto.RandomHex(32)
+		if gerr != nil {
+			return gerr
+		}
+		row = model.Setting{Key: sessionSecretSettingKey, Value: sec}
+		if cerr := s.db.Create(&row).Error; cerr != nil {
+			return cerr
+		}
+	} else if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.secret = []byte(row.Value)
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *AuthService) RevokeSessions(userID uint) error {
 	return s.db.Model(&model.User{}).Where("id = ?", userID).
 		UpdateColumn("session_epoch", gorm.Expr("session_epoch + 1")).Error
@@ -202,7 +227,10 @@ func (s *AuthService) issueToken(uid uint, epoch int64, exp time.Time) string {
 }
 
 func (s *AuthService) sign(payload []byte) string {
-	mac := hmac.New(sha256.New, s.secret)
+	s.mu.RLock()
+	sec := s.secret
+	s.mu.RUnlock()
+	mac := hmac.New(sha256.New, sec)
 	mac.Write(payload)
 	return hex.EncodeToString(mac.Sum(nil))
 }

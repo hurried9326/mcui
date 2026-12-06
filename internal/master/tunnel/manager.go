@@ -82,6 +82,19 @@ func (m *Manager) Disconnect(nodeID uint) {
 	}
 }
 
+func (m *Manager) DisconnectAll() {
+	m.mu.Lock()
+	sessions := make([]*nodeSession, 0, len(m.sessions))
+	for id, ns := range m.sessions {
+		sessions = append(sessions, ns)
+		delete(m.sessions, id)
+	}
+	m.mu.Unlock()
+	for _, ns := range sessions {
+		_ = ns.session.Close()
+	}
+}
+
 var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(*http.Request) bool { return true },
 }

@@ -291,6 +291,13 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request, use
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	if err := s.authSvc.ReloadSecret(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: "database restored but failed to reload session secret: " + err.Error()})
+		return
+	}
+	if s.tunnels != nil {
+		s.tunnels.DisconnectAll()
+	}
 	if cfg, err := s.auditSvc.GetSecuritySettings(); err == nil {
 		s.setCachedSecuritySettings(cfg)
 	}

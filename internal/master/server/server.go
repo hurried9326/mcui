@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -468,10 +469,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings/notifications", s.requireAdmin(s.handleGetNotificationSettings))
 	mux.HandleFunc("PUT /api/settings/notifications", s.requireAdmin(s.handleUpdateNotificationSettings))
 	mux.HandleFunc("POST /api/settings/notifications/test", s.requireAdmin(s.handleTestNotification))
-	mux.HandleFunc("POST /api/backup/export", s.requireAdmin(s.handleExportBackup))
-	mux.HandleFunc("POST /api/backup/restore", s.requireAdmin(s.handleRestoreBackup))
+	mux.HandleFunc("POST /api/backup/export", s.requireSessionOnly(s.handleExportBackup))
+	mux.HandleFunc("POST /api/backup/restore", s.requireSessionOnly(s.handleRestoreBackup))
 	mux.HandleFunc("GET /api/backup/settings", s.requireAdmin(s.handleGetBackupSettings))
-	mux.HandleFunc("PUT /api/backup/settings", s.requireAdmin(s.handleUpdateBackupSettings))
+	mux.HandleFunc("PUT /api/backup/settings", s.requireSessionOnly(s.handleUpdateBackupSettings))
 	mux.HandleFunc("POST /api/backup/run", s.requireAdmin(s.handleRunBackupNow))
 	mux.HandleFunc("POST /api/migration/3x-ui", s.requireAdmin(s.handleImport3xUI))
 	mux.HandleFunc("GET /api/certificates", s.requireScope(service.TokenScopeReadonly, s.handleListManagedCertificates))
@@ -2133,17 +2134,24 @@ func (s *Server) spaHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if bp := s.effectiveBasePath(); bp != "" {
-			html := string(indexBytes)
-			quoted, _ := json.Marshal(bp)
-			inject := `<script>window.__MCUI_BASE_PATH__=` + string(quoted) + `;</script>`
-			html = strings.Replace(html, "</head>", inject+"</head>", 1)
-			html = strings.ReplaceAll(html, `src="/assets/`, `src="`+bp+`/assets/`)
-			html = strings.ReplaceAll(html, `href="/assets/`, `href="`+bp+`/assets/`)
-			indexBytes = []byte(html)
+		nonce, nerr := crypto.RandomHex(16)
+		if nerr != nil || nonce == "" {
+			http.Error(w, "failed to generate CSP nonce", http.StatusInternalServerError)
+			return
 		}
+		htmlStr := strings.ReplaceAll(string(indexBytes), "<script>", `<script nonce="`+nonce+`">`)
+		if bp := s.effectiveBasePath(); bp != "" {
+			quoted, _ := json.Marshal(bp)
+			inject := `<script nonce="` + nonce + `">window.__MCUI_BASE_PATH__=` + string(quoted) + `;</script>`
+			htmlStr = strings.Replace(htmlStr, "</head>", inject+"</head>", 1)
+			escapedBP := html.EscapeString(bp)
+			htmlStr = strings.ReplaceAll(htmlStr, `src="/assets/`, `src="`+escapedBP+`/assets/`)
+			htmlStr = strings.ReplaceAll(htmlStr, `href="/assets/`, `href="`+escapedBP+`/assets/`)
+		}
+		indexBytes = []byte(htmlStr)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusOK)
 			return

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -41,7 +42,7 @@ func NewTelegramBotService(
 		clientSvc:   clientSvc,
 		subBaseFunc: subBaseFunc,
 		subPathFunc: subPathFunc,
-		httpClient:  &http.Client{Timeout: 35 * time.Second},
+		httpClient:  netutil.NewDynamicSafeHTTPClient(35*time.Second, netutil.IntegrationPolicy, false),
 	}
 }
 
@@ -68,7 +69,7 @@ func (b *TelegramBotService) Run(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			slog.Warn("telegram bot poll failed", "err", err)
+			slog.Warn("telegram bot poll failed", "err", sanitizeTelegramError(err))
 			select {
 			case <-ctx.Done():
 				return
@@ -114,19 +115,23 @@ type tgMessage struct {
 }
 
 func (b *TelegramBotService) getUpdates(ctx context.Context, token string) ([]tgUpdate, error) {
-	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=25&offset=%d", token, b.offset)
+	trimmedToken := strings.TrimSpace(token)
+	if err := validateTelegramBotToken(trimmedToken); err != nil {
+		return nil, err
+	}
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?timeout=25&offset=%d", trimmedToken, b.offset)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeTelegramError(err)
 	}
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeTelegramError(err)
 	}
 	defer resp.Body.Close()
 	var out tgUpdateResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
+		return nil, sanitizeTelegramError(err)
 	}
 	if !out.OK {
 		return nil, fmt.Errorf("telegram getUpdates returned ok=false (status %d)", resp.StatusCode)
@@ -135,19 +140,23 @@ func (b *TelegramBotService) getUpdates(ctx context.Context, token string) ([]tg
 }
 
 func (b *TelegramBotService) replyText(ctx context.Context, token string, chatID int64, text string) error {
-	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token)
+	trimmedToken := strings.TrimSpace(token)
+	if err := validateTelegramBotToken(trimmedToken); err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", trimmedToken)
 	payload, _ := json.Marshal(map[string]any{
 		"chat_id": chatID,
 		"text":    text,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return sanitizeTelegramError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return err
+		return sanitizeTelegramError(err)
 	}
 	defer resp.Body.Close()
 	return nil

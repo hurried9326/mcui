@@ -28,6 +28,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/hurried9326/mcui/internal/master/model"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -94,7 +95,7 @@ func NewBackupService(gdb *gorm.DB, dataDir string) *BackupService {
 	return &BackupService{
 		db:         gdb,
 		dataDir:    dataDir,
-		httpClient: &http.Client{Timeout: 60 * time.Second},
+		httpClient: netutil.NewDynamicSafeHTTPClient(60*time.Second, netutil.IntegrationPolicy, false),
 	}
 }
 
@@ -192,6 +193,36 @@ func (s *BackupService) UpdateSettings(in BackupSettings) (BackupSettings, error
 		}
 	default:
 		return BackupSettings{}, errors.New("target must be s3, webdav, or telegram")
+	}
+
+	if strings.TrimSpace(in.S3Endpoint) != "" {
+		if _, uerr := netutil.ValidateHTTPURL(in.S3Endpoint, false); uerr != nil {
+			return BackupSettings{}, errors.New("s3Endpoint must be a valid http or https URL")
+		}
+	}
+	if strings.TrimSpace(in.WebDAVURL) != "" {
+		if _, uerr := netutil.ValidateHTTPURL(in.WebDAVURL, false); uerr != nil {
+			return BackupSettings{}, errors.New("webdavUrl must be a valid http or https URL")
+		}
+	}
+	if isMaskedSecretReuse(in.S3SecretKey, existing.S3SecretKey) {
+		if normalizedEndpointKey(in.S3Endpoint) != normalizedEndpointKey(existing.S3Endpoint) ||
+			strings.TrimSpace(in.S3Bucket) != strings.TrimSpace(existing.S3Bucket) ||
+			strings.TrimSpace(in.S3AccessKey) != strings.TrimSpace(existing.S3AccessKey) ||
+			in.S3PathStyle != existing.S3PathStyle {
+			return BackupSettings{}, errors.New("s3SecretKey must be re-entered when changing S3 endpoint, bucket, access key, or path style")
+		}
+	}
+	if isMaskedSecretReuse(in.WebDAVPassword, existing.WebDAVPassword) {
+		if normalizedEndpointKey(in.WebDAVURL) != normalizedEndpointKey(existing.WebDAVURL) ||
+			strings.TrimSpace(in.WebDAVUsername) != strings.TrimSpace(existing.WebDAVUsername) {
+			return BackupSettings{}, errors.New("webdavPassword must be re-entered when changing WebDAV URL or username")
+		}
+	}
+	if strings.TrimSpace(in.TelegramBotToken) != "" && strings.TrimSpace(in.TelegramBotToken) != secretMaskValue {
+		if err := validateTelegramBotToken(in.TelegramBotToken); err != nil {
+			return BackupSettings{}, err
+		}
 	}
 
 	next := in
@@ -444,6 +475,9 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 			}
 		}
 		if len(users) > 0 {
+			for i := range users {
+				users[i].SessionEpoch++
+			}
 			if err := tx.Create(&users).Error; err != nil {
 				return err
 			}
@@ -560,9 +594,10 @@ func (s *BackupService) RunRemoteBackup(ctx context.Context) (string, error) {
 	}
 
 	if uploadErr != nil {
-		cfg.LastBackupError = uploadErr.Error()
+		safeErr := sanitizeTelegramError(uploadErr)
+		cfg.LastBackupError = safeErr.Error()
 		_ = s.saveRawSettings(cfg)
-		return "", uploadErr
+		return "", safeErr
 	}
 
 	cfg.LastBackupAt = time.Now().UTC().UnixMilli()
@@ -613,6 +648,9 @@ func (s *BackupService) uploadToWebDAV(ctx context.Context, cfg BackupSettings, 
 	if base == "" {
 		return errors.New("WebDAV URL is required")
 	}
+	if _, err := netutil.ValidateHTTPURL(base, false); err != nil {
+		return fmt.Errorf("invalid WebDAV URL: %w", err)
+	}
 	targetURL := base + "/" + url.PathEscape(filename)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, bytes.NewReader(data))
 	if err != nil {
@@ -640,6 +678,9 @@ func (s *BackupService) uploadToTelegram(ctx context.Context, cfg BackupSettings
 	if token == "" || chatID == "" {
 		return errors.New("Telegram bot token and chat ID are required")
 	}
+	if err := validateTelegramBotToken(token); err != nil {
+		return err
+	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("chat_id", chatID)
@@ -658,12 +699,12 @@ func (s *BackupService) uploadToTelegram(ctx context.Context, cfg BackupSettings
 	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendDocument", token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
 	if err != nil {
-		return err
+		return sanitizeTelegramError(err)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return err
+		return sanitizeTelegramError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -691,8 +732,8 @@ func (s *BackupService) uploadToS3(ctx context.Context, cfg BackupSettings, file
 		objectKey = prefix + "/" + filename
 	}
 
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	parsed, err := netutil.ValidateHTTPURL(endpoint, false)
+	if err != nil {
 		return errors.New("invalid S3 endpoint URL")
 	}
 

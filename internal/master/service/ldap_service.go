@@ -160,6 +160,10 @@ func (s *LDAPService) UpdateSettings(in LDAPSettings) (LDAPSettings, error) {
 		}
 	}
 
+	if err := validateLDAPSecretReuse(existing, in, in.BindPassword); err != nil {
+		return LDAPSettings{}, err
+	}
+
 	next := in
 	next.Host = strings.TrimSpace(in.Host)
 	next.BindDN = strings.TrimSpace(in.BindDN)
@@ -209,6 +213,9 @@ func (s *LDAPService) TestConnection(ctx context.Context, in *LDAPSettings) (*LD
 		return nil, err
 	}
 	if in != nil {
+		if err := validateLDAPSecretReuse(cfg, *in, in.BindPassword); err != nil {
+			return nil, err
+		}
 		merged := *in
 		merged.BindPassword = preserveSecret(in.BindPassword, cfg.BindPassword)
 		if merged.Port <= 0 {
@@ -237,6 +244,31 @@ func (s *LDAPService) TestConnection(ctx context.Context, in *LDAPSettings) (*LD
 		}
 	}
 	return &LDAPTestResult{Matched: len(entries), Samples: samples}, nil
+}
+
+func effectiveLDAPPort(cfg LDAPSettings) int {
+	if cfg.Port > 0 {
+		return cfg.Port
+	}
+	if cfg.UseTLS {
+		return 636
+	}
+	return 389
+}
+
+func validateLDAPSecretReuse(existing, next LDAPSettings, incomingPassword string) error {
+	if !isMaskedSecretReuse(incomingPassword, existing.BindPassword) {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(next.Host), strings.TrimSpace(existing.Host)) ||
+		effectiveLDAPPort(next) != effectiveLDAPPort(existing) ||
+		strings.TrimSpace(next.BindDN) != strings.TrimSpace(existing.BindDN) ||
+		(existing.UseTLS && !next.UseTLS) ||
+		(!existing.UseTLS && existing.StartTLS && !next.UseTLS && !next.StartTLS) ||
+		(!existing.InsecureSkipVerify && next.InsecureSkipVerify) {
+		return errors.New("bindPassword must be re-entered when changing LDAP host, port, bindDN, or lowering TLS security")
+	}
+	return nil
 }
 
 func evaluateLDAPFlag(val, truthyCSV string, invert bool) bool {

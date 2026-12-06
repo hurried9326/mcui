@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -162,6 +163,8 @@ func PathsConflict(a, b string) bool {
 	return la == lb || strings.HasPrefix(la, lb+"/") || strings.HasPrefix(lb, la+"/")
 }
 
+var safePanelBasePathPattern = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
+
 func NormalizePanelBasePath(raw string) (string, error) {
 	p := strings.TrimSpace(raw)
 	if p == "" || p == "/" {
@@ -171,8 +174,16 @@ func NormalizePanelBasePath(raw string) (string, error) {
 		p = "/" + p
 	}
 	p = strings.TrimRight(p, "/")
-	if strings.Contains(p, "..") || strings.Contains(p, "//") || strings.ContainsAny(p, " \t\r\n?#\\") {
+	if p == "" {
+		return "", nil
+	}
+	if !safePanelBasePathPattern.MatchString(p) {
 		return "", errors.New("panelBasePath contains invalid characters")
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(p, "/"), "/") {
+		if seg == "." || seg == ".." {
+			return "", errors.New("panelBasePath contains invalid path segment")
+		}
 	}
 	lower := strings.ToLower(p)
 	for _, reserved := range []string{"/api", "/sub", "/dl", "/install-agent.sh", "/.well-known", "/assets"} {
@@ -195,6 +206,11 @@ func (s *AuditService) GetSecuritySettings() (SecuritySettings, error) {
 	}
 	if strings.TrimSpace(row.Value) != "" {
 		_ = json.Unmarshal([]byte(row.Value), &cfg)
+	}
+	if normBase, berr := NormalizePanelBasePath(cfg.PanelBasePath); berr == nil {
+		cfg.PanelBasePath = normBase
+	} else {
+		cfg.PanelBasePath = ""
 	}
 	if normSub, serr := NormalizeSubPath(cfg.SubPath); serr == nil {
 		cfg.SubPath = normSub

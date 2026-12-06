@@ -13,6 +13,7 @@ import (
 
 	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/internal/master/tunnel"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 	"gorm.io/gorm"
 )
@@ -310,7 +311,7 @@ func probeRealityDirectFallback(ctx context.Context, target, sni string, timeout
 	defer cancel()
 	start := time.Now()
 	conn, err := (&tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: timeout},
+		NetDialer: netutil.NewSafeDialer(timeout, netutil.StrictPolicy()),
 		Config:    &tls.Config{ServerName: sni, MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}},
 	}).DialContext(pctx, "tcp", norm)
 	latency := int(time.Since(start).Milliseconds())

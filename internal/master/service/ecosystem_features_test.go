@@ -219,6 +219,7 @@ func TestDualStackIPCertificateIdentifiers(t *testing.T) {
 }
 
 func TestLDAPFilterEncodingAndMockSync(t *testing.T) {
+	t.Setenv("MCUI_ALLOW_PRIVATE_INTEGRATIONS", "1")
 	if _, err := encodeLDAPFilter("(&(objectClass=inetOrgPerson)(mail=*@example.com)(!(disabled=true)))"); err != nil {
 		t.Fatalf("encode complex LDAP filter: %v", err)
 	}
