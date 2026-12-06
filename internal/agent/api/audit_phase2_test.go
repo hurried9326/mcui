@@ -66,7 +66,7 @@ func TestPhase2PortHopManagerPersistenceAndCoreIsolation(t *testing.T) {
 	if err := mgr.sync(context.Background(), proto.CoreSingbox, sbSpec); err != nil {
 		t.Fatalf("sync sing-box: %v", err)
 	}
-	if len(lastApplied) != 1 || lastApplied[0].Ports != "20000-20010" || lastApplied[0].Port != 443 {
+	if len(lastApplied) != 1 || lastApplied[0].ports != "20000-20010" || lastApplied[0].port != 443 {
 		t.Fatalf("unexpected applied rules after sing-box sync: %+v", lastApplied)
 	}
 
@@ -74,7 +74,7 @@ func TestPhase2PortHopManagerPersistenceAndCoreIsolation(t *testing.T) {
 	if err := mgr.sync(context.Background(), proto.CoreXray, proto.DesiredCoreSpec{CoreType: proto.CoreXray}); err != nil {
 		t.Fatalf("sync xray: %v", err)
 	}
-	if len(lastApplied) != 1 || lastApplied[0].Ports != "20000-20010" {
+	if len(lastApplied) != 1 || lastApplied[0].ports != "20000-20010" {
 		t.Fatalf("xray sync wiped sing-box port-hop rules: %+v", lastApplied)
 	}
 
@@ -97,7 +97,7 @@ func TestPhase2PortHopManagerPersistenceAndCoreIsolation(t *testing.T) {
 	if err := restoredMgr.Restore(context.Background(), cores); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if len(restored) != 1 || restored[0].Ports != "20000-20010" {
+	if len(restored) != 1 || restored[0].ports != "20000-20010" {
 		t.Fatalf("Restore did not restore sing-box rules: %+v", restored)
 	}
 

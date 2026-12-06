@@ -20,6 +20,11 @@ import (
 )
 
 type hopRule struct {
+	ports string
+	port  int
+}
+
+type persistedHopRule struct {
 	Ports string `json:"ports"`
 	Port  int    `json:"port"`
 }
@@ -196,7 +201,7 @@ func (m *PortHopManager) persistLocked() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(m.desired, "", "  ")
+	raw, err := json.MarshalIndent(toPersistedHopMap(m.desired), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -249,15 +254,36 @@ func (m *PortHopManager) loadLocked() error {
 		m.desired = make(map[proto.CoreType][]hopRule)
 		return nil
 	}
-	var loaded map[proto.CoreType][]hopRule
+	var loaded map[proto.CoreType][]persistedHopRule
 	if err := json.Unmarshal(raw, &loaded); err != nil {
 		return err
 	}
-	if loaded == nil {
-		loaded = make(map[proto.CoreType][]hopRule)
-	}
-	m.desired = loaded
+	m.desired = fromPersistedHopMap(loaded)
 	return nil
+}
+
+func toPersistedHopMap(src map[proto.CoreType][]hopRule) map[proto.CoreType][]persistedHopRule {
+	out := make(map[proto.CoreType][]persistedHopRule, len(src))
+	for ct, rules := range src {
+		items := make([]persistedHopRule, len(rules))
+		for i, r := range rules {
+			items[i] = persistedHopRule{Ports: r.ports, Port: r.port}
+		}
+		out[ct] = items
+	}
+	return out
+}
+
+func fromPersistedHopMap(src map[proto.CoreType][]persistedHopRule) map[proto.CoreType][]hopRule {
+	out := make(map[proto.CoreType][]hopRule, len(src))
+	for ct, items := range src {
+		rules := make([]hopRule, len(items))
+		for i, item := range items {
+			rules[i] = hopRule{ports: item.Ports, port: item.Port}
+		}
+		out[ct] = rules
+	}
+	return out
 }
 
 func cloneHopMap(src map[proto.CoreType][]hopRule) map[proto.CoreType][]hopRule {
@@ -321,7 +347,7 @@ func hopRulesForSpec(spec proto.DesiredCoreSpec) ([]hopRule, error) {
 			if err != nil {
 				return nil, fmt.Errorf("hysteria2 inbound %q hopPorts: %w", inbound.Tag, err)
 			}
-			rules = append(rules, hopRule{Ports: normalized, Port: inbound.Port})
+			rules = append(rules, hopRule{ports: normalized, port: inbound.Port})
 		}
 	}
 	return rules, nil
@@ -360,29 +386,29 @@ type hopInterval struct {
 }
 
 func parseHopRuleInterval(rule hopRule) (hopInterval, error) {
-	parts := strings.Split(rule.Ports, "-")
+	parts := strings.Split(rule.ports, "-")
 	if len(parts) < 1 || len(parts) > 2 {
-		return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.Ports)
+		return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
 	}
 	start, err := strconv.Atoi(strings.TrimSpace(parts[0]))
 	if err != nil || start < 1 || start > 65535 {
-		return hopInterval{}, fmt.Errorf("invalid hop port %q", rule.Ports)
+		return hopInterval{}, fmt.Errorf("invalid hop port %q", rule.ports)
 	}
 	end := start
 	if len(parts) == 2 {
 		end, err = strconv.Atoi(strings.TrimSpace(parts[1]))
 		if err != nil || end < start || end > 65535 {
-			return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.Ports)
+			return hopInterval{}, fmt.Errorf("invalid hop port range %q", rule.ports)
 		}
 	}
-	return hopInterval{start: start, end: end, port: rule.Port}, nil
+	return hopInterval{start: start, end: end, port: rule.port}, nil
 }
 
 func formatHopInterval(iv hopInterval) hopRule {
 	if iv.start == iv.end {
-		return hopRule{Ports: strconv.Itoa(iv.start), Port: iv.port}
+		return hopRule{ports: strconv.Itoa(iv.start), port: iv.port}
 	}
-	return hopRule{Ports: fmt.Sprintf("%d-%d", iv.start, iv.end), Port: iv.port}
+	return hopRule{ports: fmt.Sprintf("%d-%d", iv.start, iv.end), port: iv.port}
 }
 
 func combineHopRules(byCore map[proto.CoreType][]hopRule) ([]hopRule, error) {
@@ -511,7 +537,7 @@ func (m *PortHopManager) applyNFT(ctx context.Context, rules []hopRule) error {
 	var script strings.Builder
 	script.WriteString("flush chain inet mcui_hysteria_hop prerouting\n")
 	for _, rule := range rules {
-		script.WriteString(fmt.Sprintf("add rule inet mcui_hysteria_hop prerouting udp dport %s redirect to :%d\n", rule.Ports, rule.Port))
+		script.WriteString(fmt.Sprintf("add rule inet mcui_hysteria_hop prerouting udp dport %s redirect to :%d\n", rule.ports, rule.port))
 	}
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(script.String())
@@ -548,8 +574,8 @@ func (m *PortHopManager) applyIPTablesWithBinary(ctx context.Context, bin string
 		return err
 	}
 	for _, rule := range rules {
-		dport := iptablesPortRange(rule.Ports)
-		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-A", table, "-p", "udp", "--dport", dport, "-j", "REDIRECT", "--to-ports", strconv.Itoa(rule.Port)).Run(); err != nil {
+		dport := iptablesPortRange(rule.ports)
+		if err := exec.CommandContext(ctx, bin, "-t", "nat", "-A", table, "-p", "udp", "--dport", dport, "-j", "REDIRECT", "--to-ports", strconv.Itoa(rule.port)).Run(); err != nil {
 			return err
 		}
 	}
