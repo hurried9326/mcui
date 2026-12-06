@@ -42,25 +42,29 @@ const (
 )
 
 type BackupSettings struct {
-	Enabled           bool   `json:"enabled"`
-	Schedule          string `json:"schedule"` // off | daily | weekly
-	Target            string `json:"target"`   // s3 | webdav | telegram
-	EncryptPassphrase string `json:"encryptPassphrase,omitempty"`
+	Enabled                bool   `json:"enabled"`
+	Schedule               string `json:"schedule"` // off | daily | weekly
+	Target                 string `json:"target"`   // s3 | webdav | telegram
+	EncryptPassphrase      string `json:"encryptPassphrase,omitempty"`
+	ClearEncryptPassphrase bool   `json:"clearEncryptPassphrase,omitempty"`
 
-	S3Endpoint  string `json:"s3Endpoint,omitempty"`
-	S3Region    string `json:"s3Region,omitempty"`
-	S3Bucket    string `json:"s3Bucket,omitempty"`
-	S3Prefix    string `json:"s3Prefix,omitempty"`
-	S3AccessKey string `json:"s3AccessKey,omitempty"`
-	S3SecretKey string `json:"s3SecretKey,omitempty"`
-	S3PathStyle bool   `json:"s3PathStyle"`
+	S3Endpoint       string `json:"s3Endpoint,omitempty"`
+	S3Region         string `json:"s3Region,omitempty"`
+	S3Bucket         string `json:"s3Bucket,omitempty"`
+	S3Prefix         string `json:"s3Prefix,omitempty"`
+	S3AccessKey      string `json:"s3AccessKey,omitempty"`
+	S3SecretKey      string `json:"s3SecretKey,omitempty"`
+	ClearS3SecretKey bool   `json:"clearS3SecretKey,omitempty"`
+	S3PathStyle      bool   `json:"s3PathStyle"`
 
-	WebDAVURL      string `json:"webdavUrl,omitempty"`
-	WebDAVUsername string `json:"webdavUsername,omitempty"`
-	WebDAVPassword string `json:"webdavPassword,omitempty"`
+	WebDAVURL           string `json:"webdavUrl,omitempty"`
+	WebDAVUsername      string `json:"webdavUsername,omitempty"`
+	WebDAVPassword      string `json:"webdavPassword,omitempty"`
+	ClearWebDAVPassword bool   `json:"clearWebdavPassword,omitempty"`
 
-	TelegramBotToken string `json:"telegramBotToken,omitempty"`
-	TelegramChatID   string `json:"telegramChatId,omitempty"`
+	TelegramBotToken      string `json:"telegramBotToken,omitempty"`
+	ClearTelegramBotToken bool   `json:"clearTelegramBotToken,omitempty"`
+	TelegramChatID        string `json:"telegramChatId,omitempty"`
 
 	LastBackupAt    int64  `json:"lastBackupAt"`
 	LastBackupError string `json:"lastBackupError,omitempty"`
@@ -205,31 +209,39 @@ func (s *BackupService) UpdateSettings(in BackupSettings) (BackupSettings, error
 			return BackupSettings{}, errors.New("webdavUrl must be a valid http or https URL")
 		}
 	}
-	if isMaskedSecretReuse(in.S3SecretKey, existing.S3SecretKey) {
-		if normalizedEndpointKey(in.S3Endpoint) != normalizedEndpointKey(existing.S3Endpoint) ||
-			strings.TrimSpace(in.S3Bucket) != strings.TrimSpace(existing.S3Bucket) ||
-			strings.TrimSpace(in.S3AccessKey) != strings.TrimSpace(existing.S3AccessKey) ||
-			in.S3PathStyle != existing.S3PathStyle {
-			return BackupSettings{}, errors.New("s3SecretKey must be re-entered when changing S3 endpoint, bucket, access key, or path style")
+	if isBlankOrMaskedSecretReuse(in.S3SecretKey, existing.S3SecretKey, in.ClearS3SecretKey) {
+		if strings.TrimSpace(in.S3Endpoint) != "" || strings.TrimSpace(in.S3SecretKey) == secretMaskValue {
+			if normalizedEndpointKey(in.S3Endpoint) != normalizedEndpointKey(existing.S3Endpoint) ||
+				strings.TrimSpace(in.S3Bucket) != strings.TrimSpace(existing.S3Bucket) ||
+				strings.TrimSpace(in.S3AccessKey) != strings.TrimSpace(existing.S3AccessKey) ||
+				in.S3PathStyle != existing.S3PathStyle {
+				return BackupSettings{}, errors.New("s3SecretKey must be re-entered when changing S3 endpoint, bucket, access key, or path style")
+			}
 		}
 	}
-	if isMaskedSecretReuse(in.WebDAVPassword, existing.WebDAVPassword) {
-		if normalizedEndpointKey(in.WebDAVURL) != normalizedEndpointKey(existing.WebDAVURL) ||
-			strings.TrimSpace(in.WebDAVUsername) != strings.TrimSpace(existing.WebDAVUsername) {
-			return BackupSettings{}, errors.New("webdavPassword must be re-entered when changing WebDAV URL or username")
+	if isBlankOrMaskedSecretReuse(in.WebDAVPassword, existing.WebDAVPassword, in.ClearWebDAVPassword) {
+		if strings.TrimSpace(in.WebDAVURL) != "" || strings.TrimSpace(in.WebDAVPassword) == secretMaskValue {
+			if normalizedEndpointKey(in.WebDAVURL) != normalizedEndpointKey(existing.WebDAVURL) ||
+				strings.TrimSpace(in.WebDAVUsername) != strings.TrimSpace(existing.WebDAVUsername) {
+				return BackupSettings{}, errors.New("webdavPassword must be re-entered when changing WebDAV URL or username")
+			}
 		}
 	}
-	if strings.TrimSpace(in.TelegramBotToken) != "" && strings.TrimSpace(in.TelegramBotToken) != secretMaskValue {
+	if !in.ClearTelegramBotToken && strings.TrimSpace(in.TelegramBotToken) != "" && strings.TrimSpace(in.TelegramBotToken) != secretMaskValue {
 		if err := validateTelegramBotToken(in.TelegramBotToken); err != nil {
 			return BackupSettings{}, err
 		}
 	}
 
 	next := in
-	next.EncryptPassphrase = preserveSecret(in.EncryptPassphrase, existing.EncryptPassphrase)
-	next.S3SecretKey = preserveSecret(in.S3SecretKey, existing.S3SecretKey)
-	next.WebDAVPassword = preserveSecret(in.WebDAVPassword, existing.WebDAVPassword)
-	next.TelegramBotToken = preserveSecret(in.TelegramBotToken, existing.TelegramBotToken)
+	next.EncryptPassphrase = preserveSecretOrKeepBlank(in.EncryptPassphrase, existing.EncryptPassphrase, in.ClearEncryptPassphrase)
+	next.S3SecretKey = preserveSecretOrKeepBlank(in.S3SecretKey, existing.S3SecretKey, in.ClearS3SecretKey)
+	next.WebDAVPassword = preserveSecretOrKeepBlank(in.WebDAVPassword, existing.WebDAVPassword, in.ClearWebDAVPassword)
+	next.TelegramBotToken = preserveSecretOrKeepBlank(in.TelegramBotToken, existing.TelegramBotToken, in.ClearTelegramBotToken)
+	next.ClearEncryptPassphrase = false
+	next.ClearS3SecretKey = false
+	next.ClearWebDAVPassword = false
+	next.ClearTelegramBotToken = false
 	next.LastBackupAt = existing.LastBackupAt
 	next.LastBackupError = existing.LastBackupError
 	next.LastBackupFile = existing.LastBackupFile

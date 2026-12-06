@@ -7,36 +7,124 @@ import (
 )
 
 func buildOpenAPISpec() map[string]any {
-	op := func(summary, tag, scope string, body bool) map[string]any {
-		m := map[string]any{
-			"summary":  summary,
-			"tags":     []string{tag},
-			"security": []map[string][]string{{"bearerAuth": {scope}}},
-			"responses": map[string]any{
-				"200": map[string]any{"description": "Success envelope `{success, msg, obj}`"},
-				"401": map[string]any{"description": "Unauthorized"},
-				"403": map[string]any{"description": "Insufficient token scope"},
+	pathParam := func(name, schemaType, desc string) map[string]any {
+		return map[string]any{
+			"name":        name,
+			"in":          "path",
+			"required":    true,
+			"description": desc,
+			"schema":      map[string]any{"type": schemaType},
+		}
+	}
+	queryParam := func(name, schemaType, desc string) map[string]any {
+		return map[string]any{
+			"name":        name,
+			"in":          "query",
+			"required":    false,
+			"description": desc,
+			"schema":      map[string]any{"type": schemaType},
+		}
+	}
+	jsonRefBody := func(schemaRef string, required bool) map[string]any {
+		schema := map[string]any{"type": "object"}
+		if schemaRef != "" {
+			schema = map[string]any{"$ref": "#/components/schemas/" + schemaRef}
+		}
+		return map[string]any{
+			"required": required,
+			"content": map[string]any{
+				"application/json": map[string]any{"schema": schema},
 			},
 		}
-		if body {
-			m["requestBody"] = map[string]any{
-				"required": true,
-				"content": map[string]any{
-					"application/json": map[string]any{
-						"schema": map[string]any{"type": "object"},
-					},
+	}
+	multipartBody := func(desc string) map[string]any {
+		return map[string]any{
+			"required":    true,
+			"description": desc,
+			"content": map[string]any{
+				"multipart/form-data": map[string]any{
+					"schema": map[string]any{"type": "object"},
+				},
+			},
+		}
+	}
+
+	type opOpts struct {
+		summary     string
+		tag         string
+		scope       string // "public" | "session" | "monitor" | "readonly" | "admin"
+		bodyRef     string
+		hasBody     bool
+		bodyOpt     bool
+		multipart   string
+		params      []map[string]any
+		respDesc    string
+		binaryResp  bool
+		extraStatus map[string]any
+	}
+
+	makeOp := func(o opOpts) map[string]any {
+		okResp := map[string]any{"description": "Success envelope `{success, msg, obj}`"}
+		if o.respDesc != "" {
+			okResp["description"] = o.respDesc
+		}
+		if o.binaryResp {
+			okResp["content"] = map[string]any{
+				"application/octet-stream": map[string]any{
+					"schema": map[string]any{"type": "string", "format": "binary"},
+				},
+			}
+		} else {
+			okResp["content"] = map[string]any{
+				"application/json": map[string]any{
+					"schema": map[string]any{"$ref": "#/components/schemas/APIEnvelope"},
 				},
 			}
 		}
+
+		responses := map[string]any{"200": okResp}
+		if o.scope != "public" {
+			responses["401"] = map[string]any{"description": "Unauthorized"}
+			responses["403"] = map[string]any{"description": "Insufficient token scope or session required"}
+		}
+		for k, v := range o.extraStatus {
+			responses[k] = v
+		}
+
+		m := map[string]any{
+			"summary":   o.summary,
+			"tags":      []string{o.tag},
+			"responses": responses,
+		}
+		switch o.scope {
+		case "public":
+		case "session":
+			m["security"] = []map[string][]string{{"cookieAuth": {}}}
+			m["description"] = "Requires an interactive browser session cookie (API tokens are rejected)."
+		default:
+			m["security"] = []map[string][]string{{"bearerAuth": {o.scope}}, {"cookieAuth": {}}}
+		}
+		if len(o.params) > 0 {
+			m["parameters"] = o.params
+		}
+		if o.multipart != "" {
+			m["requestBody"] = multipartBody(o.multipart)
+		} else if o.hasBody || o.bodyRef != "" {
+			m["requestBody"] = jsonRefBody(o.bodyRef, !o.bodyOpt)
+		}
 		return m
 	}
+
+	idParam := pathParam("id", "integer", "Resource numeric ID")
+	certIDParam := pathParam("id", "string", "Managed certificate UUID")
+	coreTypeParam := pathParam("coreType", "string", "Proxy core type (xray | sing-box | mita)")
 
 	return map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
 			"title":       "MCUI Control Plane API",
 			"version":     "1.4.0",
-			"description": "Lightweight distributed multi-node, multi-core proxy management panel REST API. Authenticate using session cookie or `Authorization: Bearer <token>` (session JWT or scoped `mcui_...` API token).",
+			"description": "Distributed multi-node, multi-core proxy management panel REST API. Authenticate using session cookie or `Authorization: Bearer <token>` (session JWT or scoped `mcui_...` API token).",
 		},
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
@@ -44,6 +132,11 @@ func buildOpenAPISpec() map[string]any {
 					"type":         "http",
 					"scheme":       "bearer",
 					"bearerFormat": "MCUI Session or Scoped API Token (mcui_...)",
+				},
+				"cookieAuth": map[string]any{
+					"type": "apiKey",
+					"in":   "cookie",
+					"name": "mcui_session",
 				},
 			},
 			"schemas": map[string]any{
@@ -54,124 +147,338 @@ func buildOpenAPISpec() map[string]any {
 						"msg":     map[string]any{"type": "string"},
 						"obj":     map[string]any{},
 					},
+					"required": []string{"success"},
+				},
+				"LoginRequest": map[string]any{
+					"type":     "object",
+					"required": []string{"username", "password"},
+					"properties": map[string]any{
+						"username": map[string]any{"type": "string"},
+						"password": map[string]any{"type": "string"},
+						"totpCode": map[string]any{"type": "string"},
+					},
+				},
+				"NodeInput": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name":       map[string]any{"type": "string"},
+						"publicHost": map[string]any{"type": "string"},
+						"remark":     map[string]any{"type": "string"},
+						"enabled":    map[string]any{"type": "boolean"},
+					},
+				},
+				"InboundInput": map[string]any{
+					"type":     "object",
+					"required": []string{"nodeId", "coreType", "port", "protocol"},
+					"properties": map[string]any{
+						"nodeId":          map[string]any{"type": "integer"},
+						"coreType":        map[string]any{"type": "string", "enum": []string{"xray", "sing-box", "mita"}},
+						"tag":             map[string]any{"type": "string"},
+						"remark":          map[string]any{"type": "string"},
+						"enable":          map[string]any{"type": "boolean"},
+						"listen":          map[string]any{"type": "string"},
+						"connectIpFamily": map[string]any{"type": "string", "enum": []string{"ipv4", "ipv6"}},
+						"port":            map[string]any{"type": "integer"},
+						"protocol":        map[string]any{"type": "string"},
+						"settings":        map[string]any{"type": "object"},
+						"streamSettings":  map[string]any{"type": "object"},
+						"sniffing":        map[string]any{"type": "object"},
+					},
+				},
+				"ClientInput": map[string]any{
+					"type":     "object",
+					"required": []string{"email"},
+					"properties": map[string]any{
+						"email":           map[string]any{"type": "string"},
+						"uuid":            map[string]any{"type": "string"},
+						"password":        map[string]any{"type": "string"},
+						"flow":            map[string]any{"type": "string"},
+						"totalBytes":      map[string]any{"type": "integer"},
+						"expiryTime":      map[string]any{"type": "integer"},
+						"trafficReset":    map[string]any{"type": "string", "enum": []string{"never", "daily", "weekly", "monthly"}},
+						"trafficResetDay": map[string]any{"type": "integer"},
+						"enable":          map[string]any{"type": "boolean"},
+						"comment":         map[string]any{"type": "string"},
+						"inboundIds":      map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"flowOverrides":   map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					},
+				},
+				"CertificateCreateRequest": map[string]any{
+					"type":     "object",
+					"required": []string{"domains", "challenge"},
+					"properties": map[string]any{
+						"domains":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"challenge":       map[string]any{"type": "string", "enum": []string{"dns-01", "http-01"}},
+						"cloudflareToken": map[string]any{"type": "string"},
+						"directory":       map[string]any{"type": "string", "enum": []string{"production", "staging"}},
+						"email":           map[string]any{"type": "string"},
+						"nodeIds":         map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					},
+				},
+				"ReorderIDsRequest": map[string]any{
+					"type":     "object",
+					"required": []string{"ids"},
+					"properties": map[string]any{
+						"ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+					},
 				},
 			},
 		},
 		"paths": map[string]any{
+			"/api/agent/enroll": map[string]any{
+				"post": makeOp(opOpts{summary: "Enroll a new Agent node with a one-time enrollToken", tag: "Agent", scope: "public", hasBody: true}),
+			},
+			"/api/agent/tunnel": map[string]any{
+				"get": makeOp(opOpts{summary: "Agent reverse WebSocket + yamux tunnel handshake", tag: "Agent", scope: "public"}),
+			},
 			"/api/auth/login": map[string]any{
-				"post": map[string]any{
-					"summary":   "Admin login (supports TOTP 2FA)",
-					"tags":      []string{"Auth"},
-					"responses": map[string]any{"200": map[string]any{"description": "Session token & user info"}},
-				},
+				"post": makeOp(opOpts{summary: "Admin login (supports TOTP 2FA)", tag: "Auth", scope: "public", bodyRef: "LoginRequest", respDesc: "Session token & user info"}),
+			},
+			"/api/auth/logout": map[string]any{
+				"post": makeOp(opOpts{summary: "Log out current interactive session", tag: "Auth", scope: "public"}),
 			},
 			"/api/auth/me": map[string]any{
-				"get": op("Get current authenticated principal", "Auth", "monitor", false),
+				"get": makeOp(opOpts{summary: "Get current authenticated principal", tag: "Auth", scope: "monitor"}),
 			},
-			"/api/overview": map[string]any{
-				"get": op("Cluster overview KPIs (nodes, cores, inbounds, clients, traffic)", "Monitoring", "monitor", false),
+			"/api/auth/password": map[string]any{
+				"post": makeOp(opOpts{summary: "Change admin username or password", tag: "Auth", scope: "session", hasBody: true}),
 			},
-			"/api/overview/analytics": map[string]any{
-				"get": op("Time-series traffic & node uptime analytics (?range=24h|7d|30d)", "Monitoring", "monitor", false),
+			"/api/auth/totp/setup": map[string]any{
+				"post": makeOp(opOpts{summary: "Begin TOTP 2FA setup and generate secret/URI", tag: "Auth", scope: "session"}),
 			},
-			"/api/nodes": map[string]any{
-				"get":  op("List all nodes with telemetry and core slots", "Nodes", "monitor", false),
-				"post": op("Create a new node and generate enrollment token", "Nodes", "admin", true),
+			"/api/auth/totp/enable": map[string]any{
+				"post": makeOp(opOpts{summary: "Verify TOTP code and enable 2FA", tag: "Auth", scope: "session", hasBody: true}),
 			},
-			"/api/nodes/{id}": map[string]any{
-				"get":    op("Get node details", "Nodes", "monitor", false),
-				"put":    op("Update node metadata", "Nodes", "admin", true),
-				"delete": op("Delete node", "Nodes", "admin", false),
+			"/api/auth/totp/disable": map[string]any{
+				"post": makeOp(opOpts{summary: "Verify password and TOTP code to disable 2FA", tag: "Auth", scope: "session", hasBody: true}),
 			},
-			"/api/nodes/{id}/reconcile": map[string]any{
-				"post": op("Force push desired core configs to node", "Nodes", "admin", false),
+			"/api/audit-logs": map[string]any{
+				"get": makeOp(opOpts{
+					summary: "List administrative audit logs",
+					tag:     "Ecosystem",
+					scope:   "readonly",
+					params: []map[string]any{
+						queryParam("limit", "integer", "Page size"),
+						queryParam("offset", "integer", "Offset"),
+						queryParam("action", "string", "Filter by action prefix/exact"),
+					},
+				}),
 			},
-			"/api/nodes/{id}/probe-outbounds": map[string]any{
-				"post": op("Probe node Xray or sing-box outbound connectivity & latency", "Routing", "admin", true),
-			},
-			"/api/nodes/{id}/xray-config": map[string]any{
-				"get":    op("Get per-node Xray routing/outbounds/DNS config", "Routing", "readonly", false),
-				"put":    op("Update per-node Xray routing/outbounds/DNS config", "Routing", "admin", true),
-				"delete": op("Reset per-node Xray config to default", "Routing", "admin", false),
-			},
-			"/api/nodes/{id}/singbox-config": map[string]any{
-				"get":    op("Get per-node sing-box routing/outbounds/DNS config", "Routing", "readonly", false),
-				"put":    op("Update per-node sing-box routing/outbounds/DNS config", "Routing", "admin", true),
-				"delete": op("Reset per-node sing-box config to default", "Routing", "admin", false),
-			},
-			"/api/inbounds": map[string]any{
-				"get":  op("List inbounds (ordered by custom sortOrder)", "Inbounds", "readonly", false),
-				"post": op("Create inbound", "Inbounds", "admin", true),
-			},
-			"/api/inbounds/reorder": map[string]any{
-				"put": op("Update custom inbound display & subscription order", "Inbounds", "admin", true),
-			},
-			"/api/inbounds/{id}": map[string]any{
-				"put":    op("Update inbound", "Inbounds", "admin", true),
-				"delete": op("Delete inbound", "Inbounds", "admin", false),
-			},
-			"/api/inbounds/{id}/clone": map[string]any{
-				"post": op("Clone inbound to the same or another node", "Inbounds", "admin", true),
-			},
-			"/api/inbounds/{id}/move": map[string]any{
-				"post": op("Migrate inbound (with client bindings & host rules) to another node", "Inbounds", "admin", true),
-			},
-			"/api/inbounds/{id}/host-rules": map[string]any{
-				"get":  op("List Host override rules for an inbound", "Host Rules", "readonly", false),
-				"post": op("Create a Host override rule for an inbound", "Host Rules", "admin", true),
-			},
-			"/api/inbounds/{id}/host-rules/reorder": map[string]any{
-				"put": op("Reorder Host override rules for an inbound", "Host Rules", "admin", true),
-			},
-			"/api/host-rules/{id}": map[string]any{
-				"put":    op("Update Host override rule", "Host Rules", "admin", true),
-				"delete": op("Delete Host override rule", "Host Rules", "admin", false),
-			},
-			"/api/inbounds/{id}/reality-watch": map[string]any{
-				"get": op("Get REALITY Watch config and status for an inbound", "REALITY Watch", "readonly", false),
-				"put": op("Save REALITY Watch config and spare targets", "REALITY Watch", "admin", true),
-			},
-			"/api/inbounds/{id}/reality-watch/check": map[string]any{
-				"post": op("Run immediate REALITY target TLS 1.3 probe from node", "REALITY Watch", "admin", false),
-			},
-			"/api/xray/reality-scan": map[string]any{
-				"post": op("Scan candidate REALITY camouflage targets from a node", "REALITY Watch", "admin", true),
-			},
-			"/api/clients": map[string]any{
-				"get":  op("List global clients (including per-inbound flowOverrides)", "Clients", "readonly", false),
-				"post": op("Create global client", "Clients", "admin", true),
-			},
-			"/api/clients/{id}": map[string]any{
-				"put":    op("Update client and inbound bindings/flowOverrides", "Clients", "admin", true),
-				"delete": op("Delete client", "Clients", "admin", false),
-			},
-			"/api/clients/{id}/subscription": map[string]any{
-				"get": op("Preview client subscription bundle", "Clients", "readonly", false),
-			},
-			"/api/certificates": map[string]any{
-				"get":  op("List managed ACME certificates (domain & dual-stack IP)", "Certificates", "readonly", false),
-				"post": op("Issue new ACME certificate", "Certificates", "admin", true),
-			},
-			"/api/tokens": map[string]any{
-				"get":  op("List scoped API tokens", "Ecosystem", "admin", false),
-				"post": op("Create a scoped API token (admin | readonly | monitor)", "Ecosystem", "admin", true),
-			},
-			"/api/tokens/{id}": map[string]any{
-				"patch":  op("Enable or disable an API token", "Ecosystem", "admin", true),
-				"delete": op("Revoke and delete an API token", "Ecosystem", "admin", false),
-			},
-			"/api/settings/ldap": map[string]any{
-				"get": op("Get LDAP/LDAPS directory sync settings", "Ecosystem", "admin", false),
-				"put": op("Update LDAP/LDAPS directory sync settings", "Ecosystem", "admin", true),
-			},
-			"/api/settings/ldap/test": map[string]any{
-				"post": op("Test LDAP/LDAPS connection & preview matched users", "Ecosystem", "admin", true),
-			},
-			"/api/settings/ldap/sync": map[string]any{
-				"post": op("Trigger immediate LDAP user synchronization", "Ecosystem", "admin", false),
+			"/api/sub-logs": map[string]any{
+				"get": makeOp(opOpts{
+					summary: "List recent subscription access logs across all clients",
+					tag:     "Ecosystem",
+					scope:   "readonly",
+					params:  []map[string]any{queryParam("limit", "integer", "Max records")},
+				}),
 			},
 			"/api/openapi.json": map[string]any{
-				"get": op("Download OpenAPI 3.0.3 JSON specification", "Ecosystem", "readonly", false),
+				"get": makeOp(opOpts{summary: "Download OpenAPI 3.0.3 JSON specification", tag: "Ecosystem", scope: "readonly"}),
+			},
+			"/api/tokens": map[string]any{
+				"get":  makeOp(opOpts{summary: "List scoped API tokens", tag: "Ecosystem", scope: "admin"}),
+				"post": makeOp(opOpts{summary: "Create a scoped API token (admin | readonly | monitor)", tag: "Ecosystem", scope: "admin", hasBody: true}),
+			},
+			"/api/tokens/{id}": map[string]any{
+				"patch":  makeOp(opOpts{summary: "Enable or disable an API token", tag: "Ecosystem", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Revoke and delete an API token", tag: "Ecosystem", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/settings/ldap": map[string]any{
+				"get": makeOp(opOpts{summary: "Get LDAP/LDAPS directory sync settings", tag: "Ecosystem", scope: "admin"}),
+				"put": makeOp(opOpts{summary: "Update LDAP/LDAPS directory sync settings", tag: "Ecosystem", scope: "admin", hasBody: true}),
+			},
+			"/api/settings/ldap/test": map[string]any{
+				"post": makeOp(opOpts{summary: "Test LDAP/LDAPS connection & preview matched users", tag: "Ecosystem", scope: "admin", hasBody: true, bodyOpt: true}),
+			},
+			"/api/settings/ldap/sync": map[string]any{
+				"post": makeOp(opOpts{summary: "Trigger immediate LDAP user synchronization", tag: "Ecosystem", scope: "admin"}),
+			},
+			"/api/settings/agent-update": map[string]any{
+				"get": makeOp(opOpts{summary: "Get Agent self-update channel settings and latest version info", tag: "Settings", scope: "readonly"}),
+				"put": makeOp(opOpts{summary: "Update Agent self-update release channel settings", tag: "Settings", scope: "admin", hasBody: true}),
+			},
+			"/api/settings/security": map[string]any{
+				"get": makeOp(opOpts{summary: "Get panel base path, subscription path, and rate-limit settings", tag: "Settings", scope: "readonly"}),
+				"put": makeOp(opOpts{summary: "Update panel base path, subscription path, and rate-limit settings", tag: "Settings", scope: "admin", hasBody: true}),
+			},
+			"/api/settings/notifications": map[string]any{
+				"get": makeOp(opOpts{summary: "Get alert notification & Telegram Bot Ops settings", tag: "Settings", scope: "admin"}),
+				"put": makeOp(opOpts{summary: "Update alert notification & Telegram Bot Ops settings", tag: "Settings", scope: "admin", hasBody: true}),
+			},
+			"/api/settings/notifications/test": map[string]any{
+				"post": makeOp(opOpts{summary: "Send synchronous test alert across enabled notification channels", tag: "Settings", scope: "admin"}),
+			},
+			"/api/backup/export": map[string]any{
+				"post": makeOp(opOpts{summary: "Export encrypted or plain SQLite + ACME snapshot archive", tag: "Backup", scope: "session", hasBody: true, bodyOpt: true, binaryResp: true}),
+			},
+			"/api/backup/restore": map[string]any{
+				"post": makeOp(opOpts{summary: "Restore panel database and ACME directory from snapshot archive", tag: "Backup", scope: "session", multipart: "Snapshot file (`file`) and optional `passphrase`"}),
+			},
+			"/api/backup/settings": map[string]any{
+				"get": makeOp(opOpts{summary: "Get scheduled remote backup settings (S3 / WebDAV / Telegram)", tag: "Backup", scope: "admin"}),
+				"put": makeOp(opOpts{summary: "Update scheduled remote backup settings", tag: "Backup", scope: "session", hasBody: true}),
+			},
+			"/api/backup/run": map[string]any{
+				"post": makeOp(opOpts{summary: "Trigger an immediate remote backup upload", tag: "Backup", scope: "admin"}),
+			},
+			"/api/migration/3x-ui": map[string]any{
+				"post": makeOp(opOpts{summary: "Import inbounds and clients from a 3x-ui SQLite database", tag: "Backup", scope: "admin", multipart: "3x-ui `x-ui.db` (`file`), `nodeId`, and `coreType`"}),
+			},
+			"/api/certificates": map[string]any{
+				"get":  makeOp(opOpts{summary: "List managed ACME certificates (domain & dual-stack IP)", tag: "Certificates", scope: "readonly"}),
+				"post": makeOp(opOpts{summary: "Issue new ACME certificate", tag: "Certificates", scope: "admin", bodyRef: "CertificateCreateRequest"}),
+			},
+			"/api/certificates/{id}/renew": map[string]any{
+				"post": makeOp(opOpts{summary: "Renew managed ACME certificate and deploy to configured nodes", tag: "Certificates", scope: "admin", params: []map[string]any{certIDParam}}),
+			},
+			"/api/certificates/{id}/deploy": map[string]any{
+				"post": makeOp(opOpts{summary: "Deploy issued ACME certificate to specified nodes", tag: "Certificates", scope: "admin", hasBody: true, params: []map[string]any{certIDParam}}),
+			},
+			"/api/certificates/{id}": map[string]any{
+				"delete": makeOp(opOpts{summary: "Delete managed ACME certificate record and Master key material", tag: "Certificates", scope: "admin", params: []map[string]any{certIDParam}}),
+			},
+			"/api/ws": map[string]any{
+				"get": makeOp(opOpts{summary: "Real-time WebSocket event stream for panel UI", tag: "Monitoring", scope: "monitor"}),
+			},
+			"/api/overview": map[string]any{
+				"get": makeOp(opOpts{summary: "Cluster overview KPIs (nodes, cores, inbounds, clients, traffic)", tag: "Monitoring", scope: "monitor"}),
+			},
+			"/api/overview/analytics": map[string]any{
+				"get": makeOp(opOpts{
+					summary: "Time-series traffic & node uptime analytics",
+					tag:     "Monitoring",
+					scope:   "monitor",
+					params:  []map[string]any{queryParam("range", "string", "Time range (24h | 7d | 30d)")},
+				}),
+			},
+			"/api/nodes": map[string]any{
+				"get":  makeOp(opOpts{summary: "List all nodes with telemetry and core slots", tag: "Nodes", scope: "monitor"}),
+				"post": makeOp(opOpts{summary: "Create a new node and generate enrollment token", tag: "Nodes", scope: "admin", bodyRef: "NodeInput"}),
+			},
+			"/api/nodes/{id}": map[string]any{
+				"get":    makeOp(opOpts{summary: "Get node details", tag: "Nodes", scope: "monitor", params: []map[string]any{idParam}}),
+				"put":    makeOp(opOpts{summary: "Update node metadata", tag: "Nodes", scope: "admin", bodyRef: "NodeInput", params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Delete node", tag: "Nodes", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/enroll-token": map[string]any{
+				"post": makeOp(opOpts{summary: "Rotate node enrollment token", tag: "Nodes", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/reconcile": map[string]any{
+				"post": makeOp(opOpts{summary: "Force push desired core configs to node", tag: "Nodes", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/agent/update": map[string]any{
+				"post": makeOp(opOpts{summary: "Trigger remote Agent self-update over tunnel", tag: "Nodes", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/probe-outbounds": map[string]any{
+				"post": makeOp(opOpts{summary: "Probe node Xray or sing-box outbound connectivity & latency", tag: "Routing", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/xray-config": map[string]any{
+				"get":    makeOp(opOpts{summary: "Get per-node Xray routing/outbounds/DNS config", tag: "Routing", scope: "readonly", params: []map[string]any{idParam}}),
+				"put":    makeOp(opOpts{summary: "Update per-node Xray routing/outbounds/DNS config", tag: "Routing", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Reset per-node Xray config to default", tag: "Routing", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/singbox-config": map[string]any{
+				"get":    makeOp(opOpts{summary: "Get per-node sing-box routing/outbounds/DNS config", tag: "Routing", scope: "readonly", params: []map[string]any{idParam}}),
+				"put":    makeOp(opOpts{summary: "Update per-node sing-box routing/outbounds/DNS config", tag: "Routing", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Reset per-node sing-box config to default", tag: "Routing", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/cores/{coreType}/versions": map[string]any{
+				"get": makeOp(opOpts{summary: "List available release versions for a proxy core", tag: "Cores", scope: "readonly", params: []map[string]any{coreTypeParam}}),
+			},
+			"/api/nodes/{id}/cores/install": map[string]any{
+				"post": makeOp(opOpts{summary: "Install or upgrade a proxy core on a node", tag: "Cores", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/cores/uninstall": map[string]any{
+				"post": makeOp(opOpts{summary: "Uninstall a proxy core from a node", tag: "Cores", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/cores/action": map[string]any{
+				"post": makeOp(opOpts{summary: "Start, stop, or restart a proxy core on a node", tag: "Cores", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/nodes/{id}/cores/{coreType}/logs": map[string]any{
+				"get": makeOp(opOpts{
+					summary: "Fetch recent logs from a proxy core on a node",
+					tag:     "Cores",
+					scope:   "readonly",
+					params:  []map[string]any{idParam, coreTypeParam, queryParam("lines", "integer", "Number of log lines")},
+				}),
+			},
+			"/api/inbounds": map[string]any{
+				"get":  makeOp(opOpts{summary: "List inbounds (ordered by custom sortOrder)", tag: "Inbounds", scope: "readonly", params: []map[string]any{queryParam("nodeId", "integer", "Optional node ID filter")}}),
+				"post": makeOp(opOpts{summary: "Create inbound", tag: "Inbounds", scope: "admin", bodyRef: "InboundInput"}),
+			},
+			"/api/inbounds/reorder": map[string]any{
+				"put": makeOp(opOpts{summary: "Update custom inbound display & subscription order", tag: "Inbounds", scope: "admin", bodyRef: "ReorderIDsRequest"}),
+			},
+			"/api/inbounds/{id}": map[string]any{
+				"put":    makeOp(opOpts{summary: "Update inbound", tag: "Inbounds", scope: "admin", bodyRef: "InboundInput", params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Delete inbound", tag: "Inbounds", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/connect-ip-family": map[string]any{
+				"patch": makeOp(opOpts{summary: "Toggle inbound subscription connect IP family (ipv4 | ipv6)", tag: "Inbounds", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/clone": map[string]any{
+				"post": makeOp(opOpts{summary: "Clone inbound to the same or another node", tag: "Inbounds", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/move": map[string]any{
+				"post": makeOp(opOpts{summary: "Migrate inbound (with client bindings & host rules) to another node", tag: "Inbounds", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/host-rules": map[string]any{
+				"get":  makeOp(opOpts{summary: "List Host override rules for an inbound", tag: "Host Rules", scope: "readonly", params: []map[string]any{idParam}}),
+				"post": makeOp(opOpts{summary: "Create a Host override rule for an inbound", tag: "Host Rules", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/host-rules/reorder": map[string]any{
+				"put": makeOp(opOpts{summary: "Reorder Host override rules for an inbound", tag: "Host Rules", scope: "admin", bodyRef: "ReorderIDsRequest", params: []map[string]any{idParam}}),
+			},
+			"/api/host-rules/{id}": map[string]any{
+				"put":    makeOp(opOpts{summary: "Update Host override rule", tag: "Host Rules", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Delete Host override rule", tag: "Host Rules", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/reality-watches": map[string]any{
+				"get": makeOp(opOpts{summary: "List all REALITY Watch statuses across inbounds", tag: "REALITY Watch", scope: "readonly"}),
+			},
+			"/api/inbounds/{id}/reality-watch": map[string]any{
+				"get": makeOp(opOpts{summary: "Get REALITY Watch config and status for an inbound", tag: "REALITY Watch", scope: "readonly", params: []map[string]any{idParam}}),
+				"put": makeOp(opOpts{summary: "Save REALITY Watch config and spare targets", tag: "REALITY Watch", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
+			},
+			"/api/inbounds/{id}/reality-watch/check": map[string]any{
+				"post": makeOp(opOpts{summary: "Run immediate REALITY target TLS 1.3 probe from node", tag: "REALITY Watch", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/xray/reality-scan": map[string]any{
+				"post": makeOp(opOpts{summary: "Scan candidate REALITY camouflage targets from a node", tag: "REALITY Watch", scope: "admin", hasBody: true}),
+			},
+			"/api/xray/reality-keys": map[string]any{
+				"post": makeOp(opOpts{summary: "Generate Xray REALITY x25519 keypair", tag: "Inbounds", scope: "admin"}),
+			},
+			"/api/xray/vless-encryption": map[string]any{
+				"post": makeOp(opOpts{summary: "Generate Xray VLESS encryption keypair", tag: "Inbounds", scope: "admin"}),
+			},
+			"/api/xray/shadowsocks-2022-key": map[string]any{
+				"post": makeOp(opOpts{summary: "Generate Shadowsocks 2022 server password for chosen cipher", tag: "Inbounds", scope: "admin", hasBody: true, bodyOpt: true}),
+			},
+			"/api/clients": map[string]any{
+				"get":  makeOp(opOpts{summary: "List global clients (including per-inbound flowOverrides)", tag: "Clients", scope: "readonly"}),
+				"post": makeOp(opOpts{summary: "Create global client", tag: "Clients", scope: "admin", bodyRef: "ClientInput"}),
+			},
+			"/api/clients/{id}": map[string]any{
+				"put":    makeOp(opOpts{summary: "Update client and inbound bindings/flowOverrides", tag: "Clients", scope: "admin", bodyRef: "ClientInput", params: []map[string]any{idParam}}),
+				"delete": makeOp(opOpts{summary: "Delete client", tag: "Clients", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/clients/{id}/reset-traffic": map[string]any{
+				"post": makeOp(opOpts{summary: "Reset client traffic counters", tag: "Clients", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/clients/{id}/reset-sub-id": map[string]any{
+				"post": makeOp(opOpts{summary: "Rotate client subscription token (subId)", tag: "Clients", scope: "admin", params: []map[string]any{idParam}}),
+			},
+			"/api/clients/{id}/sub-logs": map[string]any{
+				"get": makeOp(opOpts{
+					summary: "List recent subscription access logs for a client",
+					tag:     "Clients",
+					scope:   "readonly",
+					params:  []map[string]any{idParam, queryParam("limit", "integer", "Max records")},
+				}),
+			},
+			"/api/clients/{id}/links": map[string]any{
+				"get": makeOp(opOpts{summary: "Get client subscription URLs and generated node share links", tag: "Clients", scope: "readonly", params: []map[string]any{idParam}}),
 			},
 		},
 	}

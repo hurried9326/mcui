@@ -41,6 +41,25 @@ func isMaskedSecretReuse(incoming, existing string) bool {
 	return strings.TrimSpace(existing) != "" && strings.TrimSpace(incoming) == secretMaskValue
 }
 
+func isBlankOrMaskedSecretReuse(incoming, existing string, clear bool) bool {
+	if clear || strings.TrimSpace(existing) == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(incoming)
+	return trimmed == "" || trimmed == secretMaskValue
+}
+
+func preserveSecretOrKeepBlank(incoming, existing string, clear bool) string {
+	if clear {
+		return ""
+	}
+	trimmed := strings.TrimSpace(incoming)
+	if trimmed == "" || trimmed == secretMaskValue {
+		return existing
+	}
+	return trimmed
+}
+
 func normalizedEndpointKey(raw string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if trimmed == "" {

@@ -286,10 +286,14 @@ func (s *ACMEService) obtainAndStore(ctx context.Context, row *model.ManagedCert
 			dnsNames = append(dnsNames, d)
 		}
 	}
-	order, err := client.AuthorizeOrder(ctx, authzIDs)
+	orderOpts := buildACMEOrderOptions(ipAddrs)
+	order, err := client.AuthorizeOrder(ctx, authzIDs, orderOpts...)
 	if err != nil {
 		return fmt.Errorf("create ACME order: %w", err)
 	}
+	var targetNodeIDs []uint
+	_ = json.Unmarshal([]byte(row.NodeIDs), &targetNodeIDs)
+	targetNodeIDs = uniqueNodeIDs(targetNodeIDs)
 	var cloudflare *cloudflareDNS
 	if row.Challenge == "dns-01" {
 		token, err := os.ReadFile(filepath.Join(s.certDir(row.ID), "cloudflare-token"))
@@ -311,7 +315,7 @@ func (s *ACMEService) obtainAndStore(ctx context.Context, row *model.ManagedCert
 			if challenge.Type != row.Challenge {
 				continue
 			}
-			cleanup, err := s.fulfillChallenge(ctx, client, cloudflare, challenge, authz.Identifier.Value)
+			cleanup, err := s.fulfillChallenge(ctx, client, cloudflare, challenge, authz.Identifier.Value, targetNodeIDs)
 			if err != nil {
 				return err
 			}
@@ -441,7 +445,7 @@ func (s *ACMEService) acmeClient(ctx context.Context, row *model.ManagedCertific
 	return client, nil
 }
 
-func (s *ACMEService) fulfillChallenge(ctx context.Context, client *acme.Client, dns *cloudflareDNS, challenge *acme.Challenge, domain string) (func(), error) {
+func (s *ACMEService) fulfillChallenge(ctx context.Context, client *acme.Client, dns *cloudflareDNS, challenge *acme.Challenge, domain string, targetNodeIDs []uint) (func(), error) {
 	switch challenge.Type {
 	case "http-01":
 		response, err := client.HTTP01ChallengeResponse(challenge.Token)
@@ -451,10 +455,40 @@ func (s *ACMEService) fulfillChallenge(ctx context.Context, client *acme.Client,
 		s.challengeMu.Lock()
 		s.challenges[challenge.Token] = response
 		s.challengeMu.Unlock()
+
+		var pushedNodes []uint
+		if s.tunnels != nil {
+			req := proto.ACMEHTTP01ChallengeRequest{Token: challenge.Token, KeyAuth: response}
+			for _, nodeID := range targetNodeIDs {
+				if !s.tunnels.IsOnline(nodeID) {
+					continue
+				}
+				pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				res, pushErr := s.tunnels.SetACMEHTTP01(pushCtx, nodeID, req)
+				cancel()
+				if pushErr != nil {
+					slog.Warn("failed to push ACME HTTP-01 challenge to node", "nodeId", nodeID, "err", pushErr)
+					continue
+				}
+				if !res.Listening {
+					slog.Info("node could not bind port 80 for ACME HTTP-01 (falling back to Master proxy)", "nodeId", nodeID, "reason", res.Message)
+					continue
+				}
+				pushedNodes = append(pushedNodes, nodeID)
+			}
+		}
+
 		return func() {
 			s.challengeMu.Lock()
 			delete(s.challenges, challenge.Token)
 			s.challengeMu.Unlock()
+			if s.tunnels != nil && len(pushedNodes) > 0 {
+				for _, nodeID := range pushedNodes {
+					cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					_ = s.tunnels.DeleteACMEHTTP01(cleanCtx, nodeID, challenge.Token)
+					cancel()
+				}
+			}
 		}, nil
 	case "dns-01":
 		if dns == nil {
@@ -588,6 +622,13 @@ func (s *ACMEService) RenewDue(ctx context.Context) {
 			)
 		}
 	}
+}
+
+func buildACMEOrderOptions(ipAddrs []net.IP) []acme.OrderOption {
+	if len(ipAddrs) == 0 {
+		return nil
+	}
+	return []acme.OrderOption{acme.WithOrderIssuanceProfile("shortlived")}
 }
 
 func identifiersContainIP(items []string) bool {

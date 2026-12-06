@@ -80,4 +80,18 @@ func TestBuildSubscriptionInfoAndRenderHTML(t *testing.T) {
 	if expired.Status != "expired" {
 		t.Fatalf("expected expired status, got %q", expired.Status)
 	}
+
+	enBytes, err := sub.RenderSubscriptionHTMLWithLang(info, "en")
+	if err != nil {
+		t.Fatalf("RenderSubscriptionHTMLWithLang(en): %v", err)
+	}
+	enHTML := string(enBytes)
+	if strings.Contains(enHTML, "已复制到剪贴板") || strings.Contains(enHTML, "复制失败，请手动复制") {
+		t.Fatal("English subscription HTML still contains hardcoded Chinese copy toast strings")
+	}
+	for _, want := range []string{"Copied to clipboard", "Copy failed, please copy manually"} {
+		if !strings.Contains(enHTML, want) {
+			t.Fatalf("English subscription HTML missing %q", want)
+		}
+	}
 }

@@ -26,6 +26,7 @@ type LDAPSettings struct {
 	InsecureSkipVerify  bool   `json:"insecureSkipVerify"`
 	BindDN              string `json:"bindDn"`
 	BindPassword        string `json:"bindPassword,omitempty"`
+	ClearBindPassword   bool   `json:"clearBindPassword,omitempty"`
 	BaseDN              string `json:"baseDn"`
 	UserFilter          string `json:"userFilter"`          // e.g. "(objectClass=inetOrgPerson)"
 	EmailAttr           string `json:"emailAttr"`           // e.g. "mail" or "uid"
@@ -160,7 +161,7 @@ func (s *LDAPService) UpdateSettings(in LDAPSettings) (LDAPSettings, error) {
 		}
 	}
 
-	if err := validateLDAPSecretReuse(existing, in, in.BindPassword); err != nil {
+	if err := validateLDAPSecretReuse(existing, in, in.BindPassword, in.ClearBindPassword); err != nil {
 		return LDAPSettings{}, err
 	}
 
@@ -172,7 +173,8 @@ func (s *LDAPService) UpdateSettings(in LDAPSettings) (LDAPSettings, error) {
 	next.EmailAttr = strings.TrimSpace(in.EmailAttr)
 	next.FlagAttr = strings.TrimSpace(in.FlagAttr)
 	next.TruthyValues = strings.TrimSpace(in.TruthyValues)
-	next.BindPassword = preserveSecret(in.BindPassword, existing.BindPassword)
+	next.BindPassword = preserveSecretOrKeepBlank(in.BindPassword, existing.BindPassword, in.ClearBindPassword)
+	next.ClearBindPassword = false
 	next.DefaultInboundIDs = dedupeUints(in.DefaultInboundIDs)
 	next.LastSyncAt = existing.LastSyncAt
 	next.LastSyncError = existing.LastSyncError
@@ -213,11 +215,12 @@ func (s *LDAPService) TestConnection(ctx context.Context, in *LDAPSettings) (*LD
 		return nil, err
 	}
 	if in != nil {
-		if err := validateLDAPSecretReuse(cfg, *in, in.BindPassword); err != nil {
+		if err := validateLDAPSecretReuse(cfg, *in, in.BindPassword, in.ClearBindPassword); err != nil {
 			return nil, err
 		}
 		merged := *in
-		merged.BindPassword = preserveSecret(in.BindPassword, cfg.BindPassword)
+		merged.BindPassword = preserveSecretOrKeepBlank(in.BindPassword, cfg.BindPassword, in.ClearBindPassword)
+		merged.ClearBindPassword = false
 		if merged.Port <= 0 {
 			if merged.UseTLS {
 				merged.Port = 636
@@ -256,8 +259,11 @@ func effectiveLDAPPort(cfg LDAPSettings) int {
 	return 389
 }
 
-func validateLDAPSecretReuse(existing, next LDAPSettings, incomingPassword string) error {
-	if !isMaskedSecretReuse(incomingPassword, existing.BindPassword) {
+func validateLDAPSecretReuse(existing, next LDAPSettings, incomingPassword string, clear bool) error {
+	if !isBlankOrMaskedSecretReuse(incomingPassword, existing.BindPassword, clear) {
+		return nil
+	}
+	if strings.TrimSpace(next.Host) == "" && strings.TrimSpace(incomingPassword) == "" {
 		return nil
 	}
 	if !strings.EqualFold(strings.TrimSpace(next.Host), strings.TrimSpace(existing.Host)) ||

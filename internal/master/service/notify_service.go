@@ -370,7 +370,8 @@ func (s *NotifyService) sendEmail(ctx context.Context, cfg NotificationSettings,
 		conn net.Conn
 		err  error
 	)
-	if cfg.SMTPPort == 465 {
+	useImplicitTLS := cfg.SMTPUseTLS && cfg.SMTPPort == 465
+	if useImplicitTLS {
 		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
 		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
@@ -392,11 +393,13 @@ func (s *NotifyService) sendEmail(ctx context.Context, cfg NotificationSettings,
 	}
 	defer client.Close()
 
-	if cfg.SMTPPort != 465 {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(tlsCfg); err != nil {
-				return err
-			}
+	if cfg.SMTPUseTLS && !useImplicitTLS {
+		ok, _ := client.Extension("STARTTLS")
+		if !ok {
+			return errors.New("SMTP server does not support STARTTLS while TLS is enabled")
+		}
+		if err := client.StartTLS(tlsCfg); err != nil {
+			return err
 		}
 	}
 	if auth != nil {

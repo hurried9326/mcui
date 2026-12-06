@@ -702,7 +702,7 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
         if (!text) return;
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(function () {
-            showToast('已复制到剪贴板');
+            showToast('{{js .L.CopiedToast}}');
           }).catch(function () { fallbackCopy(text); });
           return;
         }
@@ -718,9 +718,9 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
         ta.select();
         try {
           document.execCommand('copy');
-          showToast('已复制到剪贴板');
+          showToast('{{js .L.CopiedToast}}');
         } catch (e) {
-          showToast('复制失败，请手动复制');
+          showToast('{{js .L.CopyFailedToast}}');
         }
         document.body.removeChild(ta);
       }
@@ -777,6 +777,7 @@ type subPageLabels struct {
 	PortLabel        string
 	CopyLink         string
 	CopiedToast      string
+	CopyFailedToast  string
 }
 
 var (
@@ -810,6 +811,7 @@ var (
 		PortLabel:        "端口",
 		CopyLink:         "复制链接",
 		CopiedToast:      "已复制到剪贴板",
+		CopyFailedToast:  "复制失败，请手动复制",
 	}
 	subLabelsEN = subPageLabels{
 		TitleSuffix:      "Subscription",
@@ -841,6 +843,7 @@ var (
 		PortLabel:        "Port",
 		CopyLink:         "Copy Link",
 		CopiedToast:      "Copied to clipboard",
+		CopyFailedToast:  "Copy failed, please copy manually",
 	}
 )
 

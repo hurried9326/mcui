@@ -355,3 +355,13 @@ func (m *Manager) ProbeOutbound(ctx context.Context, nodeID uint, req proto.Outb
 	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/probe/outbound", req, &out)
 	return out, err
 }
+
+func (m *Manager) SetACMEHTTP01(ctx context.Context, nodeID uint, req proto.ACMEHTTP01ChallengeRequest) (proto.ACMEHTTP01ChallengeResponse, error) {
+	var out proto.ACMEHTTP01ChallengeResponse
+	err := m.doJSON(ctx, nodeID, http.MethodPut, "/v1/acme/http01", req, &out)
+	return out, err
+}
+
+func (m *Manager) DeleteACMEHTTP01(ctx context.Context, nodeID uint, token string) error {
+	return m.doJSON(ctx, nodeID, http.MethodDelete, "/v1/acme/http01/"+url.PathEscape(token), nil, nil)
+}
