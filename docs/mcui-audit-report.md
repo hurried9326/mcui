@@ -361,3 +361,22 @@
   - `shellcheck scripts/install-master.sh`：通过（0 警告 / 0 错误）。
   - `go vet -mod=readonly ./...`：通过。
   - `go test -race -mod=readonly -count=1 -timeout 180s ./...`：全部 13 个有测试代码的包（含新增 `pkg/netutil` 及各模块 `audit_phase1_test.go`）全部 **PASS**。
+
+---
+
+## 六、第二阶段修复记录（2026-12-06：高影响功能缺陷 F1–F10）
+
+本轮完成报告第三章全部 **10 项高影响功能缺陷（F1–F10）** 修复；中影响缺陷及安全加固项（M1–M12、Medium、Low）留待后续阶段处理。
+
+| 编号 | 修复内容摘要 | 主要涉及文件 |
+| :--- | :--- | :--- |
+| **F1** | `ACMEService.obtainAndStore` 在存在 IP 标识符时自动附加 `acme.WithOrderIssuanceProfile("shortlived")`；新增 Agent 侧临时 80 端口 HTTP-01 挑战端点（`PUT /v1/acme/http01`、`DELETE /v1/acme/http01/{token}`，5 分钟 TTL 自动回收并在 80 被占用时安全回退 Master 反代） | `acme_service.go`, `tunnel/manager.go`, `agent/api/acme_http01.go`, `agent/api/server.go`, `pkg/proto/types.go` |
+| **F2** | 修复 `iptables` 端口范围语法为冒号 `:` 并补齐 `ip6tables` IPv6 NAT 支持；将 `PortHopManager` 提升为 Agent 进程级单例并持久化至 `port-hops.lkg.json`，按核心隔离状态，在启动 `Restore` 时恢复运行中核心规则并在 `Stop`/`Uninstall`/退出时清理规则 | `agent/api/port_hop.go`, `agent/api/server.go`, `agent/tunnel/client.go`, `cmd/agent/main.go` |
+| **F3** | 移除不存在的 `/api/clients/{id}/subscription`，修正为 `/api/clients/{id}/links`，并补全全部 `/api/*` 路由（Auth/2FA、Audit/Sub 日志、Settings、Backup/3x-ui、Certificates、Nodes/Cores、Inbounds/HostRules/RealityWatch、Clients）及请求/响应 Schema，新增路由一致性单元测试 | `master/server/openapi.go`, `master/server/audit_phase2_test.go` |
+| **F4** | `LDAPSettings` 与 `BackupSettings` 明确区分“留空保持不变”与显式 `clear*` 清除语义（并保持对跨主机/降级重用的防护）；`BackupMigrationPanel` 改用 CSS 显隐保留各目标表单字段并增加显式清除勾选项 | `sec_helpers.go`, `ldap_service.go`, `backup_service.go`, `SettingsEcosystemPanels.tsx`, `SettingsOpsPanels.tsx`, `api.ts` |
+| **F5** | 前端通知配置补齐 `smtpUseTls` 开关；后端 `NotifyService.sendEmail` 严格依据 `SMTPUseTLS` 执行 465 隐式 TLS 或强制 `STARTTLS`（不支持时报错而非静默降级明文） | `SettingsOpsPanels.tsx`, `notify_service.go` |
+| **F6** | 为 `xray` 与 `sing-box` 驱动引入单 `cmd.Wait()` + `done` channel 消除双 `Wait()` 竞态；Agent `tunnel.Client.sendReport` 改为在本地缓冲未确认流量增量，仅在 Master 返回 2xx 后扣减，断网或异常响应不再丢流量 | `xray/driver.go`, `singbox/driver.go`, `agent/tunnel/client.go` |
+| **F7** | `xray` 与 `sing-box` 的 `safeCredentialRollbackForSpec` 传入真实 `certDir` / `managedCertDir`，避免使用托管或自签证书时误判回滚失败并停掉健康核心 | `xray/driver.go`, `singbox/driver.go` |
+| **F8** | `sysinfo.Collector` 将公网 IPv4/IPv6 探测异步并发化并增加指数退避缓存（1–10 分钟），通过 `net.ParseIP` 严格校验地址族，彻底消除断网时心跳阻塞 | `agent/sysinfo/collector.go` |
+| **F9** | 补齐前端全部页面及 `xray/*`、`singbox/*` 组件、共享模块（`api.ts`、`cores.ts`、`theme.ts`、`CoreWidgets.tsx`、`CoreSlotCard.tsx`）中英双语翻译（支持响应式实时切换），并修复 `sub/page.go` `?lang=en` 下复制提示硬编码中文及 `CertificatesPage` 遗漏 `'issuing'` 状态展示 | `frontend/src/**`, `internal/master/sub/page.go` |
+| **F10** | `InboundsPage.tsx` 自定义排序改用 `record.id` 在完整 `filtered` 数组中定位真实下标（`filtered.findIndex`），修复第 2 页及以上移动顺序错乱问题 | `frontend/src/InboundsPage.tsx` |
