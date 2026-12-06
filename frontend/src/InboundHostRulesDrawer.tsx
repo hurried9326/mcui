@@ -49,6 +49,50 @@ interface HostRuleFormValues {
   enable: boolean;
 }
 
+function splitRuleAddresses(raw: string): string[] {
+  return raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function hasExplicitPort(addr: string): boolean {
+  return /^\[[^\]]+\]:\d+$/.test(addr) || /^[^:[\]]+:\d+$/.test(addr);
+}
+
+function formatRuleEndpoint(addr: string, fallbackPort?: number): string {
+  const trimmed = addr.trim();
+  if (!trimmed) return '';
+  if (hasExplicitPort(trimmed)) return trimmed;
+  const host = trimmed.includes(':') && !trimmed.startsWith('[') ? `[${trimmed}]` : trimmed;
+  return fallbackPort ? `${host}:${fallbackPort}` : host;
+}
+
+function validateAddressEntry(entry: string): boolean {
+  const trimmed = entry.trim();
+  if (!trimmed) return false;
+  const bracketPort = /^\[([^\]]+)\]:(\d+)$/.exec(trimmed);
+  if (bracketPort) {
+    const port = Number(bracketPort[2]);
+    return bracketPort[1].trim().length > 0 && port >= 1 && port <= 65535;
+  }
+  const hostPort = /^([^:[\]]+):(\d+)$/.exec(trimmed);
+  if (hostPort) {
+    const port = Number(hostPort[2]);
+    return hostPort[1].trim().length > 0 && port >= 1 && port <= 65535;
+  }
+  // Allow bare IPv6 (with or without brackets) without port
+  const bare = trimmed.replace(/^\[|\]$/g, '');
+  if (/^[0-9a-fA-F:]+$/.test(bare) && bare.includes(':')) {
+    return true;
+  }
+  // Reject malformed host:port or stray brackets/colons
+  if (/[:[\]]/.test(trimmed)) {
+    return false;
+  }
+  return true;
+}
+
 export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDrawerProps) {
   const { tx } = useI18n();
   const qc = useQueryClient();
@@ -212,8 +256,8 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
             showIcon
             title={tx('CDN / 中转覆写说明', 'How Host Overrides Work')}
             description={tx(
-              '当该入站存在任意一条「已启用」的 Host 规则时，订阅与分享链接将按以下规则顺序展开节点（支持单条规则填写多个优选 IP/域名，每行一个），不再输出默认的节点 PublicHost。全部停用或清空后自动恢复默认地址。',
-              'When one or more enabled rules exist, subscriptions expand them in order (multiple addresses per rule supported, one per line) instead of emitting the node PublicHost. Disabling or removing all rules restores the default endpoint.',
+              '当该入站存在任意一条「已启用」的 Host 规则时，订阅与分享链接将按以下规则顺序展开节点（支持每行填写一个连接地址，可直接附带独立端口如 relay1.example.com:20001 或 [2001:db8::1]:443；未带端口的地址沿用规则默认端口或入站端口），不再输出默认的节点 PublicHost。全部停用或清空后自动恢复默认地址。',
+              'When one or more enabled rules exist, subscriptions expand them in order (one endpoint per line; optional per-address port like relay1.example.com:20001 or [2001:db8::1]:443 overrides the rule default/inbound port) instead of emitting the node PublicHost. Disabling or removing all rules restores the default endpoint.',
             )}
           />
 
@@ -229,10 +273,9 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
           ) : (
             <Space orientation="vertical" size={10} style={{ width: '100%' }}>
               {rules.map((rule, idx) => {
-                const addrs = rule.address
-                  .split(/[\n,;]+/)
-                  .map((s) => s.trim())
-                  .filter(Boolean);
+                const addrs = splitRuleAddresses(rule.address);
+                const fallbackPort = rule.port > 0 ? rule.port : inbound?.port;
+                const formattedEndpoints = addrs.map((a) => formatRuleEndpoint(a, fallbackPort));
                 const excludes = rule.excludeSubTypes
                   ? rule.excludeSubTypes
                       .split(',')
@@ -260,12 +303,21 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
                           onChange={() => toggleMutation.mutate(rule)}
                         />
                         <Typography.Text strong>{rule.remark || inbound?.remark || `#${idx + 1}`}</Typography.Text>
-                        <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                          {addrs.length > 1
-                            ? `${addrs[0]} +${addrs.length - 1}`
-                            : addrs[0]}
-                          :{rule.port > 0 ? rule.port : inbound?.port}
-                        </Tag>
+                        <Tooltip
+                          title={
+                            formattedEndpoints.length > 1 ? (
+                              <div className="mono" style={{ whiteSpace: 'pre-line' }}>
+                                {formattedEndpoints.join('\n')}
+                              </div>
+                            ) : undefined
+                          }
+                        >
+                          <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                            {formattedEndpoints.length > 1
+                              ? `${formattedEndpoints[0]} +${formattedEndpoints.length - 1}`
+                              : formattedEndpoints[0]}
+                          </Tag>
+                        </Tooltip>
                         {rule.security && rule.security !== 'same' && (
                           <Tag color="purple" style={{ marginInlineEnd: 0 }}>
                             {rule.security.toUpperCase()}
@@ -347,7 +399,11 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
             </Form.Item>
             <Form.Item
               name="port"
-              label={tx('覆写端口 (0=沿用)', 'Port (0 = inherit)')}
+              label={tx('默认端口 (0=沿用)', 'Default Port (0 = inherit)')}
+              tooltip={tx(
+                '仅用于下方未单独附带端口的地址；若地址本身包含 :端口，优先使用该地址的端口',
+                'Fallback port for addresses without an explicit :port suffix',
+              )}
             >
               <InputNumber min={0} max={65535} style={{ width: '100%' }} />
             </Form.Item>
@@ -355,13 +411,33 @@ export default function InboundHostRulesDrawer({ inbound, onClose }: HostRulesDr
 
           <Form.Item
             name="address"
-            label={tx('连接地址 (支持域名/IPv4/IPv6，每行一个可展开多条节点)', 'Address(es) (domain/IPv4/IPv6, one per line)')}
-            rules={[{ required: true, message: tx('请至少填写一个地址', 'Address is required') }]}
+            label={tx(
+              '连接地址 (支持 host:port / [IPv6]:port，每行一个，不同地址可使用不同端口)',
+              'Address(es) (host:port / [IPv6]:port, one per line; per-address ports supported)',
+            )}
+            rules={[
+              { required: true, message: tx('请至少填写一个地址', 'Address is required') },
+              {
+                validator: async (_, value: string) => {
+                  const entries = splitRuleAddresses(value || '');
+                  for (const entry of entries) {
+                    if (!validateAddressEntry(entry)) {
+                      throw new Error(
+                        tx(
+                          `地址格式无效: ${entry}（请使用 域名/IP、host:端口 或 [IPv6]:端口，端口范围 1-65535）`,
+                          `Invalid address entry: ${entry} (use host, host:port, or [IPv6]:port with port 1-65535)`,
+                        ),
+                      );
+                    }
+                  }
+                },
+              },
+            ]}
           >
             <Input.TextArea
-              rows={3}
+              rows={4}
               className="mono"
-              placeholder={'cdn.example.com\n104.16.132.229'}
+              placeholder={'relay1.example.com:20001\nrelay2.example.com:20002\n[2001:db8::1]:443\ncdn.example.com'}
             />
           </Form.Item>
 

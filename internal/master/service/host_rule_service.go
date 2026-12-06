@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 
 	"github.com/hurried9326/mcui/internal/master/model"
@@ -39,7 +41,15 @@ func normalizeHostRuleInput(in *HostRuleInput) error {
 	if len(addrLines) == 0 {
 		return errors.New("address is required")
 	}
-	in.Address = strings.Join(addrLines, "\n")
+	normalizedAddrs := make([]string, 0, len(addrLines))
+	for _, entry := range addrLines {
+		_, _, canonical, err := parseHostRuleAddressEntry(entry)
+		if err != nil {
+			return err
+		}
+		normalizedAddrs = append(normalizedAddrs, canonical)
+	}
+	in.Address = strings.Join(normalizedAddrs, "\n")
 	if in.Port < 0 || in.Port > 65535 {
 		return errors.New("port must be between 0 and 65535")
 	}
@@ -101,6 +111,35 @@ func splitAddressEntries(raw string) []string {
 		}
 	}
 	return out
+}
+
+func parseHostRuleAddressEntry(raw string) (host string, port int, canonical string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0, "", errors.New("empty address entry")
+	}
+	if h, pStr, splitErr := net.SplitHostPort(trimmed); splitErr == nil {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return "", 0, "", fmt.Errorf("address %q is missing host", raw)
+		}
+		p, pErr := strconv.Atoi(strings.TrimSpace(pStr))
+		if pErr != nil || p < 1 || p > 65535 {
+			return "", 0, "", fmt.Errorf("address %q has invalid port %q (must be 1-65535)", raw, pStr)
+		}
+		if ip := net.ParseIP(h); ip != nil {
+			h = ip.String()
+		}
+		return h, p, net.JoinHostPort(h, strconv.Itoa(p)), nil
+	}
+	bare := strings.TrimSpace(strings.Trim(trimmed, "[]"))
+	if ip := net.ParseIP(bare); ip != nil && ip.To4() == nil {
+		return ip.String(), 0, ip.String(), nil
+	}
+	if strings.ContainsAny(trimmed, ":[]") {
+		return "", 0, "", fmt.Errorf("invalid address entry %q (use host, host:port, or [ipv6]:port)", raw)
+	}
+	return trimmed, 0, trimmed, nil
 }
 
 func (s *HostRuleService) ListByInbound(inboundID uint) ([]model.InboundHostRule, error) {

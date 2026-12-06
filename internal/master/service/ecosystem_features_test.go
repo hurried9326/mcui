@@ -86,10 +86,10 @@ func TestInboundSortCloneMoveAndHostRules(t *testing.T) {
 		t.Fatalf("create inbound 2: %v", err)
 	}
 
-	// Host rule CRUD
+	// Host rule CRUD (including per-address ports and validation)
 	rule, err := hrSvc.Create(ib1.ID, HostRuleInput{
 		Remark:   "CF-Edge",
-		Address:  "1.2.3.4, 2001:db8::1",
+		Address:  "1.2.3.4:20001, [2001:db8::1]:20002, 2001:db8::2",
 		Port:     8443,
 		Security: "tls",
 		SNI:      "edge.example.com",
@@ -97,8 +97,14 @@ func TestInboundSortCloneMoveAndHostRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create host rule: %v", err)
 	}
-	if rule.InboundID != ib1.ID || rule.Port != 8443 {
+	if rule.InboundID != ib1.ID || rule.Port != 8443 || rule.Address != "1.2.3.4:20001\n[2001:db8::1]:20002\n2001:db8::2" {
 		t.Fatalf("unexpected rule: %+v", rule)
+	}
+	if _, err := hrSvc.Create(ib1.ID, HostRuleInput{Address: "bad.example.com:70000"}); err == nil {
+		t.Fatalf("expected error for out-of-range per-address port")
+	}
+	if _, err := hrSvc.Create(ib1.ID, HostRuleInput{Address: ":443"}); err == nil {
+		t.Fatalf("expected error for missing host with port")
 	}
 
 	// Client with per-inbound FlowOverride (including "none")

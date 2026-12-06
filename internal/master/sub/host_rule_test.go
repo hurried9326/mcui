@@ -47,13 +47,13 @@ func TestHostRuleExpansionAndOrdering(t *testing.T) {
 	gdb.Create(&cl)
 	gdb.Create(&model.ClientInbound{ClientID: cl.ID, InboundID: ib.ID, FlowOverride: "none"})
 
-	// Attach two host rules (first has 2 addresses, second excludes clash)
+	// Attach two host rules (first has 3 addresses with mixed per-address ports, second excludes clash)
 	gdb.Create(&model.InboundHostRule{
 		InboundID:     ib.ID,
 		Enable:        true,
 		SortOrder:     0,
 		Remark:        "CF-CDN",
-		Address:       "cdn1.example.com\ncdn2.example.com",
+		Address:       "cdn1.example.com:2053\n[2001:db8::1]:8443\ncdn2.example.com",
 		Port:          443,
 		Security:      "tls",
 		SNI:           "sni.example.com",
@@ -77,10 +77,10 @@ func TestHostRuleExpansionAndOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build bundle: %v", err)
 	}
-	if len(bundle.Links) != 3 {
-		t.Fatalf("expected 3 expanded raw links, got %d: %v", len(bundle.Links), bundle.Links)
+	if len(bundle.Links) != 4 {
+		t.Fatalf("expected 4 expanded raw links, got %d: %v", len(bundle.Links), bundle.Links)
 	}
-	if !strings.Contains(bundle.Links[0], "cdn1.example.com:443") ||
+	if !strings.Contains(bundle.Links[0], "cdn1.example.com:2053") ||
 		!strings.Contains(bundle.Links[0], "sni=sni.example.com") ||
 		!strings.Contains(bundle.Links[0], "host=ws.example.com") ||
 		!strings.Contains(bundle.Links[0], "path=%2Fedge") ||
@@ -88,13 +88,24 @@ func TestHostRuleExpansionAndOrdering(t *testing.T) {
 		strings.Contains(bundle.Links[0], "flow=") {
 		t.Fatalf("unexpected overridden link[0]: %s", bundle.Links[0])
 	}
+	if !strings.Contains(bundle.Links[1], "[2001:db8::1]:8443") {
+		t.Fatalf("expected IPv6 per-address port 8443 in link[1], got: %s", bundle.Links[1])
+	}
+	if !strings.Contains(bundle.Links[2], "cdn2.example.com:443") {
+		t.Fatalf("expected fallback rule port 443 in link[2], got: %s", bundle.Links[2])
+	}
+	if len(bundle.LinkItems) != 4 || bundle.LinkItems[0].Port != 2053 || bundle.LinkItems[1].Port != 8443 || bundle.LinkItems[2].Port != 443 {
+		t.Fatalf("unexpected LinkItems ports: %+v", bundle.LinkItems)
+	}
 
 	clashYAML := BuildClashYAML(bundle, nil)
 	if strings.Contains(clashYAML, "Relay-RawOnly") {
 		t.Fatalf("expected Relay-RawOnly excluded from Clash YAML")
 	}
-	if !strings.Contains(clashYAML, "cdn1.example.com") || !strings.Contains(clashYAML, "skip-cert-verify: true") {
-		t.Fatalf("expected CDN override in Clash YAML:\n%s", clashYAML)
+	if !strings.Contains(clashYAML, "cdn1.example.com") || !strings.Contains(clashYAML, "port: 2053") ||
+		!strings.Contains(clashYAML, "port: 8443") || !strings.Contains(clashYAML, "port: 443") ||
+		!strings.Contains(clashYAML, "skip-cert-verify: true") {
+		t.Fatalf("expected CDN override with per-address ports in Clash YAML:\n%s", clashYAML)
 	}
 
 	infoEN := BuildSubscriptionInfoWithLang(bundle, "https://panel.example.com", "/sub", "", "en")

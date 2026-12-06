@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,11 +165,19 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 					continue
 				}
 				exclude := parseExcludeSubTypes(rule.ExcludeSubTypes)
-				effIb := applyHostRuleToInbound(ib, rule)
-				for idx, addr := range addrs {
-					effHost := formatURLHost(addr)
+				baseEffIb := applyHostRuleToInbound(ib, rule)
+				for idx, rawAddr := range addrs {
+					parsedHost, addrPort, perr := parseHostRuleAddress(rawAddr)
+					if perr != nil {
+						continue
+					}
+					effHost := formatURLHost(parsedHost)
 					if effHost == "" {
 						continue
+					}
+					effIb := baseEffIb
+					if addrPort > 0 {
+						effIb.Port = addrPort
 					}
 					baseRemark := strings.TrimSpace(rule.Remark)
 					if baseRemark == "" {
@@ -626,6 +635,32 @@ func splitHostRuleAddresses(raw string) []string {
 		}
 	}
 	return out
+}
+
+func parseHostRuleAddress(raw string) (string, int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0, fmt.Errorf("empty address")
+	}
+	if h, pStr, err := net.SplitHostPort(trimmed); err == nil {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return "", 0, fmt.Errorf("missing host in %q", raw)
+		}
+		p, perr := strconv.Atoi(strings.TrimSpace(pStr))
+		if perr != nil || p < 1 || p > 65535 {
+			return "", 0, fmt.Errorf("invalid port in %q", raw)
+		}
+		return h, p, nil
+	}
+	bare := strings.TrimSpace(strings.Trim(trimmed, "[]"))
+	if ip := net.ParseIP(bare); ip != nil && ip.To4() == nil {
+		return ip.String(), 0, nil
+	}
+	if strings.ContainsAny(trimmed, ":[]") {
+		return "", 0, fmt.Errorf("invalid address %q", raw)
+	}
+	return trimmed, 0, nil
 }
 
 func formatURLHost(addr string) string {
