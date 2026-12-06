@@ -52,16 +52,15 @@ func RenderConfigWithCertificateDir(spec proto.DesiredCoreSpec, apiPort int, man
 	seenInboundTags := make(map[string]struct{}, len(spec.Inbounds))
 	for _, ib := range spec.Inbounds {
 		tag := strings.TrimSpace(ib.Tag)
-		if tag == "" {
-			return nil, "", fmt.Errorf("inbound tag is required")
-		}
 		if tag == reservedAPITag {
 			return nil, "", fmt.Errorf("inbound tag %q is reserved", reservedAPITag)
 		}
-		if _, dup := seenInboundTags[tag]; dup {
-			return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
+		if tag != "" {
+			if _, dup := seenInboundTags[tag]; dup {
+				return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
+			}
+			seenInboundTags[tag] = struct{}{}
 		}
-		seenInboundTags[tag] = struct{}{}
 		if skipEmptySS2022Inbound(ib) {
 			continue
 		}

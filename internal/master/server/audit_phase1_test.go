@@ -34,8 +34,6 @@ func TestPhase1BackupSessionOnlyAndRestoreSecretReload(t *testing.T) {
 	handler := srv.Handler()
 
 	// Interactive login session
-	_, login := doAdminJSON[map[string]any](t, "POST", "http://panel.example.com/api/auth/login", "", nil)
-	_ = login
 	loginReq := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"admin","password":"admin"}`))
 	loginReq.Header.Set("Content-Type", "application/json")
 	loginRec := httptest.NewRecorder()

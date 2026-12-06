@@ -224,12 +224,13 @@ func TestInstallExtractTarGz(t *testing.T) {
 	_ = gz.Close()
 
 	sum := sha256.Sum256(buf.Bytes())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(buf.Bytes())
 	}))
 	defer srv.Close()
 
 	d := NewDriver(t.TempDir())
+	d.SetHTTPClientForTest(srv.Client())
 	if err := d.Install(context.Background(), proto.InstallCoreRequest{
 		CoreType:   proto.CoreSingbox,
 		Version:    "v1.14.6",

@@ -56,13 +56,12 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 	seenInboundTags := make(map[string]struct{}, len(spec.Inbounds))
 	for _, ib := range spec.Inbounds {
 		tag := strings.TrimSpace(ib.Tag)
-		if tag == "" {
-			return nil, "", fmt.Errorf("inbound tag is required")
+		if tag != "" {
+			if _, dup := seenInboundTags[tag]; dup {
+				return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
+			}
+			seenInboundTags[tag] = struct{}{}
 		}
-		if _, dup := seenInboundTags[tag]; dup {
-			return nil, "", fmt.Errorf("duplicate inbound tag %q", tag)
-		}
-		seenInboundTags[tag] = struct{}{}
 		if skipInbound(ib) {
 			continue
 		}

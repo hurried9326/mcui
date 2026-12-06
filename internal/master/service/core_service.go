@@ -466,6 +466,19 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 	if in.CoreType != proto.CoreSingbox && (in.CustomRepository != "" || in.CustomAsset != "" || in.CustomSHA256 != "") {
 		return proto.CoreStatus{}, errors.New("custom release settings are only supported for sing-box")
 	}
+	if in.CoreType == proto.CoreSingbox && strings.TrimSpace(in.CustomRepository) != "" {
+		repository := strings.TrimSpace(in.CustomRepository)
+		if !githubRepositoryPattern.MatchString(repository) || strings.Contains(repository, "..") {
+			return proto.CoreStatus{}, errors.New("custom repository must be a GitHub owner/repository")
+		}
+		isBuiltInRepo := strings.EqualFold(repository, singboxDefaultRepository) || strings.EqualFold(repository, singboxOfficialRepository)
+		if !isAllowedCustomSingboxRepository(repository) {
+			return proto.CoreStatus{}, fmt.Errorf("custom repository %q is not in MCUI_ALLOWED_CUSTOM_REPOS allowlist", repository)
+		}
+		if !isBuiltInRepo && strings.TrimSpace(in.CustomSHA256) == "" {
+			return proto.CoreStatus{}, errors.New("customSha256 is required when installing from a third-party repository")
+		}
+	}
 	if in.ArchiveURL != "" || in.SHA256 != "" {
 		return proto.CoreStatus{}, errors.New("archive URL overrides are not supported")
 	}
@@ -544,13 +557,6 @@ func (s *CoreService) InstallOnNode(ctx context.Context, nodeID uint, in Install
 			}
 			if !githubRepositoryPattern.MatchString(repository) || strings.Contains(repository, "..") {
 				return proto.CoreStatus{}, errors.New("custom repository must be a GitHub owner/repository")
-			}
-			isBuiltInRepo := strings.EqualFold(repository, singboxDefaultRepository) || strings.EqualFold(repository, singboxOfficialRepository)
-			if !isAllowedCustomSingboxRepository(repository) {
-				return proto.CoreStatus{}, fmt.Errorf("custom repository %q is not in MCUI_ALLOWED_CUSTOM_REPOS allowlist", repository)
-			}
-			if !isBuiltInRepo && strings.TrimSpace(in.CustomSHA256) == "" {
-				return proto.CoreStatus{}, errors.New("customSha256 is required when installing from a third-party repository")
 			}
 			if in.CustomAsset != "" {
 				assetName = strings.TrimSpace(in.CustomAsset)

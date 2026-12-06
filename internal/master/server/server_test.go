@@ -421,8 +421,21 @@ func TestSPARoutingFallbackAndBoundaries(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 			t.Fatalf("GET %s Cache-Control = %q, want no-cache", spaPath, cc)
 		}
-		if !bytes.Equal(rec.Body.Bytes(), indexBytes) {
-			t.Fatalf("GET %s body did not match embedded index.html", spaPath)
+		csp := rec.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "nonce-") {
+			t.Fatalf("GET %s Content-Security-Policy = %q, want CSP with nonce", spaPath, csp)
+		}
+		// Extract nonce and verify the body matches index.html with nonce injected on <script> tags.
+		const nonceMarker = "'nonce-"
+		idx := strings.Index(csp, nonceMarker)
+		if idx < 0 {
+			t.Fatalf("missing nonce in CSP %q", csp)
+		}
+		rest := csp[idx+len(nonceMarker):]
+		nonce, _, _ := strings.Cut(rest, "'")
+		wantHTML := strings.ReplaceAll(string(indexBytes), "<script>", `<script nonce="`+nonce+`">`)
+		if rec.Body.String() != wantHTML {
+			t.Fatalf("GET %s body did not match nonce-injected index.html", spaPath)
 		}
 	}
 }
