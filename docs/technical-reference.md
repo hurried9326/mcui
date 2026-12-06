@@ -298,8 +298,8 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:2053` | HTTP / HTTPS 监听地址；公网部署请配置 TLS 或仅供 HTTPS 反向代理访问 |
-| `-db` | `./data/mcui.db` | SQLite 数据库文件路径 |
-| `-bin-dir` | `./bin` | 存放 `mcui-agent-linux-amd64` / `mcui-agent-linux-arm64`，不回退使用无架构后缀文件 |
+| `-db` | `./data/mcui.db` | SQLite 数据库文件路径；其所在目录同时作为 Master 可写数据目录（存放 ACME 证书及 Agent 更新缓存 `agent-cache/`） |
+| `-bin-dir` | `./bin` | 只读预置二进制目录，存放 `mcui-agent-linux-amd64` / `mcui-agent-linux-arm64`，不回退使用无架构后缀文件 |
 | `-version` | `false` | 打印 Master 构建版本并退出 |
 | `-tls-cert` | 空 | 可选 TLS 证书 PEM 文件路径 |
 | `-tls-key` | 空 | 可选 TLS 私钥 PEM 文件路径 |
@@ -312,7 +312,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 - `-version`：打印 Agent 构建版本并退出（同时用于一键自更新前的冒烟预检）。
 - **远程一键更新流程**：
   1. Master 定期查询 GitHub Release（`hurried9326/mcui`），并在「系统设置」提供 **「Agent 更新是否检测开发版」** 开关（开启后包含 `-alpha` 预发布版，关闭时仅检测稳定版；缓存 15 分钟，支持立即刷新）。
-  2. 管理员在面板点击 **「更新 Agent」** 后，Master 下载目标架构的 `mcui-agent-linux-{amd64|arm64}` 二进制并校验 SHA-256（来自 GitHub Release asset `digest` 或 `SHA256SUMS`），随后通过已建立的 Yamux 反向隧道向 Agent 下发更新指令并流式分发二进制，不要求节点服务器直接访问 GitHub。
+  2. 管理员在面板点击 **「更新 Agent」** 后，Master 下载目标架构的 `mcui-agent-linux-{amd64|arm64}` 二进制并校验 SHA-256（来自 GitHub Release asset `digest` 或 `SHA256SUMS`），优先缓存至数据目录（`-db` 所在目录，容器内为 `/data`）下的 `agent-cache/`（若主缓存目录不可写则自动回退至系统临时目录 `mcui-agent-cache`，不会向只读的 `-bin-dir` 写入缓存），随后通过已建立的 Yamux 反向隧道向 Agent 下发更新指令并流式分发二进制，不要求节点服务器直接访问 GitHub。
   3. Agent 接收二进制写入同目录临时文件，二次校验文件大小与 SHA-256，赋予执行权限并运行 `<tmp> -version` 冒烟预检通过后，通过 `os.Rename` 原子替换自身并优雅退出，由 `systemd`（`Restart=always`）或 `OpenRC`（`supervise-daemon`）自动拉起新版本并恢复 LKG 代理内核。
   4. 不支持远程自更新的旧版 Agent 会在面板中引导使用「操作命令」的 `install-agent.sh update` 手动升级一次。
 

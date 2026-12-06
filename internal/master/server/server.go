@@ -111,7 +111,9 @@ func New(
 	reconcileSvc := service.NewReconcileService(gdb, tunnels)
 	nodeSvc := service.NewNodeService(gdb, tunnels, wsHub)
 	cacheDir := filepath.Join(os.TempDir(), "mcui-agent-cache")
-	if strings.TrimSpace(cfg.BinDir) != "" {
+	if strings.TrimSpace(cfg.DataDir) != "" {
+		cacheDir = filepath.Join(cfg.DataDir, "agent-cache")
+	} else if strings.TrimSpace(cfg.BinDir) != "" {
 		cacheDir = filepath.Join(cfg.BinDir, ".cache")
 	}
 	agentUpdateSvc := service.NewAgentUpdateService(gdb, tunnels, wsHub, cacheDir)

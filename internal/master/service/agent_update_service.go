@@ -666,7 +666,8 @@ func (s *AgentUpdateService) ensureBinaryCached(ctx context.Context, version str
 		}
 	}
 
-	if err := os.MkdirAll(s.cacheDir, 0o755); err != nil {
+	cacheDir, err := s.prepareCacheDir()
+	if err != nil {
 		return cachedBinaryFile{}, fmt.Errorf("create cache dir: %w", err)
 	}
 
@@ -688,7 +689,7 @@ func (s *AgentUpdateService) ensureBinaryCached(ctx context.Context, version str
 		return cachedBinaryFile{}, fmt.Errorf("download agent binary HTTP %d", resp.StatusCode)
 	}
 
-	targetPath := filepath.Join(s.cacheDir, fmt.Sprintf("mcui-agent-%s-linux-%s", version, asset.Arch))
+	targetPath := filepath.Join(cacheDir, fmt.Sprintf("mcui-agent-%s-linux-%s", version, asset.Arch))
 	tmpPath := targetPath + ".tmp"
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
@@ -730,6 +731,35 @@ func (s *AgentUpdateService) ensureBinaryCached(ctx context.Context, version str
 	s.binaryCache[key] = res
 	s.mu.Unlock()
 	return res, nil
+}
+
+func (s *AgentUpdateService) prepareCacheDir() (string, error) {
+	err := ensureWritableDir(s.cacheDir)
+	if err == nil {
+		return s.cacheDir, nil
+	}
+	fallbackDir := filepath.Join(os.TempDir(), "mcui-agent-cache")
+	if s.cacheDir != fallbackDir {
+		if ferr := ensureWritableDir(fallbackDir); ferr == nil {
+			slog.Warn("agent update cache dir not writable, falling back to temp dir", "cacheDir", s.cacheDir, "fallbackDir", fallbackDir, "err", err)
+			return fallbackDir, nil
+		}
+	}
+	return "", err
+}
+
+func ensureWritableDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	probe, err := os.CreateTemp(dir, ".mcui-write-probe-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
 }
 
 func (s *AgentUpdateService) fetchSHA256FromSums(ctx context.Context, httpClient *http.Client, releasesURL, version, assetName string) (string, error) {
