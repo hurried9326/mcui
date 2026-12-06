@@ -353,3 +353,11 @@
 | **H10** | Xray `extractZip` 限制条目总数（1024）、仅解压白名单普通文件（校验 `IsRegular()`）、禁止重复条目、限制单文件（256 MiB）及总大小（512 MiB）并在超限时显式报错 | `internal/agent/core/xray/driver.go` |
 | **H11** | 为 Agent RPC 接口统一包裹 `http.MaxBytesReader`；`combineHopRules` 改为 `O(N log N)` 区间合并并限制最大端口段数量（64） | `internal/agent/api/server.go`, `internal/agent/api/port_hop.go` |
 | **H12** | `scripts/install-master.sh` 锁定 `acme.sh` 至 `3.1.7` 发布源码包并强制核验 SHA-256 校验和后本地安装 | `scripts/install-master.sh` |
+
+### 第一阶段验证结果（基线 `b86fabf`）
+
+- **本地静态检查**：`gofmt`、`go mod verify`、`go vet -mod=readonly ./...`、`git diff --check` 全部通过。
+- **远程 `uk:/root/mcui` 回归验证**：
+  - `shellcheck scripts/install-master.sh`：通过（0 警告 / 0 错误）。
+  - `go vet -mod=readonly ./...`：通过。
+  - `go test -race -mod=readonly -count=1 -timeout 180s ./...`：全部 13 个有测试代码的包（含新增 `pkg/netutil` 及各模块 `audit_phase1_test.go`）全部 **PASS**。
