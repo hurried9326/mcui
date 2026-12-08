@@ -409,3 +409,12 @@
 | **M10** | Xray 与 sing-box 配置渲染器取消静默吞掉 JSON 解析错误：`decodeOptionalSection`、`StreamSettings` 与 `Sniffing` 非空解析失败时直接返回错误并中止渲染，杜绝 TLS/REALITY 静默降级 | `xray/config.go`, `singbox/config.go` |
 | **M11** | Agent 数据目录与核心目录权限收紧至 `0700`，`config.Save` 改用同目录 `CreateTemp` + `Sync` + `Rename` 原子写入，Xray 安装改用随机临时文件/目录，`PerformSelfUpdate` 落盘前执行 `Sync()`，`handleInstallCoreArchive` 前置安装状态冲突检查 | `cmd/agent/main.go`, `agent/config/config.go`, `xray/driver.go`, `agent/api/server.go` |
 | **M12** | 安装脚本通过 `RETURN` trap 与 stdin/`--config` 避免 `master.env` 凭据残留与 `curl`/命令行凭据暴露；`compose.yaml` 固定镜像标签 `v1.3.0` 并收窄默认 `MCUI_TRUSTED_PROXIES`；Master 为 HTTPS 响应添加 HSTS、为独立订阅端点补充 `X-Frame-Options: DENY`，并补齐节点/证书/核心/入站/客户端等写接口 `AuditLog` 记录 | `scripts/install-master.sh`, `compose.yaml`, `server.go`, `certificate_handlers.go`, `ecosystem_handlers.go` |
+
+### 第三阶段验证结果（基线 `5457e52`）
+
+- **本地静态检查**：`gofmt`、`git diff --check` 全部通过。
+- **远程 `uk:/root/mcui` 回归验证**：
+  - `shellcheck scripts/install-master.sh`：通过（0 警告 / 0 错误）。
+  - `go vet -mod=readonly ./...`：通过。
+  - `go test -race -mod=readonly -count=1 -timeout 240s ./...`：全部 13 个有测试代码的包（含各模块新增 `audit_phase3_test.go`）全部 **PASS**。
+  - `cd frontend && pnpm exec tsc --noEmit`：通过（0 类型错误）。
