@@ -441,3 +441,13 @@
 | **Low 3** | `scripts/install-master.sh` 收紧域名（RFC 1123）与 IPv4/IPv6 八位组/分段合法性校验 | `scripts/install-master.sh` |
 | **Low 4** | `Dockerfile` 增加 `/healthz` `HEALTHCHECK` 与 `chown -Rh`；`docker-entrypoint.sh` 改用 `chown -Rh`；`ci.yml` 补充 `install-master.sh` 与 `docker-entrypoint.sh` 的 `shellcheck`；`publish-ghcr.yml` 从 `go.mod` 提取 `GO_VERSION` 并启用 `sbom` 与 `provenance` | `Dockerfile`, `docker-entrypoint.sh`, `.github/workflows/ci.yml`, `.github/workflows/publish-ghcr.yml` |
 | **Low 5** | 数据库快照恢复增加危险操作二次确认弹窗；`SettingsEcosystemPanels` `fetch` 接入 401 拦截且外链补充 `rel="noopener noreferrer"` | `SettingsOpsPanels.tsx`, `SettingsEcosystemPanels.tsx` |
+
+### 第四阶段验证结果（基线 `0e7a50f`）
+
+- **本地静态检查**：`gofmt`、`git diff --check` 全部通过。
+- **远程 `uk:/root/mcui` 回归验证**：
+  - `shellcheck scripts/install-master.sh scripts/validate-release-tag.sh docker-entrypoint.sh`：通过（0 警告 / 0 错误）。
+  - `go vet -mod=readonly ./...`：通过。
+  - `go test -race -mod=readonly -count=1 -timeout 240s ./...`：全部 14 个有测试代码的包（含新增 `pkg/crypto/keys_test.go` 及各模块 `audit_phase4_test.go`）全部 **PASS**。
+  - `cd frontend && pnpm exec tsc --noEmit`：通过（0 类型错误）。
+  - `cd frontend && pnpm run build`：通过（主入口 JS 产物由 `1,899.21 kB` / gzip `590.02 kB` 降至 `915.50 kB` / gzip `298.59 kB`，各页面按路由懒加载拆分为独立 chunk）。
