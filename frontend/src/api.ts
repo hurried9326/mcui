@@ -475,6 +475,7 @@ export interface NotificationSettings {
   telegramEnabled: boolean;
   telegramBotToken?: string;
   telegramChatIds?: string;
+  telegramAllowedUserIds?: string;
   telegramBotOps: boolean;
   webhookEnabled: boolean;
   webhookUrl?: string;

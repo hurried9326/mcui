@@ -559,30 +559,35 @@ EOF
 }
 
 install_agent() {
-  local url=$1 user=$2 pass=$3 login token response node enroll i online
+  local url=$1 user=$2 pass=$3 login token response node enroll i online auth_cfg
   if [[ -e /etc/mcui-agent/agent.json ]]; then
     warn '检测到现有本机 Agent，已保留其配置'
     return
   fi
   info '正在注册并安装本机 Agent...'
   login=$(jq -n --arg username "$user" --arg password "$pass" '{username:$username,password:$password}')
-  token=$(curl --noproxy '*' -fsS -H 'Content-Type: application/json' -d "$login" "$url/api/auth/login" | jq -er '.obj.token') || {
+  token=$(printf '%s' "$login" | curl --noproxy '*' -fsS -H 'Content-Type: application/json' -d @- "$url/api/auth/login" | jq -er '.obj.token') || {
     warn '本机 Agent 登录主控失败，请稍后在面板手动添加节点'
     return
   }
-  response=$(curl --noproxy '*' -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"本机"}' "$url/api/nodes") || {
+  auth_cfg=$(mktemp)
+  chmod 600 "$auth_cfg"
+  trap 'rm -f "$auth_cfg"' RETURN
+  printf 'header = "Authorization: Bearer %s"\n' "$token" > "$auth_cfg"
+  response=$(curl --noproxy '*' -fsS --config "$auth_cfg" -H 'Content-Type: application/json' -d '{"name":"本机"}' "$url/api/nodes") || {
     warn '创建本机节点失败，请稍后在面板手动添加节点'
     return
   }
   node=$(jq -er '.obj.node.id' <<<"$response")
   enroll=$(jq -er '.obj.enrollToken' <<<"$response")
-  if ! curl --noproxy '*' -fsS "$url/install-agent.sh" -o "$CONFIG/install-agent.sh" || ! sh "$CONFIG/install-agent.sh" install --token "$enroll"; then
+  if ! curl --noproxy '*' -fsS "$url/install-agent.sh" -o "$CONFIG/install-agent.sh" || ! MCUI_ENROLL_TOKEN="$enroll" sh "$CONFIG/install-agent.sh" install; then
+    rm -f "$CONFIG/install-agent.sh"
     warn "本机 Agent 安装失败，请在面板检查节点 $node 并使用节点操作命令重试"
     return
   fi
   rm -f "$CONFIG/install-agent.sh"
   for ((i=0; i<30; i++)); do
-    online=$(curl --noproxy '*' -fsS -H "Authorization: Bearer $token" "$url/api/nodes/$node" | jq -r '.obj.online') || online=false
+    online=$(curl --noproxy '*' -fsS --config "$auth_cfg" "$url/api/nodes/$node" | jq -r '.obj.online') || online=false
     if [[ $online == true ]]; then
       ok '本机 Agent 已成功上线'
       return
@@ -750,8 +755,8 @@ install_master() {
 
   step '3/6' '初始化运行用户与程序目录'
   id mcui >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin mcui
-  install -d -m 755 "$BASE/bin" "$CONFIG" "$DATA"
-  chown mcui:mcui "$DATA"
+  install -d -m 755 "$BASE/bin" "$CONFIG"
+  install -d -m 700 -o mcui -g mcui "$DATA"
   install -m 755 "$dir/mcui-master-linux-$arch" "$BASE/mcui-master"
   install -m 755 "$dir/mcui-agent-linux-amd64" "$dir/mcui-agent-linux-arm64" "$BASE/bin/"
   ok '程序文件部署完成'
@@ -772,7 +777,14 @@ install_master() {
   [[ $mode == 4 || $mode == 5 ]] || tls_args="-tls-cert $CONFIG/tls/fullchain.pem -tls-key $CONFIG/tls/privkey.pem"
 
   step '5/6' '启动并验证 MCUI 主控服务'
-  # Credentials are passed only for initial database creation and removed after startup.
+  # Credentials are passed only for initial database creation and stripped on exit or completion.
+  cleanup_master_env() {
+    if [[ -f $CONFIG/master.env ]]; then
+      printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args" > "$CONFIG/master.env"
+      chmod 600 "$CONFIG/master.env"
+    fi
+  }
+  trap 'cleanup_master_env; rm -rf "$dir"' RETURN
   {
     printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args"
     printf 'MCUI_ADMIN_USER=%s\nMCUI_ADMIN_PASS=%s\n' "$user" "$pass"
@@ -780,8 +792,11 @@ install_master() {
   chmod 600 "$CONFIG/master.env"
   write_service
   systemctl enable --now mcui-master >/dev/null 2>&1
-  check_service || fail '主控启动失败，请根据上方日志排查'
-  printf 'MCUI_ADDR=%s\nMCUI_TLS_ARGS="%s"\n' "$addr" "$tls_args" > "$CONFIG/master.env"
+  if ! check_service; then
+    cleanup_master_env
+    fail '主控启动失败，请根据上方日志排查'
+  fi
+  cleanup_master_env
   ok '主控服务已就绪'
 
   step '6/6' '安装管理命令与后续收尾'

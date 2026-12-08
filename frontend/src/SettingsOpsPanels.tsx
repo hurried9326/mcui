@@ -55,6 +55,7 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
   const qc = useQueryClient();
   const [secForm] = Form.useForm<SecuritySettings>();
   const [totpSetup, setTotpSetup] = useState<{ secret: string; uri: string } | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [totpForm] = Form.useForm();
   const [disableForm] = Form.useForm();
 
@@ -102,12 +103,15 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
 
   const enableTotpMutation = useMutation({
     mutationFn: (v: { currentPassword: string; code: string }) =>
-      apiRequest('/api/auth/totp/enable', {
+      apiRequest<{ recoveryCodes?: string[] }>('/api/auth/totp/enable', {
         method: 'POST',
         body: JSON.stringify({ ...v, secret: totpSetup?.secret }),
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       setTotpSetup(null);
+      if (Array.isArray(res?.recoveryCodes) && res.recoveryCodes.length > 0) {
+        setRecoveryCodes(res.recoveryCodes);
+      }
       message.success(tx('2FA 两步验证已开启', '2FA enabled'));
       onUserRefresh();
     },
@@ -121,6 +125,7 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
         body: JSON.stringify(v),
       }),
     onSuccess: () => {
+      setRecoveryCodes(null);
       disableForm.resetFields();
       message.success(tx('2FA 两步验证已关闭', '2FA disabled'));
       onUserRefresh();
@@ -188,25 +193,41 @@ export function SecuritySettingsPanel({ user, onUserRefresh }: { user: User; onU
             )}
           </Space>
         ) : (
-          <Form form={disableForm} layout="vertical" onFinish={(v) => disableTotpMutation.mutate(v)}>
-            <Alert
-              type="success"
-              showIcon
-              style={{ marginBottom: 12 }}
-              title={tx('当前账号已受 TOTP 两步验证保护。如需关闭，请验证密码与动态码。', 'TOTP 2FA is active on your account. Enter password and TOTP code to disable.')}
-            />
-            <div className="mcui-form-grid-2">
-              <Form.Item name="currentPassword" label={tx('当前管理员密码', 'Current Admin Password')} rules={[{ required: true }]}>
-                <Input.Password />
-              </Form.Item>
-              <Form.Item name="code" label={tx('6 位动态验证码', '6-digit TOTP Code')} rules={[{ required: true }]}>
-                <Input maxLength={6} placeholder="123456" />
-              </Form.Item>
-            </div>
-            <Button danger htmlType="submit" loading={disableTotpMutation.isPending}>
-              {tx('关闭 2FA', 'Disable 2FA')}
-            </Button>
-          </Form>
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {recoveryCodes && recoveryCodes.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                closable
+                onClose={() => setRecoveryCodes(null)}
+                title={tx('请立即妥善保存以下一次性恢复码（仅展示一次）', 'Save these one-time recovery codes now (shown once)')}
+                description={
+                  <div className="code-box mono" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>
+                    {recoveryCodes.join('\n')}
+                  </div>
+                }
+              />
+            )}
+            <Form form={disableForm} layout="vertical" onFinish={(v) => disableTotpMutation.mutate(v)}>
+              <Alert
+                type="success"
+                showIcon
+                style={{ marginBottom: 12 }}
+                title={tx('当前账号已受 TOTP 两步验证保护。如需关闭，请验证密码与动态码或恢复码。', 'TOTP 2FA is active on your account. Enter password and TOTP or recovery code to disable.')}
+              />
+              <div className="mcui-form-grid-2">
+                <Form.Item name="currentPassword" label={tx('当前管理员密码', 'Current Admin Password')} rules={[{ required: true }]}>
+                  <Input.Password />
+                </Form.Item>
+                <Form.Item name="code" label={tx('6 位动态码 / 恢复码', '6-digit TOTP / Recovery Code')} rules={[{ required: true }]}>
+                  <Input maxLength={32} placeholder="123456" />
+                </Form.Item>
+              </div>
+              <Button danger htmlType="submit" loading={disableTotpMutation.isPending}>
+                {tx('关闭 2FA', 'Disable 2FA')}
+              </Button>
+            </Form>
+          </Space>
         )}
       </Card>
 
@@ -368,16 +389,22 @@ export function NotificationSettingsPanel() {
         </Space>
         <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 10 }}>
           {tx(
-            '开启交互命令后，仅允许下方 Chat ID 发送 /status、/traffic、/restart、/renew、/sub 指令。',
-            'When Bot Ops is enabled, only the Chat IDs below can run /status, /traffic, /restart, /renew, and /sub.',
+            '告警推送将发送至下方通知 Chat ID；开启交互命令后，群组内必须配置授权用户 ID (Allowed User IDs) 才可执行 /status、/traffic、/restart、/renew、/sub。',
+            'Alerts go to the Notification Chat IDs below. When Bot Ops is enabled, group chats require Allowed User IDs to run /status, /traffic, /restart, /renew, and /sub.',
           )}
         </Typography.Text>
         <div className="mcui-form-grid-2">
           <Form.Item name="telegramBotToken" label="Bot Token">
             <Input.Password placeholder="123456:ABC-DEF..." />
           </Form.Item>
-          <Form.Item name="telegramChatIds" label={tx('管理员 Chat ID (多个用逗号分隔)', 'Admin Chat IDs (comma-separated)')}>
+          <Form.Item name="telegramChatIds" label={tx('通知 Chat ID (多个用逗号分隔)', 'Notification Chat IDs (comma-separated)')}>
             <Input className="mono" placeholder="123456789,-1001234567890" />
+          </Form.Item>
+          <Form.Item
+            name="telegramAllowedUserIds"
+            label={tx('Bot 运维授权用户 ID (多个用逗号分隔)', 'Bot Ops Allowed User IDs (comma-separated)')}
+          >
+            <Input className="mono" placeholder="123456789,987654321" />
           </Form.Item>
         </div>
 

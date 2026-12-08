@@ -26,7 +26,7 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
     } catch (err) {
       if (err instanceof ApiError && (err.obj as { totpRequired?: boolean } | undefined)?.totpRequired) {
         setTotpRequired(true);
-        message.info(tx('请输入两步验证（TOTP）6 位动态码', 'Enter your 6-digit TOTP verification code'));
+        message.info(tx('请输入 6 位动态码或一次性恢复码', 'Enter your 6-digit TOTP code or a one-time recovery code'));
       } else {
         message.error(err instanceof Error ? err.message : tx('登录失败', 'Sign in failed'));
       }
@@ -115,16 +115,16 @@ export default function LoginView({ isDark, onToggleTheme, onSuccess }: LoginVie
                 showIcon
                 style={{ marginBottom: 14 }}
                 title={tx(
-                  '该账号已启用 2FA 两步验证，请输入身份验证器中的 6 位动态码。',
-                  'Two-factor authentication is enabled. Enter the 6-digit code from your authenticator app.',
+                  '该账号已启用 2FA 两步验证，请输入身份验证器中的 6 位动态码或一次性恢复码。',
+                  'Two-factor authentication is enabled. Enter the 6-digit code from your authenticator app or a one-time recovery code.',
                 )}
               />
-              <Form.Item name="totpCode" rules={[{ required: true, message: tx('请输入 6 位动态验证码', 'Enter 6-digit TOTP code') }]}>
+              <Form.Item name="totpCode" rules={[{ required: true, message: tx('请输入动态码或恢复码', 'Enter TOTP or recovery code') }]}>
                 <Input
                   size="large"
                   prefix={<SafetyOutlined />}
-                  placeholder={tx('6 位 TOTP 动态码', '6-digit TOTP code')}
-                  maxLength={6}
+                  placeholder={tx('6 位 TOTP 动态码或恢复码', '6-digit TOTP or recovery code')}
+                  maxLength={32}
                   autoComplete="one-time-code"
                   autoFocus
                 />

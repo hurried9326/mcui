@@ -1,14 +1,14 @@
 services:
   master:
-    image: ghcr.io/hurried9326/mcui:latest
-    pull_policy: always
+    image: ghcr.io/hurried9326/mcui:${MCUI_IMAGE_TAG:-v1.3.0}
+    pull_policy: if_not_present
     restart: unless-stopped
     ports:
       - "127.0.0.1:${MCUI_PORT:-2053}:2053"
     environment:
       MCUI_ADMIN_USER: ${MCUI_ADMIN_USER:-}
       MCUI_ADMIN_PASS: ${MCUI_ADMIN_PASS:-}
-      MCUI_TRUSTED_PROXIES: ${MCUI_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.16.0.0/12}
+      MCUI_TRUSTED_PROXIES: ${MCUI_TRUSTED_PROXIES:-127.0.0.1/32,::1/128}
     volumes:
       - mcui-data:/data
 
