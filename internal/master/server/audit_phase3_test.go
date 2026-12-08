@@ -78,9 +78,13 @@ func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 	}]
 	_ = json.Unmarshal(recNode.Body.Bytes(), &nodeEnv)
 	nodeID := nodeEnv.Obj.Node.ID
-	if err := gdb.Model(&model.NodeCore{}).
-		Where("node_id = ? AND core_type = ?", nodeID, proto.CoreXray).
-		Updates(map[string]any{"installed": true, "state": proto.CoreStopped}).Error; err != nil {
+	if err := gdb.Create(&model.NodeCore{
+		NodeID:           nodeID,
+		CoreType:         proto.CoreXray,
+		Installed:        true,
+		InstalledVersion: "v26.10.31",
+		State:            proto.CoreStopped,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 
