@@ -14,13 +14,15 @@ import (
 
 	"github.com/hurried9326/mcui/internal/master/db"
 	"github.com/hurried9326/mcui/internal/master/hub"
+	"github.com/hurried9326/mcui/internal/master/model"
 	"github.com/hurried9326/mcui/internal/master/server"
 	"github.com/hurried9326/mcui/internal/master/service"
 	"github.com/hurried9326/mcui/internal/master/tunnel"
 	"github.com/hurried9326/mcui/pkg/proto"
+	"gorm.io/gorm"
 )
 
-func setupPhase3TestServer(t *testing.T) (*server.Server, http.Handler, string, string) {
+func setupPhase3TestServer(t *testing.T) (*server.Server, *gorm.DB, http.Handler, string, string) {
 	t.Helper()
 	t.Setenv("MCUI_ADMIN_USER", "admin")
 	t.Setenv("MCUI_ADMIN_PASS", "admin123")
@@ -54,11 +56,11 @@ func setupPhase3TestServer(t *testing.T) (*server.Server, http.Handler, string, 
 		} `json:"obj"`
 	}
 	_ = json.Unmarshal(loginRec.Body.Bytes(), &loginEnv)
-	return srv, h, loginEnv.Obj.Token, dir
+	return srv, gdb, h, loginEnv.Obj.Token, dir
 }
 
 func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
-	_, h, adminTok, _ := setupPhase3TestServer(t)
+	_, gdb, h, adminTok, _ := setupPhase3TestServer(t)
 
 	// Create node, inbound with REALITY private key, and client with UUID/password.
 	reqNode := httptest.NewRequest(http.MethodPost, "/api/nodes", strings.NewReader(`{"name":"n1","publicHost":"1.2.3.4"}`))
@@ -76,6 +78,11 @@ func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 	}]
 	_ = json.Unmarshal(recNode.Body.Bytes(), &nodeEnv)
 	nodeID := nodeEnv.Obj.Node.ID
+	if err := gdb.Model(&model.NodeCore{}).
+		Where("node_id = ? AND core_type = ?", nodeID, proto.CoreXray).
+		Updates(map[string]any{"installed": true, "state": proto.CoreStopped}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	inboundPayload := fmt.Sprintf(`{
 		"nodeId": %d,
@@ -168,6 +175,30 @@ func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 		t.Fatalf("readonly /api/inbounds leaked private keys: %s", ibListRec.Body.String())
 	}
 
+	// Set node xray outbound with secret password and verify readonly redaction on /api/nodes/{id}/xray-config.
+	xrayPayload := `{
+		"outbounds": [{"tag":"proxy","protocol":"trojan","settings":{"servers":[{"address":"1.1.1.1","port":443,"password":"outbound-secret-password"}]}}],
+		"routing": {"domainStrategy":"AsIs","rules":[]}
+	}`
+	reqXrayPut := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/nodes/%d/xray-config", nodeID), strings.NewReader(xrayPayload))
+	reqXrayPut.Header.Set("Content-Type", "application/json")
+	reqXrayPut.Header.Set("Authorization", "Bearer "+adminTok)
+	recXrayPut := httptest.NewRecorder()
+	h.ServeHTTP(recXrayPut, reqXrayPut)
+	if recXrayPut.Code != http.StatusOK {
+		t.Fatalf("PUT xray-config failed: %d %s", recXrayPut.Code, recXrayPut.Body.String())
+	}
+	reqXrayGet := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/nodes/%d/xray-config", nodeID), nil)
+	reqXrayGet.Header.Set("Authorization", "Bearer "+roTok)
+	recXrayGet := httptest.NewRecorder()
+	h.ServeHTTP(recXrayGet, reqXrayGet)
+	if recXrayGet.Code != http.StatusOK {
+		t.Fatalf("GET xray-config failed: %d", recXrayGet.Code)
+	}
+	if strings.Contains(recXrayGet.Body.String(), "outbound-secret-password") {
+		t.Fatalf("readonly /api/nodes/{id}/xray-config leaked outbound password: %s", recXrayGet.Body.String())
+	}
+
 	// Verify audit logs were recorded for node/inbound/client creation.
 	alReq := httptest.NewRequest(http.MethodGet, "/api/audit-logs?limit=20", nil)
 	alReq.Header.Set("Authorization", "Bearer "+roTok)
@@ -184,7 +215,7 @@ func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 }
 
 func TestPhase3EnrollRateLimitInstallScriptSHA256AndHeaders(t *testing.T) {
-	srv, h, _, dir := setupPhase3TestServer(t)
+	srv, _, h, _, dir := setupPhase3TestServer(t)
 
 	// Place dummy agent binary in BinDir and verify /install-agent.sh + .sha256.
 	agentBytes := []byte("dummy-agent-binary-content")
