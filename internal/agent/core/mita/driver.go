@@ -38,6 +38,7 @@ type Driver struct {
 	logs                    *core.RingLog
 	httpClient              *http.Client
 	previous                map[string]proto.TrafficCounter
+	inboundTags             []string
 }
 
 func NewDriver(dataDir string) *Driver {
@@ -52,6 +53,7 @@ func NewDriver(dataDir string) *Driver {
 		d.state = proto.CoreStopped
 		d.version = version(d.bin())
 	}
+	d.loadInboundTagsLocked()
 	return d
 }
 
@@ -61,11 +63,35 @@ func (d *Driver) SetHTTPClientForTest(client *http.Client) {
 	defer d.mu.Unlock()
 	d.httpClient = client
 }
-func (d *Driver) bin() string      { return filepath.Join(d.dir, "mita") }
-func (d *Driver) cfg() string      { return filepath.Join(d.dir, "config.json") }
-func (d *Driver) lkg() string      { return filepath.Join(d.dir, "config.lkg.json") }
-func (d *Driver) lkgBlock() string { return filepath.Join(d.dir, "config.lkg.blocked") }
-func (d *Driver) socket() string   { return filepath.Join(d.dir, "mita.sock") }
+func (d *Driver) bin() string             { return filepath.Join(d.dir, "mita") }
+func (d *Driver) cfg() string             { return filepath.Join(d.dir, "config.json") }
+func (d *Driver) lkg() string             { return filepath.Join(d.dir, "config.lkg.json") }
+func (d *Driver) lkgBlock() string        { return filepath.Join(d.dir, "config.lkg.blocked") }
+func (d *Driver) socket() string          { return filepath.Join(d.dir, "mita.sock") }
+func (d *Driver) inboundTagsPath() string { return filepath.Join(d.dir, "inbound-tags.json") }
+func (d *Driver) metricsSnapshotPath() string {
+	return filepath.Join(d.dir, "metrics-snapshot.json")
+}
+
+func (d *Driver) loadInboundTagsLocked() {
+	raw, err := os.ReadFile(d.inboundTagsPath())
+	if err != nil {
+		return
+	}
+	var tags []string
+	if json.Unmarshal(raw, &tags) == nil {
+		d.inboundTags = tags
+	}
+}
+
+func (d *Driver) saveInboundTagsLocked(tags []string) {
+	d.inboundTags = append([]string(nil), tags...)
+	raw, err := json.Marshal(d.inboundTags)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(d.inboundTagsPath(), raw, 0o600)
+}
 func (d *Driver) env() []string {
 	return append(os.Environ(), "MITA_CONFIG_JSON_FILE="+d.cfg(), "MITA_UDS_PATH="+d.socket())
 }
@@ -378,6 +404,9 @@ func (d *Driver) startLocked() error {
 		if e == nil && strings.Contains(string(out), "RUNNING") {
 			d.state = proto.CoreRunning
 			d.errorMsg = ""
+			// Fresh mita process resets in-memory metrics counters to 0.
+			d.previous = map[string]proto.TrafficCounter{}
+			_ = os.Remove(d.metricsSnapshotPath())
 			return nil
 		}
 	}
@@ -520,6 +549,13 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 	if err = os.WriteFile(d.lkg(), raw, 0600); err != nil {
 		return proto.ApplyStateResponse{}, err
 	}
+	var tags []string
+	for _, inbound := range spec.Inbounds {
+		if t := strings.TrimSpace(inbound.Tag); t != "" {
+			tags = append(tags, t)
+		}
+	}
+	d.saveInboundTagsLocked(tags)
 	if err = os.Remove(d.lkgBlock()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		d.errorMsg = fmt.Sprintf("clear Mita last-known-good block: %v", err)
 		return proto.ApplyStateResponse{}, errors.New(d.errorMsg)
@@ -675,13 +711,21 @@ func mitaVersionAtLeast(current, minimum string) bool {
 
 func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.state != proto.CoreRunning {
+	running := d.state == proto.CoreRunning
+	bin := d.bin()
+	dir := d.dir
+	env := d.env()
+	d.mu.Unlock()
+	if !running {
 		return nil, nil, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+
+	qctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	out, err := d.cli(ctx, "get", "metrics")
+	cmd := exec.CommandContext(qctx, bin, "get", "metrics")
+	cmd.Dir = dir
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, nil, fmt.Errorf("mita metrics: %w: %s", err, out)
 	}
@@ -689,15 +733,21 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 	if err != nil {
 		return nil, nil, err
 	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state != proto.CoreRunning {
+		return nil, nil, nil
+	}
 	previous := d.previous
 	if previous == nil {
-		b, readErr := os.ReadFile(filepath.Join(d.dir, "metrics-snapshot.json"))
+		b, readErr := os.ReadFile(d.metricsSnapshotPath())
 		if readErr == nil {
 			if err = json.Unmarshal(b, &previous); err != nil || previous == nil {
 				return nil, nil, errors.New("invalid persisted mita metrics snapshot")
 			}
 		} else if os.IsNotExist(readErr) {
-			previous = current
+			previous = map[string]proto.TrafficCounter{}
 		} else {
 			return nil, nil, fmt.Errorf("read mita metrics snapshot: %w", readErr)
 		}
@@ -711,7 +761,21 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 		return nil, nil, err
 	}
 	d.previous = current
-	return delta, nil, nil
+
+	var inboundDelta map[string]proto.TrafficCounter
+	if len(d.inboundTags) > 0 && len(delta) > 0 {
+		var totalUp, totalDown int64
+		for _, c := range delta {
+			totalUp += c.Up
+			totalDown += c.Down
+		}
+		if totalUp > 0 || totalDown > 0 {
+			inboundDelta = map[string]proto.TrafficCounter{
+				d.inboundTags[0]: {Up: totalUp, Down: totalDown},
+			}
+		}
+	}
+	return delta, inboundDelta, nil
 }
 
 func writeMetricsSnapshot(dir string, raw []byte) (retErr error) {

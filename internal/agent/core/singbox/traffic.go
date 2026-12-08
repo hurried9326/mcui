@@ -243,28 +243,32 @@ type clashConnection struct {
 	Upload   int64  `json:"upload"`
 	Download int64  `json:"download"`
 	Metadata struct {
-		Type string `json:"type"`
+		Type        string `json:"type"`
+		InboundUser string `json:"inboundUser"`
 	} `json:"metadata"`
 }
 
 type clashConnState struct {
 	tag  string
+	user string
 	up   int64
 	down int64
 }
 
 type clashTrafficTracker struct {
-	mu      sync.Mutex
-	seen    map[string]clashConnState
-	pending map[string]proto.TrafficCounter
-	client  *http.Client
+	mu           sync.Mutex
+	seen         map[string]clashConnState
+	pending      map[string]proto.TrafficCounter
+	pendingUsers map[string]proto.TrafficCounter
+	client       *http.Client
 }
 
 func newClashTrafficTracker() *clashTrafficTracker {
 	return &clashTrafficTracker{
-		seen:    make(map[string]clashConnState),
-		pending: make(map[string]proto.TrafficCounter),
-		client:  &http.Client{Timeout: 3 * time.Second},
+		seen:         make(map[string]clashConnState),
+		pending:      make(map[string]proto.TrafficCounter),
+		pendingUsers: make(map[string]proto.TrafficCounter),
+		client:       &http.Client{Timeout: 3 * time.Second},
 	}
 }
 
@@ -273,6 +277,7 @@ func (t *clashTrafficTracker) reset() {
 	defer t.mu.Unlock()
 	t.seen = make(map[string]clashConnState)
 	t.pending = make(map[string]proto.TrafficCounter)
+	t.pendingUsers = make(map[string]proto.TrafficCounter)
 }
 
 func (t *clashTrafficTracker) runWS(port int, secret string, stopCh <-chan struct{}) {
@@ -305,6 +310,7 @@ func (t *clashTrafficTracker) runWS(port int, secret string, stopCh <-chan struc
 			continue
 		}
 
+		conn.SetReadLimit(8 << 20)
 		done := make(chan struct{})
 		go func() {
 			select {
@@ -385,7 +391,8 @@ func (t *clashTrafficTracker) ingestSnapshot(snap clashConnectionsSnapshot) {
 		}
 		active[c.ID] = struct{}{}
 		tag := extractClashInboundTag(c.Metadata.Type)
-		if tag == "" {
+		user := strings.TrimSpace(c.Metadata.InboundUser)
+		if tag == "" && user == "" {
 			continue
 		}
 		prev, exists := t.seen[c.ID]
@@ -406,12 +413,20 @@ func (t *clashTrafficTracker) ingestSnapshot(snap clashConnectionsSnapshot) {
 			}
 		}
 		if upDelta > 0 || downDelta > 0 {
-			cur := t.pending[tag]
-			cur.Up += upDelta
-			cur.Down += downDelta
-			t.pending[tag] = cur
+			if tag != "" {
+				cur := t.pending[tag]
+				cur.Up += upDelta
+				cur.Down += downDelta
+				t.pending[tag] = cur
+			}
+			if user != "" {
+				ucur := t.pendingUsers[user]
+				ucur.Up += upDelta
+				ucur.Down += downDelta
+				t.pendingUsers[user] = ucur
+			}
 		}
-		t.seen[c.ID] = clashConnState{tag: tag, up: c.Upload, down: c.Download}
+		t.seen[c.ID] = clashConnState{tag: tag, user: user, up: c.Upload, down: c.Download}
 	}
 	for id := range t.seen {
 		if _, ok := active[id]; !ok {
@@ -420,13 +435,17 @@ func (t *clashTrafficTracker) ingestSnapshot(snap clashConnectionsSnapshot) {
 	}
 }
 
-func (t *clashTrafficTracker) drain() map[string]proto.TrafficCounter {
+func (t *clashTrafficTracker) drain() (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.pending) == 0 {
-		return nil
+	var usersOut, inboundsOut map[string]proto.TrafficCounter
+	if len(t.pendingUsers) > 0 {
+		usersOut = t.pendingUsers
+		t.pendingUsers = make(map[string]proto.TrafficCounter)
 	}
-	out := t.pending
-	t.pending = make(map[string]proto.TrafficCounter)
-	return out
+	if len(t.pending) > 0 {
+		inboundsOut = t.pending
+		t.pending = make(map[string]proto.TrafficCounter)
+	}
+	return usersOut, inboundsOut
 }

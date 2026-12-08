@@ -189,14 +189,14 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
-	if mode == "http" && protoName == "http" {
-		return probeViaHTTPProxy(ctx, tag, addr, user, pass, targetURL, timeout)
+	if mode == "http" && (protoName == "http" || protoName == "https") {
+		return probeViaHTTPProxy(ctx, tag, addr, user, pass, useTLS || protoName == "https", sni, allowInsecure, targetURL, timeout)
 	}
 	if mode == "http" && protoName == "socks" {
 		return probeViaSOCKS5(ctx, tag, addr, user, pass, targetURL, timeout)
 	}
 
-	// For UDP-native protocols (wireguard / hysteria / hysteria2 / tuic), test DNS resolution + UDP socket reachability.
+	// For UDP-native protocols (wireguard / hysteria / hysteria2 / tuic), test DNS + safe IP policy + UDP probe.
 	if protoName == "wireguard" || protoName == "hysteria" || protoName == "hysteria2" || protoName == "tuic" {
 		probeCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -205,7 +205,17 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 		if err != nil {
 			return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: false, LatencyMs: int(time.Since(start).Milliseconds()), Error: err.Error()}
 		}
-		_ = udpConn.Close()
+		defer udpConn.Close()
+		_ = udpConn.SetDeadline(time.Now().Add(minDuration(timeout, 300*time.Millisecond)))
+		if _, werr := udpConn.Write([]byte{0}); werr != nil {
+			return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: false, LatencyMs: int(time.Since(start).Milliseconds()), Error: werr.Error()}
+		}
+		var buf [64]byte
+		if _, rerr := udpConn.Read(buf[:]); rerr != nil {
+			if ne, ok := rerr.(net.Error); !ok || !ne.Timeout() {
+				return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: false, LatencyMs: int(time.Since(start).Milliseconds()), Error: rerr.Error()}
+			}
+		}
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "udp", Target: addr, OK: true, LatencyMs: int(time.Since(start).Milliseconds())}
 	}
 
@@ -285,11 +295,15 @@ func probeDirect(ctx context.Context, tag, mode, targetURL string, timeout time.
 	return proto.OutboundProbeResponse{Tag: tag, Mode: "tcp", Target: addr, OK: true, LatencyMs: latency}
 }
 
-func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass, targetURL string, timeout time.Duration) proto.OutboundProbeResponse {
+func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass string, useTLS bool, sni string, allowInsecure bool, targetURL string, timeout time.Duration) proto.OutboundProbeResponse {
 	if _, err := netutil.ValidateExternalURL(targetURL, false); err != nil {
 		return proto.OutboundProbeResponse{Tag: tag, Mode: "http", Target: proxyAddr, Error: err.Error()}
 	}
-	pu := &url.URL{Scheme: "http", Host: proxyAddr}
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	pu := &url.URL{Scheme: scheme, Host: proxyAddr}
 	if user != "" {
 		pu.User = url.UserPassword(user, pass)
 	}
@@ -297,6 +311,13 @@ func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass, targetUR
 		Proxy:               http.ProxyURL(pu),
 		DialContext:         netutil.NewSafeDialer(timeout, netutil.StrictPolicy()).DialContext,
 		TLSHandshakeTimeout: timeout,
+	}
+	if useTLS {
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: allowInsecure}
+		if sni != "" {
+			tlsCfg.ServerName = sni
+		}
+		tr.TLSClientConfig = tlsCfg
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{
@@ -318,13 +339,19 @@ func probeViaHTTPProxy(ctx context.Context, tag, proxyAddr, user, pass, targetUR
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 400
+	errMsg := ""
+	if !ok {
+		errMsg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
 	return proto.OutboundProbeResponse{
 		Tag:        tag,
 		Mode:       "http",
 		Target:     proxyAddr,
-		OK:         resp.StatusCode >= 200 && resp.StatusCode < 400,
+		OK:         ok,
 		LatencyMs:  latency,
 		StatusCode: resp.StatusCode,
+		Error:      errMsg,
 	}
 }
 
@@ -358,13 +385,19 @@ func probeViaSOCKS5(ctx context.Context, tag, proxyAddr, user, pass, targetURL s
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 400
+	errMsg := ""
+	if !ok {
+		errMsg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
 	return proto.OutboundProbeResponse{
 		Tag:        tag,
 		Mode:       "http",
 		Target:     proxyAddr,
-		OK:         resp.StatusCode >= 200 && resp.StatusCode < 400,
+		OK:         ok,
 		LatencyMs:  latency,
 		StatusCode: resp.StatusCode,
+		Error:      errMsg,
 	}
 }
 
@@ -373,6 +406,10 @@ func dialSOCKS5(ctx context.Context, proxyAddr, targetAddr, user, pass string, t
 	if err != nil {
 		return nil, err
 	}
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	defer stopCancel()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	methods := []byte{0x00}
 	if user != "" {
@@ -473,6 +510,38 @@ func dialSOCKS5(ctx context.Context, proxyAddr, targetAddr, user, pass string, t
 	return conn, nil
 }
 
+func extractPeerEndpoint(peers any) (string, int) {
+	list, ok := peers.([]any)
+	if !ok || len(list) == 0 {
+		return "", 0
+	}
+	first, ok := list[0].(map[string]any)
+	if !ok {
+		return "", 0
+	}
+	if ep := firstNonEmptyStr(first, "endpoint"); ep != "" {
+		if h, pStr, err := splitTargetHostPort(ep, "51820"); err == nil {
+			p, _ := strconv.Atoi(pStr)
+			return h, p
+		}
+	}
+	if h := firstNonEmptyStr(first, "address", "server"); h != "" {
+		p := intFromMap(first, "port", "server_port")
+		if p == 0 {
+			p = 51820
+		}
+		return h, p
+	}
+	return "", 0
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, port int, user, pass string, useTLS bool, sni string, allowInsecure bool) {
 	// sing-box flat fields
 	if s := firstNonEmptyStr(ob, "server"); s != "" {
@@ -489,6 +558,11 @@ func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, 
 			}
 			sni = firstNonEmptyStr(tlsObj, "server_name", "serverName")
 		}
+		return
+	}
+	if h, p := extractPeerEndpoint(ob["peers"]); h != "" && p > 0 {
+		host = h
+		port = p
 		return
 	}
 
@@ -535,16 +609,10 @@ func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, 
 			return
 		}
 	}
-	if peers, ok := settings["peers"].([]any); ok && len(peers) > 0 {
-		if first, ok := peers[0].(map[string]any); ok {
-			if ep := firstNonEmptyStr(first, "endpoint"); ep != "" {
-				if h, pStr, err := splitTargetHostPort(ep, "51820"); err == nil {
-					host = h
-					port, _ = strconv.Atoi(pStr)
-					return
-				}
-			}
-		}
+	if h, p := extractPeerEndpoint(settings["peers"]); h != "" && p > 0 {
+		host = h
+		port = p
+		return
 	}
 	if addr := firstNonEmptyStr(settings, "address"); addr != "" {
 		host = addr

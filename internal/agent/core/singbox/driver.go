@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -758,6 +759,21 @@ func safeCredentialRollbackForSpec(old []byte, spec proto.DesiredCoreSpec, certD
 	return safeCredentialRollback(old, raw)
 }
 
+func jsonValueEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	aj, aerr := json.Marshal(a)
+	bj, berr := json.Marshal(b)
+	return aerr == nil && berr == nil && bytes.Equal(aj, bj)
+}
+
 func safeCredentialRollback(old, desired []byte) bool {
 	var a, b FullConfig
 	if json.Unmarshal(old, &a) != nil || json.Unmarshal(desired, &b) != nil {
@@ -766,14 +782,26 @@ func safeCredentialRollback(old, desired []byte) bool {
 	for _, previous := range a.Inbounds {
 		matched := false
 		for _, next := range b.Inbounds {
-			if previous["tag"] != next["tag"] ||
-				previous["type"] != next["type"] ||
-				previous["listen"] != next["listen"] ||
-				previous["listen_port"] != next["listen_port"] ||
-				previous["method"] != next["method"] ||
-				previous["detour"] != next["detour"] ||
-				previous["password"] != next["password"] {
+			if !jsonValueEqual(previous["tag"], next["tag"]) ||
+				!jsonValueEqual(previous["type"], next["type"]) ||
+				!jsonValueEqual(previous["listen"], next["listen"]) ||
+				!jsonValueEqual(previous["listen_port"], next["listen_port"]) ||
+				!jsonValueEqual(previous["method"], next["method"]) ||
+				!jsonValueEqual(previous["detour"], next["detour"]) ||
+				!jsonValueEqual(previous["password"], next["password"]) {
 				continue
+			}
+			// Guard against rolling back REALITY keypair or short_id revocations.
+			oldTLS, _ := previous["tls"].(map[string]any)
+			newTLS, _ := next["tls"].(map[string]any)
+			oldReality, _ := oldTLS["reality"].(map[string]any)
+			newReality, _ := newTLS["reality"].(map[string]any)
+			if oldReality != nil {
+				if newReality == nil ||
+					!jsonValueEqual(oldReality["private_key"], newReality["private_key"]) ||
+					!jsonValueEqual(oldReality["short_id"], newReality["short_id"]) {
+					return false
+				}
 			}
 			oldUsers, _ := previous["users"].([]any)
 			newUsers, _ := next["users"].([]any)
@@ -1088,9 +1116,22 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		_ = d.clash.pollOnce(qctx, apiPort, clashSecret)
 		cancel()
-		return nil, d.clash.drain(), nil
+		users, inbounds := d.clash.drain()
+		return users, inbounds, nil
 	}
 	return nil, nil, nil
+}
+
+// UsesCertificate reports whether the active sing-box config references certID.
+func (d *Driver) UsesCertificate(certID string) bool {
+	if strings.TrimSpace(certID) == "" {
+		return false
+	}
+	raw, err := os.ReadFile(d.configPath())
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(raw), certID)
 }
 
 func pickFreeLocalPort() (int, error) {

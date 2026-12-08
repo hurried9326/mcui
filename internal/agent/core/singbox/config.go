@@ -62,6 +62,9 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 			}
 			seenInboundTags[tag] = struct{}{}
 		}
+		if _, err := decodeOptionalSection("sniffing", ib.Sniffing); err != nil {
+			return nil, "", err
+		}
 		if skipInbound(ib) {
 			continue
 		}
@@ -70,6 +73,12 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 			return nil, "", fmt.Errorf("inbound %q: %w", ib.Tag, err)
 		}
 		for _, entry := range entries {
+			typ, _ := entry["type"].(string)
+			if typ == "shadowtls" && len(entries) > 1 {
+				// Avoid registering both shadowtls wrapper and inner shadowsocks-ss tags in v2ray_api stats.
+				inbounds = append(inbounds, entry)
+				continue
+			}
 			if tag, _ := entry["tag"].(string); tag != "" {
 				inboundTags = append(inboundTags, tag)
 			}
@@ -443,7 +452,11 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			"listen_port": ib.Port,
 			"users":       users,
 		}
-		if tr := renderTransport(network, stream); tr != nil {
+		tr, err := renderTransport(network, stream)
+		if err != nil {
+			return nil, err
+		}
+		if tr != nil {
 			out["transport"] = tr
 		}
 		if security == "tls" || security == "reality" {
@@ -470,7 +483,11 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			"listen_port": ib.Port,
 			"users":       users,
 		}
-		if tr := renderTransport(network, stream); tr != nil {
+		tr, err := renderTransport(network, stream)
+		if err != nil {
+			return nil, err
+		}
+		if tr != nil {
 			out["transport"] = tr
 		}
 		if security == "tls" || security == "reality" {
@@ -498,7 +515,11 @@ func renderInbound(ib proto.InboundSpec, certDir, managedCertDir string) ([]map[
 			"listen_port": ib.Port,
 			"users":       users,
 		}
-		if tr := renderTransport(network, stream); tr != nil {
+		tr, err := renderTransport(network, stream)
+		if err != nil {
+			return nil, err
+		}
+		if tr != nil {
 			out["transport"] = tr
 		}
 		if security == "tls" {
@@ -624,8 +645,10 @@ func resolveManagedCertificate(stream map[string]any, certDir string) error {
 	return nil
 }
 
-func renderTransport(network string, stream map[string]any) map[string]any {
+func renderTransport(network string, stream map[string]any) (map[string]any, error) {
 	switch network {
+	case "", "tcp", "raw":
+		return nil, nil
 	case "ws":
 		wsMap, _ := stream["wsSettings"].(map[string]any)
 		tr := map[string]any{
@@ -644,13 +667,13 @@ func renderTransport(network string, stream map[string]any) map[string]any {
 		if len(headers) > 0 {
 			tr["headers"] = headers
 		}
-		return tr
+		return tr, nil
 	case "grpc":
 		gMap, _ := stream["grpcSettings"].(map[string]any)
 		return map[string]any{
 			"type":         "grpc",
 			"service_name": strField(gMap, "serviceName", "grpc"),
-		}
+		}, nil
 	case "httpupgrade":
 		huMap, _ := stream["httpupgradeSettings"].(map[string]any)
 		tr := map[string]any{
@@ -660,9 +683,21 @@ func renderTransport(network string, stream map[string]any) map[string]any {
 		if h := strField(huMap, "host", ""); h != "" {
 			tr["host"] = h
 		}
-		return tr
+		return tr, nil
+	case "http":
+		hMap, _ := stream["httpSettings"].(map[string]any)
+		tr := map[string]any{
+			"type": "http",
+			"path": strField(hMap, "path", "/"),
+		}
+		if hosts := extractStringSlice(hMap["host"]); len(hosts) > 0 {
+			tr["host"] = hosts
+		} else if h := strField(hMap, "host", ""); h != "" {
+			tr["host"] = []string{h}
+		}
+		return tr, nil
 	default:
-		return nil
+		return nil, fmt.Errorf("sing-box does not support %q transport", network)
 	}
 }
 
@@ -680,7 +715,7 @@ func renderTLS(tag, security string, stream map[string]any, certDir, managedCert
 				}
 			}
 		}
-		dest := strField(rMap, "dest", "")
+		dest := strField(rMap, "dest", strField(rMap, "target", ""))
 		handshakeHost, handshakePort := splitHostPortDefault(dest, sni, 443)
 		if handshakeHost == "" {
 			handshakeHost = "www.microsoft.com"
@@ -815,9 +850,21 @@ func ensureSelfSignedCert(certDir, tag, sni string) (string, string, error) {
 	certPath := filepath.Join(certDir, safeTag+".crt")
 	keyPath := filepath.Join(certDir, safeTag+".key")
 
-	if st1, err1 := os.Stat(certPath); err1 == nil && st1.Size() > 0 {
+	cn := strings.TrimSpace(sni)
+	if cn == "" {
+		cn = "localhost"
+	}
+	cnBare := strings.Trim(cn, "[]")
+
+	if certPEM, err1 := os.ReadFile(certPath); err1 == nil && len(certPEM) > 0 {
 		if st2, err2 := os.Stat(keyPath); err2 == nil && st2.Size() > 0 {
-			return certPath, keyPath, nil
+			if block, _ := pem.Decode(certPEM); block != nil {
+				if existing, perr := x509.ParseCertificate(block.Bytes); perr == nil {
+					if time.Now().Add(30*24*time.Hour).Before(existing.NotAfter) && existing.VerifyHostname(cnBare) == nil {
+						return certPath, keyPath, nil
+					}
+				}
+			}
 		}
 	}
 
@@ -829,19 +876,19 @@ func ensureSelfSignedCert(certDir, tag, sni string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	cn := strings.TrimSpace(sni)
-	if cn == "" {
-		cn = "localhost"
-	}
 	now := time.Now()
 	tmpl := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: cn},
+		Subject:      pkix.Name{CommonName: cnBare},
 		NotBefore:    now.Add(-time.Hour),
 		NotAfter:     now.Add(10 * 365 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{cn},
+	}
+	if ip := net.ParseIP(cnBare); ip != nil {
+		tmpl.IPAddresses = []net.IP{ip}
+	} else {
+		tmpl.DNSNames = []string{cnBare}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {

@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/cores/logs", s.handleCoreLogs)
 	mux.HandleFunc("POST /v1/agent/update", s.handleSelfUpdate)
 	mux.HandleFunc("PUT /v1/certificates/{id}", s.handleDeployCertificate)
+	mux.HandleFunc("DELETE /v1/certificates/{id}", s.handleDeleteCertificate)
 	mux.HandleFunc("PUT /v1/acme/http01", s.handleSetACMEHTTP01)
 	mux.HandleFunc("DELETE /v1/acme/http01/{token}", s.handleDeleteACMEHTTP01)
 	mux.HandleFunc("POST /v1/probe/reality", s.handleProbeReality)
@@ -451,6 +452,11 @@ func (s *Server) PerformSelfUpdate(ctx context.Context, req proto.AgentUpdateReq
 	out, err := exec.CommandContext(smokeCtx, tmpPath, "-version").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("new binary smoke check failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	gotVer := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	wantVer := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
+	if gotVer == "" || (wantVer != "" && gotVer != wantVer) {
+		return fmt.Errorf("new binary version mismatch: got %q want %q", strings.TrimSpace(string(out)), req.Version)
 	}
 
 	if err := os.Rename(tmpPath, execPath); err != nil {

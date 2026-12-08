@@ -44,6 +44,28 @@ type Client struct {
 	trafficMu       sync.Mutex
 	pendingUsers    map[string]proto.TrafficCounter
 	pendingInbounds map[string]proto.TrafficCounter
+	canSelfUpdate   bool
+}
+
+func detectCanSelfUpdate() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	execPath, err := os.Executable()
+	if err != nil || execPath == "" {
+		return false
+	}
+	if resolved, rerr := filepath.EvalSymlinks(execPath); rerr == nil {
+		execPath = resolved
+	}
+	probe, err := os.CreateTemp(filepath.Dir(execPath), ".mcui-self-update-probe-*")
+	if err != nil {
+		return false
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 func NewClient(cfgPath string, cfg *config.Config, cores *core.Manager) *Client {
@@ -61,6 +83,7 @@ func NewClient(cfgPath string, cfg *config.Config, cores *core.Manager) *Client 
 		restartCh:       make(chan struct{}, 1),
 		pendingUsers:    make(map[string]proto.TrafficCounter),
 		pendingInbounds: make(map[string]proto.TrafficCounter),
+		canSelfUpdate:   detectCanSelfUpdate(),
 	}
 }
 
@@ -303,7 +326,7 @@ func (c *Client) sendReport(ctx context.Context, masterClient *http.Client) {
 
 	report := proto.AgentReport{
 		AgentVersion:   AgentVersion,
-		CanSelfUpdate:  true,
+		CanSelfUpdate:  c.canSelfUpdate,
 		System:         c.collector.Collect(ctx),
 		Cores:          c.cores.AllStatuses(),
 		UserTraffic:    usersSnapshot,

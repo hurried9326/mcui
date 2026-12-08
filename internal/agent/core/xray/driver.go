@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -45,7 +47,19 @@ type Driver struct {
 	stopCh      chan struct{}
 	done        chan struct{}
 	logs        *core.RingLog
+	h2cClient   *http.Client
 	httpClient  *http.Client
+}
+
+func newXrayH2CClient() *http.Client {
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	return &http.Client{
+		Timeout: 4 * time.Second,
+		Transport: &http.Transport{
+			Protocols: p,
+		},
+	}
 }
 
 func NewDriver(dataDir string) *Driver {
@@ -53,6 +67,7 @@ func NewDriver(dataDir string) *Driver {
 		baseDir:    filepath.Join(dataDir, "cores", "xray"),
 		state:      proto.CoreUninstalled,
 		logs:       core.NewRingLog(500),
+		h2cClient:  newXrayH2CClient(),
 		httpClient: netutil.NewSafeHTTPClient(5*time.Minute, netutil.StrictPolicy(), true),
 	}
 	d.refreshInstalledVersion()
@@ -140,6 +155,7 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 	}
 	wasRunning := d.state == proto.CoreRunning
 	prevState := d.state
+	oldVersion := d.version
 	d.state = proto.CoreInstalling
 	d.errorMsg = ""
 	d.progressPct = 5
@@ -203,6 +219,25 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	backup := filepath.Join(d.baseDir, binName+".previous")
+	_ = os.Remove(backup)
+	hasBackup := false
+	if _, statErr := os.Stat(d.binaryPath()); statErr == nil {
+		if linkErr := os.Link(d.binaryPath(), backup); linkErr != nil {
+			d.state = prevState
+			d.errorMsg = fmt.Sprintf("backup existing xray: %v", linkErr)
+			d.progressPct = 0
+			return errors.New(d.errorMsg)
+		}
+		hasBackup = true
+		defer os.Remove(backup)
+	} else if !os.IsNotExist(statErr) {
+		d.state = prevState
+		d.errorMsg = statErr.Error()
+		d.progressPct = 0
+		return statErr
+	}
+
 	if wasRunning {
 		d.stopLocked()
 	}
@@ -213,6 +248,12 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 			dst := filepath.Join(d.baseDir, asset)
 			_ = os.Remove(dst)
 			if err := os.Rename(src, dst); err != nil {
+				if asset == binName && hasBackup {
+					_ = os.Rename(backup, d.binaryPath())
+					if wasRunning {
+						_ = d.startLocked()
+					}
+				}
 				return fmt.Errorf("install %s: %w", asset, err)
 			}
 		}
@@ -226,9 +267,19 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 	if wasRunning {
 		if _, err := os.Stat(d.configPath()); err == nil {
 			if err := d.startLocked(); err != nil {
+				upgradeErr := err
+				if hasBackup {
+					if restoreErr := os.Rename(backup, d.binaryPath()); restoreErr != nil {
+						return errors.Join(upgradeErr, fmt.Errorf("restore previous binary: %w", restoreErr))
+					}
+					d.version = oldVersion
+					if restoreErr := d.startLocked(); restoreErr != nil {
+						return errors.Join(upgradeErr, fmt.Errorf("restart previous binary: %w", restoreErr))
+					}
+				}
 				d.state = proto.CoreError
-				d.errorMsg = err.Error()
-				return err
+				d.errorMsg = upgradeErr.Error()
+				return upgradeErr
 			}
 		}
 	}
@@ -455,7 +506,13 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		return proto.ApplyStateResponse{}, errors.New("xray core is not installed on this node")
 	}
 
-	if len(spec.Inbounds) == 0 {
+	activeCount := 0
+	for _, ib := range spec.Inbounds {
+		if !skipEmptySS2022Inbound(ib) {
+			activeCount++
+		}
+	}
+	if activeCount == 0 {
 		d.stopLocked()
 		d.state = proto.CoreStopped
 		if err := os.WriteFile(d.lkgBlockPath(), []byte("empty"), 0o600); err != nil {
@@ -704,6 +761,21 @@ func (d *Driver) restoreConfigLocked(raw []byte) error {
 // Keeping the old process is safe only if every old inbound and credential
 // remains allowed by the candidate. In particular, removed SS2022 single-user
 // inbounds and changed server passwords must also be withdrawn.
+func jsonValueEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	aj, aerr := json.Marshal(a)
+	bj, berr := json.Marshal(b)
+	return aerr == nil && berr == nil && bytes.Equal(aj, bj)
+}
+
 func safeCredentialRollback(old, desired []byte) bool {
 	var a, b FullConfig
 	if json.Unmarshal(old, &a) != nil || json.Unmarshal(desired, &b) != nil {
@@ -715,13 +787,31 @@ func safeCredentialRollback(old, desired []byte) bool {
 		}
 		matched := false
 		for _, next := range b.Inbounds {
-			if previous["tag"] != next["tag"] || previous["protocol"] != next["protocol"] || previous["port"] != next["port"] || previous["listen"] != next["listen"] {
+			if !jsonValueEqual(previous["tag"], next["tag"]) ||
+				!jsonValueEqual(previous["protocol"], next["protocol"]) ||
+				!jsonValueEqual(previous["port"], next["port"]) ||
+				!jsonValueEqual(previous["listen"], next["listen"]) {
 				continue
 			}
 			oldSettings, okA := previous["settings"].(map[string]any)
 			newSettings, okB := next["settings"].(map[string]any)
-			if !okA || !okB || oldSettings["password"] != newSettings["password"] {
+			if !okA || !okB ||
+				!jsonValueEqual(oldSettings["password"], newSettings["password"]) ||
+				!jsonValueEqual(oldSettings["method"], newSettings["method"]) {
 				return false
+			}
+			// Guard against rolling back REALITY keypair or shortIds revocations.
+			oldStream, _ := previous["streamSettings"].(map[string]any)
+			newStream, _ := next["streamSettings"].(map[string]any)
+			oldReality, _ := oldStream["realitySettings"].(map[string]any)
+			newReality, _ := newStream["realitySettings"].(map[string]any)
+			if oldReality != nil {
+				if newReality == nil ||
+					!jsonValueEqual(oldReality["privateKey"], newReality["privateKey"]) ||
+					!jsonValueEqual(oldReality["shortIds"], newReality["shortIds"]) ||
+					!jsonValueEqual(oldReality["shortId"], newReality["shortId"]) {
+					return false
+				}
 			}
 			oldClients, _ := oldSettings["clients"].([]any)
 			newClients, _ := newSettings["clients"].([]any)
@@ -880,11 +970,24 @@ func (d *Driver) stopLocked() {
 	}
 }
 
+// UsesCertificate reports whether the active xray config references certID.
+func (d *Driver) UsesCertificate(certID string) bool {
+	if strings.TrimSpace(certID) == "" {
+		return false
+	}
+	raw, err := os.ReadFile(d.configPath())
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(raw), certID)
+}
+
 func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {
 	d.mu.Lock()
 	running := d.state == proto.CoreRunning
 	apiPort := d.apiPort
 	bin := d.binaryPath()
+	h2c := d.h2cClient
 	d.mu.Unlock()
 
 	if !running || apiPort <= 0 {
@@ -893,6 +996,11 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 
 	qctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	if h2c != nil {
+		if users, inbounds, err := queryXrayAPIStatsGRPC(qctx, h2c, apiPort); err == nil {
+			return users, inbounds, nil
+		}
+	}
 	serverAddr := fmt.Sprintf("127.0.0.1:%d", apiPort)
 	out, err := exec.CommandContext(qctx, bin, "api", "statsquery", "--server="+serverAddr, "-reset").Output()
 	if err != nil {
@@ -900,6 +1008,167 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 	}
 
 	return parseStatsQueryOutput(out)
+}
+
+func queryXrayAPIStatsGRPC(ctx context.Context, client *http.Client, port int) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {
+	// QueryStatsRequest{reset: true} -> field 2, varint 1 -> 0x10 0x01
+	reqFrame := []byte{0, 0, 0, 0, 2, 0x10, 0x01}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/xray.app.stats.command.StatsService/QueryStats", port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqFrame))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("TE", "trailers")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("xray gRPC HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	if status := resp.Trailer.Get("Grpc-Status"); status != "" && status != "0" {
+		return nil, nil, fmt.Errorf("xray grpc status %s: %s", status, resp.Trailer.Get("Grpc-Message"))
+	}
+	if status := resp.Header.Get("Grpc-Status"); status != "" && status != "0" {
+		return nil, nil, fmt.Errorf("xray grpc status %s: %s", status, resp.Header.Get("Grpc-Message"))
+	}
+	if len(body) == 0 {
+		return map[string]proto.TrafficCounter{}, map[string]proto.TrafficCounter{}, nil
+	}
+	if len(body) < 5 || body[0] != 0 {
+		return nil, nil, errors.New("invalid xray gRPC response frame")
+	}
+	n := binary.BigEndian.Uint32(body[1:5])
+	if int(n) > len(body)-5 {
+		return nil, nil, errors.New("truncated xray gRPC payload")
+	}
+	return parseXrayQueryStatsProtobuf(body[5 : 5+n])
+}
+
+func parseXrayQueryStatsProtobuf(payload []byte) (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter, error) {
+	users := make(map[string]proto.TrafficCounter)
+	inbounds := make(map[string]proto.TrafficCounter)
+	i := 0
+	for i < len(payload) {
+		v, n := binary.Uvarint(payload[i:])
+		if n <= 0 {
+			return nil, nil, errors.New("invalid protobuf tag")
+		}
+		i += n
+		tag, wire := int(v>>3), int(v&0x7)
+		if tag == 1 && wire == 2 {
+			l, m := binary.Uvarint(payload[i:])
+			if m <= 0 || l > uint64(len(payload)-i-m) {
+				return nil, nil, errors.New("invalid Stat bytes")
+			}
+			msg := payload[i+m : i+m+int(l)]
+			i += m + int(l)
+			name, val, err := parseXrayStatProtobuf(msg)
+			if err != nil {
+				return nil, nil, err
+			}
+			if val <= 0 || name == "" {
+				continue
+			}
+			if match := userStatRe.FindStringSubmatch(name); len(match) == 3 {
+				c := users[match[1]]
+				if match[2] == "uplink" {
+					c.Up += val
+				} else {
+					c.Down += val
+				}
+				users[match[1]] = c
+			} else if match := inboundStatRe.FindStringSubmatch(name); len(match) == 3 && match[1] != "mcui-api" {
+				c := inbounds[match[1]]
+				if match[2] == "uplink" {
+					c.Up += val
+				} else {
+					c.Down += val
+				}
+				inbounds[match[1]] = c
+			}
+		} else {
+			skip, err := skipXrayProtobufField(payload[i:], wire)
+			if err != nil {
+				return nil, nil, err
+			}
+			i += skip
+		}
+	}
+	return users, inbounds, nil
+}
+
+func parseXrayStatProtobuf(msg []byte) (string, int64, error) {
+	var name string
+	var val int64
+	i := 0
+	for i < len(msg) {
+		v, n := binary.Uvarint(msg[i:])
+		if n <= 0 {
+			return "", 0, errors.New("invalid Stat tag")
+		}
+		i += n
+		tag, wire := int(v>>3), int(v&0x7)
+		switch {
+		case tag == 1 && wire == 2:
+			l, m := binary.Uvarint(msg[i:])
+			if m <= 0 || l > uint64(len(msg)-i-m) {
+				return "", 0, errors.New("invalid Stat.name")
+			}
+			name = string(msg[i+m : i+m+int(l)])
+			i += m + int(l)
+		case tag == 2 && wire == 0:
+			uv, m := binary.Uvarint(msg[i:])
+			if m <= 0 {
+				return "", 0, errors.New("invalid Stat.value")
+			}
+			val = int64(uv)
+			i += m
+		default:
+			skip, err := skipXrayProtobufField(msg[i:], wire)
+			if err != nil {
+				return "", 0, err
+			}
+			i += skip
+		}
+	}
+	return name, val, nil
+}
+
+func skipXrayProtobufField(b []byte, wire int) (int, error) {
+	switch wire {
+	case 0:
+		_, n := binary.Uvarint(b)
+		if n <= 0 {
+			return 0, errors.New("invalid varint")
+		}
+		return n, nil
+	case 1:
+		if len(b) < 8 {
+			return 0, errors.New("truncated 64-bit field")
+		}
+		return 8, nil
+	case 2:
+		l, n := binary.Uvarint(b)
+		if n <= 0 || l > uint64(len(b)-n) {
+			return 0, errors.New("invalid length-delimited field")
+		}
+		return n + int(l), nil
+	case 5:
+		if len(b) < 4 {
+			return 0, errors.New("truncated 32-bit field")
+		}
+		return 4, nil
+	default:
+		return 0, fmt.Errorf("unsupported protobuf wire type %d", wire)
+	}
 }
 
 type xrayStatsResponse struct {
