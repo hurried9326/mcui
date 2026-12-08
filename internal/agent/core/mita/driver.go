@@ -67,7 +67,7 @@ func (d *Driver) lkg() string      { return filepath.Join(d.dir, "config.lkg.jso
 func (d *Driver) lkgBlock() string { return filepath.Join(d.dir, "config.lkg.blocked") }
 func (d *Driver) socket() string   { return filepath.Join(d.dir, "mita.sock") }
 func (d *Driver) env() []string {
-	return append(os.Environ(), "MITA_CONFIG_JSON_FILE="+d.cfg(), "MITA_UDS_PATH="+d.socket(), "MITA_INSECURE_UDS=1")
+	return append(os.Environ(), "MITA_CONFIG_JSON_FILE="+d.cfg(), "MITA_UDS_PATH="+d.socket())
 }
 func (d *Driver) Type() proto.CoreType { return proto.CoreMita }
 func (d *Driver) Status() proto.CoreStatus {
@@ -301,6 +301,9 @@ func (d *Driver) Start(context.Context) error {
 	if d.state == proto.CoreRunning {
 		return nil
 	}
+	if _, err := os.Stat(d.lkgBlock()); err == nil {
+		return errors.New("mita configuration revoked; re-apply desired state")
+	}
 	return d.startLocked()
 }
 func (d *Driver) Stop(context.Context) error {
@@ -331,6 +334,7 @@ func (d *Driver) startLocked() error {
 	if _, err := os.Stat(d.cfg()); err != nil {
 		return errors.New("no mita configuration has been applied")
 	}
+	_ = os.Chmod(d.dir, 0o700)
 	cmd := exec.Command(d.bin(), "run")
 	cmd.Dir = d.dir
 	cmd.Env = d.env()
@@ -464,6 +468,8 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 		proposed, _ := json.Marshal(desired)
 		if old, readErr := os.ReadFile(d.lkg()); readErr == nil && !safeRollback(old, proposed) {
 			d.stopLocked()
+			_ = os.MkdirAll(d.dir, 0o700)
+			_ = os.WriteFile(d.lkgBlock(), []byte("revoked"), 0o600)
 			_ = os.Remove(d.lkg())
 			_ = os.Remove(d.cfg())
 			d.hash = ""
@@ -502,7 +508,11 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 			_ = os.WriteFile(d.cfg(), old, 0600)
 			_ = d.startLocked()
 		} else {
+			_ = os.WriteFile(d.lkgBlock(), []byte("revoked"), 0600)
 			_ = os.Remove(d.lkg())
+			_ = os.Remove(d.cfg())
+			d.hash = ""
+			d.state = proto.CoreError
 		}
 		d.errorMsg = err.Error()
 		return proto.ApplyStateResponse{}, err
@@ -538,7 +548,8 @@ func safeRollback(old, desired []byte) bool {
 		allowed[u.Name] = u.Password
 	}
 	for _, u := range a.Users {
-		if allowed[u.Name] != u.Password {
+		pw, ok := allowed[u.Name]
+		if !ok || pw != u.Password {
 			return false
 		}
 	}

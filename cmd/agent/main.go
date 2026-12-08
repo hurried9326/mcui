@@ -4,10 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/hurried9326/mcui/internal/agent/api"
@@ -21,13 +23,15 @@ import (
 
 func main() {
 	var (
-		cfgPath     = flag.String("config", "/etc/mcui-agent/agent.json", "Path to agent JSON configuration")
-		masterURL   = flag.String("master", "", "Master base URL (overrides config)")
-		enrollToken = flag.String("enroll-token", "", "One-time enrollment token")
-		nodeToken   = flag.String("token", "", "Persistent node token")
-		dataDir     = flag.String("data-dir", "", "Agent data directory")
-		insecureTLS = flag.Bool("insecure", false, "Skip TLS verification when connecting to Master")
-		version     = flag.Bool("version", false, "Print version and exit")
+		cfgPath         = flag.String("config", "/etc/mcui-agent/agent.json", "Path to agent JSON configuration")
+		masterURL       = flag.String("master", "", "Master base URL (overrides config)")
+		enrollToken     = flag.String("enroll-token", "", "One-time enrollment token (prefer config file, MCUI_ENROLL_TOKEN, or -enroll-token-file)")
+		enrollTokenFile = flag.String("enroll-token-file", "", "Path to 0600 file containing enrollment token (or '-' for stdin)")
+		nodeToken       = flag.String("token", "", "Persistent node token (prefer config file, MCUI_NODE_TOKEN, or -token-file)")
+		nodeTokenFile   = flag.String("token-file", "", "Path to 0600 file containing node token (or '-' for stdin)")
+		dataDir         = flag.String("data-dir", "", "Agent data directory")
+		insecureTLS     = flag.Bool("insecure", false, "Skip TLS verification when connecting to Master")
+		version         = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
 	if *version {
@@ -47,10 +51,34 @@ func main() {
 	if *masterURL != "" {
 		cfg.MasterURL = *masterURL
 	}
+	if v := strings.TrimSpace(os.Getenv("MCUI_ENROLL_TOKEN")); v != "" {
+		cfg.EnrollToken = v
+	}
+	if *enrollTokenFile != "" {
+		tok, rerr := readTokenFromSource(*enrollTokenFile)
+		if rerr != nil {
+			slog.Error("failed to read enroll-token-file", "err", rerr)
+			os.Exit(1)
+		}
+		cfg.EnrollToken = tok
+	}
 	if *enrollToken != "" {
+		slog.Warn("passing -enroll-token on the command line exposes the token in process listings; prefer agent.json, MCUI_ENROLL_TOKEN, or -enroll-token-file")
 		cfg.EnrollToken = *enrollToken
 	}
+	if v := strings.TrimSpace(os.Getenv("MCUI_NODE_TOKEN")); v != "" {
+		cfg.NodeToken = v
+	}
+	if *nodeTokenFile != "" {
+		tok, rerr := readTokenFromSource(*nodeTokenFile)
+		if rerr != nil {
+			slog.Error("failed to read token-file", "err", rerr)
+			os.Exit(1)
+		}
+		cfg.NodeToken = tok
+	}
 	if *nodeToken != "" {
+		slog.Warn("passing -token on the command line exposes the token in process listings; prefer agent.json, MCUI_NODE_TOKEN, or -token-file")
 		cfg.NodeToken = *nodeToken
 	}
 	if *dataDir != "" {
@@ -64,10 +92,11 @@ func main() {
 		slog.Error("master URL is required (--master or config.masterUrl)")
 		os.Exit(1)
 	}
-	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		slog.Error("failed to create data directory", "dir", cfg.DataDir, "err", err)
 		os.Exit(1)
 	}
+	_ = os.Chmod(cfg.DataDir, 0o700)
 
 	xrayDrv := xray.NewDriver(cfg.DataDir)
 	cores := core.NewManager(xrayDrv, singbox.NewDriver(cfg.DataDir), mita.NewDriver(cfg.DataDir))
@@ -93,4 +122,22 @@ func main() {
 		slog.Error("agent exited with error", "err", err)
 		os.Exit(1)
 	}
+}
+
+func readTokenFromSource(src string) (string, error) {
+	var raw []byte
+	var err error
+	if src == "-" {
+		raw, err = io.ReadAll(io.LimitReader(os.Stdin, 4096))
+	} else {
+		raw, err = os.ReadFile(src)
+	}
+	if err != nil {
+		return "", err
+	}
+	tok := strings.TrimSpace(string(raw))
+	if tok == "" {
+		return "", fmt.Errorf("empty token in %q", src)
+	}
+	return tok, nil
 }

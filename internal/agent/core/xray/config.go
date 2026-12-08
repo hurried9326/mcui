@@ -80,6 +80,27 @@ func RenderConfigWithCertificateDir(spec proto.DesiredCoreSpec, apiPort int, man
 		return nil, "", fmt.Errorf("routing: %w", err)
 	}
 
+	dnsCfg, err := decodeOptionalSection("dns", spec.DNS)
+	if err != nil {
+		return nil, "", err
+	}
+	fakeDNSCfg, err := decodeOptionalSection("fakedns", spec.FakeDNS)
+	if err != nil {
+		return nil, "", err
+	}
+	obsCfg, err := decodeOptionalSection("observatory", spec.Observatory)
+	if err != nil {
+		return nil, "", err
+	}
+	burstObsCfg, err := decodeOptionalSection("burstObservatory", spec.BurstObservatory)
+	if err != nil {
+		return nil, "", err
+	}
+	revCfg, err := decodeOptionalSection("reverse", spec.Reverse)
+	if err != nil {
+		return nil, "", err
+	}
+
 	cfg := FullConfig{
 		Log: map[string]any{
 			"loglevel": "warning",
@@ -106,11 +127,11 @@ func RenderConfigWithCertificateDir(spec proto.DesiredCoreSpec, apiPort int, man
 		Inbounds:         inbounds,
 		Outbounds:        outbounds,
 		Routing:          routing,
-		DNS:              decodeOptionalSection(spec.DNS),
-		FakeDNS:          decodeOptionalSection(spec.FakeDNS),
-		Observatory:      decodeOptionalSection(spec.Observatory),
-		BurstObservatory: decodeOptionalSection(spec.BurstObservatory),
-		Reverse:          decodeOptionalSection(spec.Reverse),
+		DNS:              dnsCfg,
+		FakeDNS:          fakeDNSCfg,
+		Observatory:      obsCfg,
+		BurstObservatory: burstObsCfg,
+		Reverse:          revCfg,
 	}
 
 	raw, err := json.MarshalIndent(cfg, "", "  ")
@@ -134,16 +155,16 @@ func skipEmptySS2022Inbound(ib proto.InboundSpec) bool {
 	return strings.HasPrefix(method, "2022-blake3-")
 }
 
-func decodeOptionalSection(raw json.RawMessage) any {
+func decodeOptionalSection(name string, raw json.RawMessage) (any, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
-		return nil
+		return nil, nil
 	}
 	var out any
 	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
-		return nil
+		return nil, fmt.Errorf("invalid %s JSON: %w", name, err)
 	}
-	return out
+	return out, nil
 }
 
 const reservedAPITag = "mcui-api"
@@ -385,9 +406,12 @@ func renderInbound(ib proto.InboundSpec, managedCertDirs ...string) (map[string]
 		"settings": baseSettings,
 	}
 
-	if len(ib.StreamSettings) > 0 {
+	if trimmedStream := strings.TrimSpace(string(ib.StreamSettings)); trimmedStream != "" && trimmedStream != "null" {
 		var stream map[string]any
-		if err := json.Unmarshal(ib.StreamSettings, &stream); err == nil && len(stream) > 0 {
+		if err := json.Unmarshal([]byte(trimmedStream), &stream); err != nil {
+			return nil, fmt.Errorf("invalid streamSettings JSON: %w", err)
+		}
+		if len(stream) > 0 {
 			if err := resolveManagedCertificate(stream, managedCertDir); err != nil {
 				return nil, err
 			}
@@ -397,9 +421,12 @@ func renderInbound(ib proto.InboundSpec, managedCertDirs ...string) (map[string]
 			out["streamSettings"] = stream
 		}
 	}
-	if len(ib.Sniffing) > 0 {
+	if trimmedSniff := strings.TrimSpace(string(ib.Sniffing)); trimmedSniff != "" && trimmedSniff != "null" {
 		var sniff map[string]any
-		if err := json.Unmarshal(ib.Sniffing, &sniff); err == nil && len(sniff) > 0 {
+		if err := json.Unmarshal([]byte(trimmedSniff), &sniff); err != nil {
+			return nil, fmt.Errorf("invalid sniffing JSON: %w", err)
+		}
+		if len(sniff) > 0 {
 			out["sniffing"] = sniff
 		}
 	} else {

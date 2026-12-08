@@ -136,12 +136,17 @@ func RenderConfig(spec proto.DesiredCoreSpec, opts RenderOptions) ([]byte, strin
 		}
 	}
 
+	dnsCfg, err := decodeOptionalSection("dns", spec.DNS)
+	if err != nil {
+		return nil, "", err
+	}
+
 	cfg := FullConfig{
 		Log: map[string]any{
 			"level":     "warn",
 			"timestamp": true,
 		},
-		DNS:          decodeOptionalSection(spec.DNS),
+		DNS:          dnsCfg,
 		Inbounds:     inbounds,
 		Endpoints:    endpoints,
 		Outbounds:    outbounds,
@@ -188,16 +193,16 @@ func skipInbound(ib proto.InboundSpec) bool {
 	return false
 }
 
-func decodeOptionalSection(raw json.RawMessage) any {
+func decodeOptionalSection(name string, raw json.RawMessage) (any, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
-		return nil
+		return nil, nil
 	}
 	var out any
 	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
-		return nil
+		return nil, fmt.Errorf("invalid %s JSON: %w", name, err)
 	}
-	return out
+	return out, nil
 }
 
 func renderOutbounds(raw json.RawMessage) ([]map[string]any, error) {

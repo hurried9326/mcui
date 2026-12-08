@@ -159,6 +159,10 @@ func (s *Server) handleInstallCoreArchive(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	if drv.Status().State == proto.CoreInstalling {
+		writeJSON(w, http.StatusConflict, proto.APIEnvelope[any]{Msg: "sing-box installation already in progress"})
+		return
+	}
 	archive, err := os.CreateTemp("", "mcui-sing-box-*.tar.gz")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -416,9 +420,16 @@ func (s *Server) PerformSelfUpdate(ctx context.Context, req proto.AgentUpdateReq
 
 	hasher := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(resp.Body, maxSelfUpdateBytes+1))
+	var syncErr error
+	if copyErr == nil {
+		syncErr = tmpFile.Sync()
+	}
 	closeErr := tmpFile.Close()
 	if copyErr != nil {
 		return fmt.Errorf("write temp binary: %w", copyErr)
+	}
+	if syncErr != nil {
+		return fmt.Errorf("sync temp binary: %w", syncErr)
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close temp binary: %w", closeErr)

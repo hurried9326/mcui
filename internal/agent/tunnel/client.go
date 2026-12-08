@@ -112,7 +112,7 @@ func (c *Client) EnrollIfNeeded(ctx context.Context) error {
 	httpClient := &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: c.cfg.InsecureTLS},
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: c.cfg.InsecureTLS, MinVersion: tls.VersionTLS12},
 		},
 	}
 	resp, err := httpClient.Do(req)
@@ -195,7 +195,7 @@ func (c *Client) connectOnce(ctx context.Context) error {
 
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 12 * time.Second,
-		TLSClientConfig:  &tls.Config{InsecureSkipVerify: c.cfg.InsecureTLS},
+		TLSClientConfig:  &tls.Config{InsecureSkipVerify: c.cfg.InsecureTLS, MinVersion: tls.VersionTLS12},
 	}
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer "+c.cfg.NodeToken)

@@ -178,7 +178,7 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 		return probeDirect(ctx, tag, mode, targetURL, timeout)
 	}
 
-	host, port, user, pass, useTLS, sni := extractOutboundEndpoint(ob, protoName)
+	host, port, user, pass, useTLS, sni, allowInsecure := extractOutboundEndpoint(ob, protoName)
 	if host == "" || port <= 0 {
 		return proto.OutboundProbeResponse{
 			Tag:   tag,
@@ -218,7 +218,7 @@ func ProbeOutbound(ctx context.Context, req proto.OutboundProbeRequest) proto.Ou
 		}
 		dialer := &tls.Dialer{
 			NetDialer: netutil.NewSafeDialer(timeout, netutil.StrictPolicy()),
-			Config:    &tls.Config{ServerName: sni, InsecureSkipVerify: true},
+			Config:    &tls.Config{ServerName: sni, InsecureSkipVerify: allowInsecure, MinVersion: tls.VersionTLS12},
 		}
 		conn, err := dialer.DialContext(probeCtx, "tcp", addr)
 		latency := int(time.Since(start).Milliseconds())
@@ -473,7 +473,7 @@ func dialSOCKS5(ctx context.Context, proxyAddr, targetAddr, user, pass string, t
 	return conn, nil
 }
 
-func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, port int, user, pass string, useTLS bool, sni string) {
+func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, port int, user, pass string, useTLS bool, sni string, allowInsecure bool) {
 	// sing-box flat fields
 	if s := firstNonEmptyStr(ob, "server"); s != "" {
 		host = s
@@ -483,6 +483,9 @@ func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, 
 		if tlsObj, ok := ob["tls"].(map[string]any); ok {
 			if enabled, _ := tlsObj["enabled"].(bool); enabled {
 				useTLS = true
+			}
+			if insecure, _ := tlsObj["insecure"].(bool); insecure {
+				allowInsecure = true
 			}
 			sni = firstNonEmptyStr(tlsObj, "server_name", "serverName")
 		}
@@ -499,6 +502,9 @@ func extractOutboundEndpoint(ob map[string]any, protoName string) (host string, 
 		}
 		if tlsMap, ok := stream["tlsSettings"].(map[string]any); ok {
 			sni = firstNonEmptyStr(tlsMap, "serverName")
+			if insecure, _ := tlsMap["allowInsecure"].(bool); insecure {
+				allowInsecure = true
+			}
 		}
 		if sni == "" {
 			if rMap, ok := stream["realitySettings"].(map[string]any); ok {

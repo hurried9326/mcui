@@ -162,22 +162,28 @@ func (d *Driver) Install(ctx context.Context, req proto.InstallCoreRequest) erro
 		return fail(fmt.Errorf("invalid xray SHA-256: %w", err))
 	}
 
-	if err := os.MkdirAll(d.baseDir, 0o755); err != nil {
+	if err := os.MkdirAll(d.baseDir, 0o700); err != nil {
 		return fail(err)
 	}
+	_ = os.Chmod(d.baseDir, 0o700)
 
-	tmpZip := filepath.Join(d.baseDir, "xray-download.zip")
+	tmpZipFile, err := os.CreateTemp(d.baseDir, "xray-download-*.zip")
+	if err != nil {
+		return fail(err)
+	}
+	tmpZip := tmpZipFile.Name()
+	_ = tmpZipFile.Close()
 	defer os.Remove(tmpZip)
 
 	if err := d.downloadArchive(ctx, req.ArchiveURL, tmpZip, expectedSHA256); err != nil {
 		return fail(err)
 	}
 
-	stagingDir := filepath.Join(d.baseDir, "staging")
-	_ = os.RemoveAll(stagingDir)
-	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+	stagingDir, err := os.MkdirTemp(d.baseDir, "staging-*")
+	if err != nil {
 		return fail(err)
 	}
+	_ = os.Chmod(stagingDir, 0o700)
 	defer os.RemoveAll(stagingDir)
 
 	if err := extractZip(tmpZip, stagingDir); err != nil {
@@ -486,9 +492,10 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		return proto.ApplyStateResponse{Applied: true, HotApplied: true, ConfigHash: hash}, nil
 	}
 
-	if err := os.MkdirAll(d.baseDir, 0o755); err != nil {
+	if err := os.MkdirAll(d.baseDir, 0o700); err != nil {
 		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
+	_ = os.Chmod(d.baseDir, 0o700)
 	testCfgPath := filepath.Join(d.baseDir, "config.candidate.json")
 	if err := os.WriteFile(testCfgPath, rawCfg, 0o600); err != nil {
 		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
