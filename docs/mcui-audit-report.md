@@ -418,3 +418,26 @@
   - `go vet -mod=readonly ./...`：通过。
   - `go test -race -mod=readonly -count=1 -timeout 240s ./...`：全部 13 个有测试代码的包（含各模块新增 `audit_phase3_test.go`）全部 **PASS**。
   - `cd frontend && pnpm exec tsc --noEmit`：通过（0 类型错误）。
+
+---
+
+## 八、第四阶段修复记录（2026-12-08：中影响功能缺陷 Medium 1–9 与低危加固项 Low 1–5）
+
+本轮完成报告第三章全部 **9 项中影响功能缺陷（Medium 1–9）** 与第二章全部 **5 项低危代码加固项（Low 1–5）** 修复，至此审计报告全部待办项均已清零。
+
+| 编号 | 修复内容摘要 | 主要涉及文件 |
+| :--- | :--- | :--- |
+| **Medium 1** | `tunnel.Manager` 仅在断开的是当前活跃会话（`cur == ns`）时触发 `onClosed`，消除隧道重连替换旧会话引发的误报离线告警 | `internal/master/tunnel/manager.go` |
+| **Medium 2** | `scripts/install-master.sh` 健康检查改用根路径恒通的 `/install-agent.sh` 兼容自定义 `panelBasePath`；兼容 `curl \| bash` 管道安装；`upgrade()` 失败同步回滚 Agent 二进制；补齐 `reset-2fa` 与 `uninstall` 子命令及菜单项 | `scripts/install-master.sh`, `internal/master/server/server.go` |
+| **Medium 3** | `NodeService.DeleteNode` 在事务内同步级联清理 `InboundHostRule`、`RealityWatch`、`NodeUptimeStat`、`TrafficStat` 及 `ManagedCertificate.NodeIDs` 引用 | `internal/master/service/node_service.go` |
+| **Medium 4** | `AgentUpdateService` 为 `"updating"` 状态增加 6 分钟超时自动转失败保护；下载缓存改用同目录 `CreateTemp` + `Sync` + `Rename`；`server.go` 正确处理设置更新接口错误 | `internal/master/service/agent_update_service.go`, `internal/master/server/server.go` |
+| **Medium 5** | 补齐 `onRealityWatch` 通知事件开关与前端控件；REALITY 自动切换后若 `ReconcileNode` 失败则标记 `config_dirty`；sing-box REALITY 渲染兼容读取 `target`；前端弹窗检查后失效 `['inbounds']` 缓存 | `notify_service.go`, `reality_watch_service.go`, `singbox/config.go`, `InboundRealityWatchModal.tsx`, `SettingsOpsPanels.tsx`, `api.ts` |
+| **Medium 6** | `ProbeOutbound` 支持 sing-box 顶层 `wireguard` `peers`、HTTPS 代理探测与非 2xx/3xx 错误信息，`dialSOCKS5` 响应 `context` 取消，UDP 探测执行实际收发包可达性检测 | `internal/agent/api/probe.go` |
+| **Medium 7** | Mieru 克隆/迁移更新 `settings.portRange`；`ResetClientTraffic` 不再误启用已过期客户端并校验 `in.Flow`；LDAP 批量同步使用延迟对账（`CreateClientWithoutReconcile`）并检查更新错误；`BackupService` 校验全部批量写入错误、原子切换 ACME 目录并包含/清理 `AuditLog` 与 `SubAccessLog`；3x-ui 迁移接入 `validateInboundInput`；订阅修复周重置 `1..7` 映射、HTML 展示 Clash/sing-box 专属 Host Rule、Mieru Host Rule 端口覆写与 sing-box 跳过 `shadowsocks` 时清理孤儿 `shadowtls` 出站 | `inbound_service.go`, `client_service.go`, `ldap_service.go`, `backup_service.go`, `migration_3xui.go`, `sub/page.go`, `sub/service.go`, `sub/singbox.go` |
+| **Medium 8** | Mita 驱动跟踪 `inboundTags` 上报 `InboundTraffic`、释放持锁期间的 CLI 执行并修复首次轮询丢流量与重启清零；sing-box 修复 ShadowTLS 双倍统计、为 `clash_api` 补齐 `InboundUser` 统计与 WS `SetReadLimit`、显式拒绝不支持的传输协议、`ensureSelfSignedCert` 校验有效期/SAN 并正确写入 `IPAddresses`；Xray 驱动补齐 `.previous` 回滚、基于有效入站数的 `ApplyState` 判断及直连 HTTP/2 gRPC `QueryStats`（免 4s fork）；Agent 校验 `-version` 输出、按可执行目录可写性计算 `CanSelfUpdate`，证书部署缩短持锁区间、仅按引用重启核心并新增 `DELETE /v1/certificates/{id}` 清理 RPC | `mita/driver.go`, `singbox/config.go`, `singbox/traffic.go`, `singbox/driver.go`, `xray/driver.go`, `agent/api/server.go`, `agent/api/certificate.go`, `agent/tunnel/client.go`, `master/tunnel/manager.go`, `acme_service.go` |
+| **Medium 9** | `ClientsPage` 使用 `${inboundId}-${idx}` 唯一 Key；`outboundLinkParser` 修复 `socks://`/`http://` 默认端口（`1080`/`80`）与 IPv6 方括号剥离；`App.tsx` WS 断线校验 401 停止无效重连并引入路由级 `React.lazy` 懒加载；`NodesPage` 查看命令不主动轮换 Enroll Token 并展示 `publicIpv6`；6 个前端文件统一捕获 `copyToClipboard` 拒绝；`AuditLogsPanel` 接入服务端分页与 `action` 筛选；清理遗留文件 `release/audit-workflows.tar` | `ClientsPage.tsx`, `outboundLinkParser.ts`, `App.tsx`, `NodesPage.tsx`, `SettingsOpsPanels.tsx`, `SettingsEcosystemPanels.tsx`, `SingboxRoutingPage.tsx`, `XrayRoutingPage.tsx`, `xray/*.tsx`, `singbox/RoutingSection.tsx` |
+| **Low 1** | `pkg/crypto/keys.go` 为 `RandomHex`/`RandomBase64` 增加 `byteLen <= 0` 保护，SS2022 用户密钥升级为 HKDF-SHA256 派生并提供上下文派生函数 `Shadowsocks2022UserKeyWithContext` | `pkg/crypto/keys.go` |
+| **Low 2** | `xray` 与 `sing-box` 的 `safeCredentialRollback` 改用 `jsonValueEqual` 消除不可比较 JSON 值 panic 风险，并补充 REALITY `privateKey`/`shortId` 与 SS `method` 变更防回退校验 | `xray/driver.go`, `singbox/driver.go` |
+| **Low 3** | `scripts/install-master.sh` 收紧域名（RFC 1123）与 IPv4/IPv6 八位组/分段合法性校验 | `scripts/install-master.sh` |
+| **Low 4** | `Dockerfile` 增加 `/healthz` `HEALTHCHECK` 与 `chown -Rh`；`docker-entrypoint.sh` 改用 `chown -Rh`；`ci.yml` 补充 `install-master.sh` 与 `docker-entrypoint.sh` 的 `shellcheck`；`publish-ghcr.yml` 从 `go.mod` 提取 `GO_VERSION` 并启用 `sbom` 与 `provenance` | `Dockerfile`, `docker-entrypoint.sh`, `.github/workflows/ci.yml`, `.github/workflows/publish-ghcr.yml` |
+| **Low 5** | 数据库快照恢复增加危险操作二次确认弹窗；`SettingsEcosystemPanels` `fetch` 接入 401 拦截且外链补充 `rel="noopener noreferrer"` | `SettingsOpsPanels.tsx`, `SettingsEcosystemPanels.tsx` |
