@@ -73,9 +73,8 @@ func setupOfflineGraceTestServer(t *testing.T, graceSec int) (*Server, *gorm.DB,
 	}
 
 	node := model.Node{
-		Name:        "edge-node-1",
-		PublicHost:  "203.0.113.10",
-		EnrollToken: "tok-edge-1",
+		Name:       "edge-node-1",
+		PublicHost: "203.0.113.10",
 	}
 	if err := gdb.Create(&node).Error; err != nil {
 		t.Fatalf("create node: %v", err)
