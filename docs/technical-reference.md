@@ -157,6 +157,7 @@ Xray 与 sing-box 出站列表均内置 **节点侧出站连通性与延迟测�
 ### 告警通知与 Telegram Bot 运维
 
 - **统一通知通道**：支持同时启用 Telegram Bot、Webhook（可选 `X-MCUI-Signature: sha256=...` HMAC 签名）与 SMTP Email（支持 STARTTLS 及 465 端口隐式 TLS），按事件类型开关节点离线/恢复、内核异常退出、客户端 80%/100% 流量、ACME 证书临期/续期失败与异常/新 IP 登录提醒。
+- **节点离线冷静期（`nodeOfflineGraceSec`）**：支持在「系统设置 → 告警与 Bot」配置节点离线告警冷静期（默认 `60` 秒，有效范围 `0–3600` 秒，`0` 表示断连立即告警）。节点隧道断开后仅当在该冷静期内持续处于离线状态才会触发离线告警并记录告警状态；若冷静期内重新上线则自动取消告警且不发送恢复通知，避免短时网络抖动产生误报（面板 WebSocket 实时在线状态仍即时更新）。
 - **Telegram Bot 交互命令**：在「系统设置 → 告警与 Bot」开启「交互命令」后，群组指令须同时满足通知 Chat ID 与运维授权用户 ID（`telegramAllowedUserIds`）白名单（未配置授权用户 ID 时仅允许已授权私聊），方可执行 `/status`、`/traffic [email]`、`/restart <节点> <内核>`、`/renew <email> <天数>`、`/sub <email>`，并写入 `audit_logs`。
 
 ### 安全加固、面板安全路径与独立订阅

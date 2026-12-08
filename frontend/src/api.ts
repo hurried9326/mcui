@@ -489,6 +489,7 @@ export interface NotificationSettings {
   smtpTo?: string;
   smtpUseTls: boolean;
   onNodeOffline: boolean;
+  nodeOfflineGraceSec: number;
   onCoreCrash: boolean;
   onClientQuota: boolean;
   onCertExpiry: boolean;

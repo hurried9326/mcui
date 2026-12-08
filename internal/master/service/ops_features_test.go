@@ -355,3 +355,75 @@ func TestNormalizeSubPathAndSecurityConflict(t *testing.T) {
 		t.Fatal("expected conflicting panelBasePath and subPath to be rejected")
 	}
 }
+
+func TestNotificationSettingsOfflineGracePeriod(t *testing.T) {
+	gdb, _ := openTestDB(t)
+	notifySvc := NewNotifyService(gdb)
+
+	// Default grace period should be DefaultNodeOfflineGraceSec (60s).
+	defCfg, err := notifySvc.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if defCfg.NodeOfflineGraceSec != DefaultNodeOfflineGraceSec {
+		t.Fatalf("default NodeOfflineGraceSec = %d, want %d", defCfg.NodeOfflineGraceSec, DefaultNodeOfflineGraceSec)
+	}
+	if got := notifySvc.GetNodeOfflineGraceDuration(); got != time.Duration(DefaultNodeOfflineGraceSec)*time.Second {
+		t.Fatalf("GetNodeOfflineGraceDuration() = %v, want %ds", got, DefaultNodeOfflineGraceSec)
+	}
+
+	// Legacy stored settings without nodeOfflineGraceSec should fall back to default (60s).
+	if err := gdb.Create(&model.Setting{
+		Key:   notifySettingsKey,
+		Value: `{"onNodeOffline":true,"smtpPort":587}`,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy notify settings: %v", err)
+	}
+	legacyCfg, err := notifySvc.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings(legacy): %v", err)
+	}
+	if legacyCfg.NodeOfflineGraceSec != DefaultNodeOfflineGraceSec {
+		t.Fatalf("legacy NodeOfflineGraceSec = %d, want %d", legacyCfg.NodeOfflineGraceSec, DefaultNodeOfflineGraceSec)
+	}
+
+	// Explicit 0 must be preserved (immediate alert).
+	zeroCfg, err := notifySvc.UpdateSettings(NotificationSettings{
+		OnNodeOffline:       true,
+		NodeOfflineGraceSec: 0,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings(0): %v", err)
+	}
+	if zeroCfg.NodeOfflineGraceSec != 0 {
+		t.Fatalf("zero NodeOfflineGraceSec = %d, want 0", zeroCfg.NodeOfflineGraceSec)
+	}
+	if got := notifySvc.GetNodeOfflineGraceDuration(); got != 0 {
+		t.Fatalf("GetNodeOfflineGraceDuration(0) = %v, want 0", got)
+	}
+
+	// Valid non-zero value should persist.
+	customCfg, err := notifySvc.UpdateSettings(NotificationSettings{
+		OnNodeOffline:       true,
+		NodeOfflineGraceSec: 180,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings(180): %v", err)
+	}
+	if customCfg.NodeOfflineGraceSec != 180 {
+		t.Fatalf("custom NodeOfflineGraceSec = %d, want 180", customCfg.NodeOfflineGraceSec)
+	}
+	if got := notifySvc.GetNodeOfflineGraceDuration(); got != 180*time.Second {
+		t.Fatalf("GetNodeOfflineGraceDuration(180) = %v, want 180s", got)
+	}
+
+	// Out-of-range values must be rejected.
+	for _, invalid := range []int{-1, MaxNodeOfflineGraceSec + 1} {
+		if _, err := notifySvc.UpdateSettings(NotificationSettings{
+			OnNodeOffline:       true,
+			NodeOfflineGraceSec: invalid,
+		}); err == nil {
+			t.Fatalf("expected UpdateSettings(%d) to fail", invalid)
+		}
+	}
+}

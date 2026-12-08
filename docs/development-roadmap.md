@@ -91,7 +91,7 @@ flowchart TD
   - `BackupService` 基于 SQLite `VACUUM INTO` 与 `acme/` 目录生成完整快照包，支持 PBKDF2-SHA256 + AES-256-GCM 加密导出与在线事务级恢复，并支持按日/周定时上传至 S3（SigV4）、WebDAV 或 Telegram。
   - 新增 `POST /api/migration/3x-ui`：解析 `x-ui.db` 导入 VLESS/VMess/Trojan/Shadowsocks 入站、客户端、历史流量与绑定关系。
 - **告警通知与 Telegram Bot 运维**：
-  - `NotifyService` 支持 Telegram / Webhook / SMTP 多通道推送节点离线恢复、内核异常退出、客户端 80%/100% 流量、ACME 证书续期失败/临期与异常登录告警。
+  - `NotifyService` 支持 Telegram / Webhook / SMTP 多通道推送节点离线恢复（含可配置的节点离线冷静期防抖，默认 60 秒）、内核异常退出、客户端 80%/100% 流量、ACME 证书续期失败/临期与异常登录告警。
   - `TelegramBotService` 通过长轮询提供管理员白名单鉴权的 `/status`、`/traffic`、`/restart`、`/renew`、`/sub` 运维指令。
 - **安全与账号体验加固**：
   - 纯 Go RFC 6238 TOTP 两步验证、`AuditLog` 操作审计日志、自定义面板安全路径（`-base-path` / `MCUI_BASE_PATH` 及动态注入 SPA 基路径）、独立订阅监听端口（`-sub-addr` / `MCUI_SUB_ADDR`）、客户端 SubID 一键重置与订阅访问限流/日志。

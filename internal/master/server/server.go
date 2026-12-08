@@ -80,9 +80,15 @@ type Server struct {
 	secMu            sync.RWMutex
 	secCfg           service.SecuritySettings
 	offlineMu        sync.Mutex
-	offlineNodes     map[uint]bool
+	offlineNodes     map[uint]*nodeOfflineState
 	loginIPMu        sync.Mutex
 	lastLoginIPs     map[uint]string
+}
+
+type nodeOfflineState struct {
+	timer    *time.Timer
+	gen      uint64
+	notified bool
 }
 
 func New(
@@ -191,7 +197,7 @@ func New(
 		cfg:              cfg,
 		trustedProxies:   trustedProxies,
 		secCfg:           secCfg,
-		offlineNodes:     make(map[uint]bool),
+		offlineNodes:     make(map[uint]*nodeOfflineState),
 		lastLoginIPs:     make(map[uint]string),
 	}
 	s.tgBotSvc = service.NewTelegramBotService(notifySvc, nodeSvc, coreSvc, clientSvc, func() string {
@@ -243,48 +249,169 @@ func New(
 					}(dnID)
 				}
 			},
-			func(nodeID uint) {
-				var nodeName string
-				if n, err := nodeSvc.GetNode(nodeID); err == nil {
-					nodeName = n.Name
-					if wsHub != nil {
-						wsHub.Broadcast("node.online", n)
-					}
-				}
-				s.offlineMu.Lock()
-				wasOffline := s.offlineNodes[nodeID]
-				delete(s.offlineNodes, nodeID)
-				s.offlineMu.Unlock()
-				if wasOffline {
-					if nodeName == "" {
-						nodeName = fmt.Sprintf("Node #%d", nodeID)
-					}
-					notifySvc.Notify("node_offline", "节点恢复上线: "+nodeName, fmt.Sprintf("节点 %s 已重新建立隧道连接。", nodeName))
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				_ = reconcileSvc.ReconcileNode(ctx, nodeID)
-			},
-			func(nodeID uint) {
-				var nodeName string
-				if n, err := nodeSvc.GetNode(nodeID); err == nil {
-					nodeName = n.Name
-					if wsHub != nil {
-						wsHub.Broadcast("node.offline", n)
-					}
-				}
-				s.offlineMu.Lock()
-				s.offlineNodes[nodeID] = true
-				s.offlineMu.Unlock()
-				if nodeName == "" {
-					nodeName = fmt.Sprintf("Node #%d", nodeID)
-				}
-				notifySvc.Notify("node_offline", "节点离线告警: "+nodeName, fmt.Sprintf("节点 %s 隧道连接已断开，请检查网络或 Agent 状态。", nodeName))
-			},
+			s.handleTunnelConnected,
+			s.handleTunnelClosed,
 		)
 	}
 
 	return s, nil
+}
+
+func (s *Server) handleTunnelConnected(nodeID uint) {
+	var nodeName string
+	if n, err := s.nodeSvc.GetNode(nodeID); err == nil {
+		nodeName = n.Name
+		if s.wsHub != nil {
+			s.wsHub.Broadcast("node.online", n)
+		}
+	}
+	s.offlineMu.Lock()
+	st := s.offlineNodes[nodeID]
+	var wasNotified bool
+	if st != nil {
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.gen++
+		wasNotified = st.notified
+		delete(s.offlineNodes, nodeID)
+	}
+	s.offlineMu.Unlock()
+	if wasNotified {
+		if nodeName == "" {
+			nodeName = fmt.Sprintf("Node #%d", nodeID)
+		}
+		s.notifySvc.Notify("node_offline", "节点恢复上线: "+nodeName, fmt.Sprintf("节点 %s 已重新建立隧道连接。", nodeName))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = s.reconcileSvc.ReconcileNode(ctx, nodeID)
+}
+
+func (s *Server) handleTunnelClosed(nodeID uint) {
+	var nodeName string
+	if n, err := s.nodeSvc.GetNode(nodeID); err == nil {
+		nodeName = n.Name
+		if s.wsHub != nil {
+			s.wsHub.Broadcast("node.offline", n)
+		}
+	}
+	s.scheduleNodeOfflineAlert(nodeID, nodeName, s.notifySvc.GetNodeOfflineGraceDuration())
+}
+
+func (s *Server) scheduleNodeOfflineAlert(nodeID uint, nodeName string, grace time.Duration) {
+	s.offlineMu.Lock()
+	st := s.offlineNodes[nodeID]
+	if st == nil {
+		st = &nodeOfflineState{}
+		s.offlineNodes[nodeID] = st
+	}
+	if st.timer != nil {
+		st.timer.Stop()
+		st.timer = nil
+	}
+	st.gen++
+	gen := st.gen
+	if st.notified {
+		s.offlineMu.Unlock()
+		return
+	}
+	if grace <= 0 {
+		st.notified = true
+		s.offlineMu.Unlock()
+		if nodeName == "" {
+			nodeName = fmt.Sprintf("Node #%d", nodeID)
+		}
+		s.notifySvc.Notify("node_offline", "节点离线告警: "+nodeName, fmt.Sprintf("节点 %s 隧道连接已断开，请检查网络或 Agent 状态。", nodeName))
+		return
+	}
+	st.timer = time.AfterFunc(grace, func() {
+		s.fireNodeOfflineAlert(nodeID, gen, grace)
+	})
+	s.offlineMu.Unlock()
+}
+
+func (s *Server) fireNodeOfflineAlert(nodeID uint, gen uint64, grace time.Duration) {
+	s.offlineMu.Lock()
+	st := s.offlineNodes[nodeID]
+	if st == nil || st.gen != gen || st.notified {
+		s.offlineMu.Unlock()
+		return
+	}
+	s.offlineMu.Unlock()
+
+	if s.tunnels != nil && s.tunnels.IsOnline(nodeID) {
+		return
+	}
+	n, err := s.nodeSvc.GetNode(nodeID)
+	if err != nil {
+		s.offlineMu.Lock()
+		if cur := s.offlineNodes[nodeID]; cur != nil && cur.gen == gen {
+			delete(s.offlineNodes, nodeID)
+		}
+		s.offlineMu.Unlock()
+		return
+	}
+
+	s.offlineMu.Lock()
+	st = s.offlineNodes[nodeID]
+	if st == nil || st.gen != gen || st.notified {
+		s.offlineMu.Unlock()
+		return
+	}
+	if s.tunnels != nil && s.tunnels.IsOnline(nodeID) {
+		s.offlineMu.Unlock()
+		return
+	}
+	st.timer = nil
+	st.notified = true
+	s.offlineMu.Unlock()
+
+	nodeName := n.Name
+	if nodeName == "" {
+		nodeName = fmt.Sprintf("Node #%d", nodeID)
+	}
+	s.notifySvc.Notify(
+		"node_offline",
+		"节点离线告警: "+nodeName,
+		fmt.Sprintf("节点 %s 隧道连接已断开超过 %s，请检查网络或 Agent 状态。", nodeName, formatOfflineGrace(grace)),
+	)
+}
+
+func formatOfflineGrace(d time.Duration) string {
+	if d%time.Second == 0 {
+		return fmt.Sprintf("%d 秒", int(d/time.Second))
+	}
+	return d.String()
+}
+
+func (s *Server) clearNodeOfflineState(nodeID uint) {
+	s.offlineMu.Lock()
+	if st := s.offlineNodes[nodeID]; st != nil {
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.gen++
+		delete(s.offlineNodes, nodeID)
+	}
+	s.offlineMu.Unlock()
+}
+
+func (s *Server) clearAllOfflineTimers() {
+	s.offlineMu.Lock()
+	for id, st := range s.offlineNodes {
+		if st != nil {
+			if st.timer != nil {
+				st.timer.Stop()
+				st.timer = nil
+			}
+			st.gen++
+		}
+		delete(s.offlineNodes, id)
+	}
+	s.offlineMu.Unlock()
 }
 
 func (s *Server) CoreService() *service.CoreService               { return s.coreSvc }
@@ -292,6 +419,10 @@ func (s *Server) ReconcileService() *service.ReconcileService     { return s.rec
 func (s *Server) AgentUpdateService() *service.AgentUpdateService { return s.agentUpdateSvc }
 
 func (s *Server) StartBackgroundLoop(ctx context.Context) {
+	go func() {
+		<-ctx.Done()
+		s.clearAllOfflineTimers()
+	}()
 	s.agentUpdateSvc.TriggerBackgroundRefresh()
 	go s.acmeSvc.RenewDue(ctx)
 	if s.tgBotSvc != nil {
@@ -1041,6 +1172,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, user *
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.clearNodeOfflineState(id)
 	s.auditSvc.Record(user.Username, s.clientIP(r), "node.delete", fmt.Sprintf("node#%d", id), "node deleted", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
 }

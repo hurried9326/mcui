@@ -240,7 +240,7 @@ func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http
 		return
 	}
 	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.notifications", "notifications",
-		fmt.Sprintf("tg=%v webhook=%v email=%v botOps=%v", cfg.TelegramEnabled, cfg.WebhookEnabled, cfg.EmailEnabled, cfg.TelegramBotOps), true)
+		fmt.Sprintf("tg=%v webhook=%v email=%v botOps=%v offlineGraceSec=%d", cfg.TelegramEnabled, cfg.WebhookEnabled, cfg.EmailEnabled, cfg.TelegramBotOps, cfg.NodeOfflineGraceSec), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.NotificationSettings]{Success: true, Obj: cfg})
 }
 

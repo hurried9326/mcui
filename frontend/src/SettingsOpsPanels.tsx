@@ -380,6 +380,18 @@ export function NotificationSettingsPanel() {
             <Switch />
           </Form.Item>
         </div>
+        <div className="mcui-form-grid-2" style={{ marginBottom: 4 }}>
+          <Form.Item
+            name="nodeOfflineGraceSec"
+            label={tx('节点离线冷静期（秒）', 'Node Offline Grace Period (sec)')}
+            extra={tx(
+              '仅当节点在该时长内持续处于离线状态才发送离线告警（默认 60 秒，0 表示立即告警，最大 3600 秒）。',
+              'Send offline alerts only after the node remains offline for this duration (default 60s, 0 for immediate, max 3600s).',
+            )}
+          >
+            <InputNumber min={0} max={3600} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </div>
 
         <Divider style={{ margin: '12px 0' }} />
         <Space size={16} align="center" style={{ marginBottom: 8 }}>

@@ -26,7 +26,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const notifySettingsKey = "notify_settings"
+const (
+	notifySettingsKey          = "notify_settings"
+	DefaultNodeOfflineGraceSec = 60
+	MaxNodeOfflineGraceSec     = 3600
+)
 
 type NotificationSettings struct {
 	TelegramEnabled        bool   `json:"telegramEnabled"`
@@ -48,12 +52,13 @@ type NotificationSettings struct {
 	SMTPTo       string `json:"smtpTo,omitempty"`
 	SMTPUseTLS   bool   `json:"smtpUseTls"`
 
-	OnNodeOffline  bool `json:"onNodeOffline"`
-	OnCoreCrash    bool `json:"onCoreCrash"`
-	OnClientQuota  bool `json:"onClientQuota"`
-	OnCertExpiry   bool `json:"onCertExpiry"`
-	OnLoginAlert   bool `json:"onLoginAlert"`
-	OnRealityWatch bool `json:"onRealityWatch"`
+	OnNodeOffline       bool `json:"onNodeOffline"`
+	NodeOfflineGraceSec int  `json:"nodeOfflineGraceSec"`
+	OnCoreCrash         bool `json:"onCoreCrash"`
+	OnClientQuota       bool `json:"onClientQuota"`
+	OnCertExpiry        bool `json:"onCertExpiry"`
+	OnLoginAlert        bool `json:"onLoginAlert"`
+	OnRealityWatch      bool `json:"onRealityWatch"`
 }
 
 type NotifyService struct {
@@ -70,14 +75,15 @@ func NewNotifyService(gdb *gorm.DB) *NotifyService {
 
 func defaultNotificationSettings() NotificationSettings {
 	return NotificationSettings{
-		SMTPPort:       587,
-		SMTPUseTLS:     true,
-		OnNodeOffline:  true,
-		OnCoreCrash:    true,
-		OnClientQuota:  true,
-		OnCertExpiry:   true,
-		OnLoginAlert:   true,
-		OnRealityWatch: true,
+		SMTPPort:            587,
+		SMTPUseTLS:          true,
+		OnNodeOffline:       true,
+		NodeOfflineGraceSec: DefaultNodeOfflineGraceSec,
+		OnCoreCrash:         true,
+		OnClientQuota:       true,
+		OnCertExpiry:        true,
+		OnLoginAlert:        true,
+		OnRealityWatch:      true,
 	}
 }
 
@@ -115,6 +121,9 @@ func (s *NotifyService) UpdateSettings(in NotificationSettings) (NotificationSet
 	existing, err := s.loadRawSettings()
 	if err != nil {
 		return NotificationSettings{}, err
+	}
+	if in.NodeOfflineGraceSec < 0 || in.NodeOfflineGraceSec > MaxNodeOfflineGraceSec {
+		return NotificationSettings{}, fmt.Errorf("nodeOfflineGraceSec must be between 0 and %d", MaxNodeOfflineGraceSec)
 	}
 	if strings.TrimSpace(in.TelegramBotToken) != "" && strings.TrimSpace(in.TelegramBotToken) != secretMaskValue {
 		if err := validateTelegramBotToken(in.TelegramBotToken); err != nil {
@@ -163,6 +172,22 @@ func (s *NotifyService) UpdateSettings(in NotificationSettings) (NotificationSet
 		return NotificationSettings{}, err
 	}
 	return s.GetSettings()
+}
+
+// GetNodeOfflineGraceDuration returns the configured cooldown duration before
+// dispatching a node offline alert.
+func (s *NotifyService) GetNodeOfflineGraceDuration() time.Duration {
+	cfg, err := s.loadRawSettings()
+	if err != nil {
+		return time.Duration(DefaultNodeOfflineGraceSec) * time.Second
+	}
+	if cfg.NodeOfflineGraceSec <= 0 {
+		return 0
+	}
+	if cfg.NodeOfflineGraceSec > MaxNodeOfflineGraceSec {
+		return time.Duration(MaxNodeOfflineGraceSec) * time.Second
+	}
+	return time.Duration(cfg.NodeOfflineGraceSec) * time.Second
 }
 
 func (s *NotifyService) GetTelegramBotConfig() (bool, string, map[int64]bool, map[int64]bool) {
