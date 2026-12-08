@@ -157,13 +157,13 @@ Xray 与 sing-box 出站列表均内置 **节点侧出站连通性与延迟测�
 ### 告警通知与 Telegram Bot 运维
 
 - **统一通知通道**：支持同时启用 Telegram Bot、Webhook（可选 `X-MCUI-Signature: sha256=...` HMAC 签名）与 SMTP Email（支持 STARTTLS 及 465 端口隐式 TLS），按事件类型开关节点离线/恢复、内核异常退出、客户端 80%/100% 流量、ACME 证书临期/续期失败与异常/新 IP 登录提醒。
-- **Telegram Bot 交互命令**：在「系统设置 → 告警与 Bot」开启「交互命令」后，仅管理员白名单 Chat ID 可执行 `/status`、`/traffic [email]`、`/restart <节点> <内核>`、`/renew <email> <天数>`、`/sub <email>`。
+- **Telegram Bot 交互命令**：在「系统设置 → 告警与 Bot」开启「交互命令」后，群组指令须同时满足通知 Chat ID 与运维授权用户 ID（`telegramAllowedUserIds`）白名单（未配置授权用户 ID 时仅允许已授权私聊），方可执行 `/status`、`/traffic [email]`、`/restart <节点> <内核>`、`/renew <email> <天数>`、`/sub <email>`，并写入 `audit_logs`。
 
 ### 安全加固、面板安全路径与独立订阅
 
 - **2FA（TOTP）、Scoped API Token、OpenAPI 与 LDAP 同步**：
-  - 支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）与 `audit_logs` 审计日志。
-  - **分作用域 API Token**（`/api/tokens`）：支持创建 `admin`（完整运维权限，不含改密、2FA 与备份导出/恢复/设置）、`readonly`（只读全量资源与日志）与 `monitor`（仅概览与节点遥测）三种作用域的 `mcui_...` Bearer Token（仅保存 SHA-256 哈希，支持有效期、启停与最近调用追踪）。
+  - 支持 RFC 6238 TOTP 两步验证（`POST /api/auth/totp/{setup,enable,disable}`）、时间步防重放校验、8 组一次性恢复码、`mcui-master -reset-totp-user <username>` CLI 应急重置与 `audit_logs` 审计日志（启停 2FA 时自动递增 `SessionEpoch`）。
+  - **分作用域 API Token**（`/api/tokens`）：支持创建 `admin`（完整运维权限，不含改密、2FA 与备份导出/恢复/设置）、`readonly`（只读脱敏资源与日志，自动剥离私钥、客户端密码/UUID/SubID 等凭据且不可读取 `/api/clients/{id}/links`）与 `monitor`（仅概览与节点遥测）三种作用域的 `mcui_...` Bearer Token（仅保存 SHA-256 哈希，支持有效期、启停与最近调用追踪）。
   - **OpenAPI 3.0 规范**（`GET /api/openapi.json`）：设置页内置可搜索的接口速查表与一键 cURL 复制。
   - **LDAP / LDAPS 目录同步**（`/api/settings/ldap*`）：内置纯 Go RFC 4511 LDAPv3 客户端（支持明文、LDAPS 与 StartTLS 及完整 RFC 4515 过滤表达式），支持测试连接预览、手动立即同步与按周期自动建号/启停并绑定默认入站。
   - **客户端 `FlowOverride`**：客户端绑定多个 VLESS 入站时，可在客户端编辑弹窗内按入站独立设置流控覆盖（继承默认 / 强制禁用 `none` / `xtls-rprx-vision` / `xtls-rprx-vision-udp443`）。
@@ -353,7 +353,7 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall
 
 ### 管理 API 与客户到期
 
-- 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，广播写入设 2 秒超时且不持有全局客户端锁。管理面板 HTML 响应附带按请求随机生成的 CSP Nonce，并对 `panelBasePath` 执行严格字符白名单校验与 HTML 转义。
+- 管理写请求使用 Go 标准库跨源防护；携带请求体的 API 写请求要求 `application/json`，请求体上限为 2 MiB。浏览器 `/api/ws` 连接只允许相同 Host 的 Origin，受总连接数上限（128）、每客户端有界发送队列与心跳保活保护。管理面板 HTML 响应附带按请求随机生成的 CSP Nonce，HTTPS 响应附带 HSTS，独立订阅服务同样附带 `X-Frame-Options: DENY`，并对 `panelBasePath` 执行严格字符白名单校验与 HTML 转义。
 - 对外集成（LDAP、SMTP、Webhook、S3、WebDAV、Telegram）默认启用 SSRF 防护，在拨号阶段拦截回环、Link-Local（含云元数据地址）与未授权私网地址并禁用 HTTP 自动重定向（内网集成场景可通过 `MCUI_ALLOW_PRIVATE_INTEGRATIONS=1` 或 `MCUI_INTEGRATION_ALLOW_CIDRS` 显式放行）；修改连接目标或降低 TLS 安全等级时禁止复用已保存的掩码密钥；Telegram Bot Token 强制格式校验并对所有错误与日志中的 `/bot<TOKEN>/` 执行脱敏。
 - 登录按可信客户端来源 IP 与 `(IP + 用户名)` 分别限制每分钟最多 10 次失败尝试（登录成功立即清零对应计数，反代场景下需确保直连代理位于 `-trusted-proxies` / `MCUI_TRUSTED_PROXIES` 内并由代理传入真实客户端 IP）；不存在的用户名同样执行 bcrypt 比对。
 - REST 内核安装只接受官方版本选择（严格校验语义版本号格式，拒绝路径穿越字符），并拒绝外部覆盖 `archiveUrl` 或 `sha256`；`sing-box` 自定义仓库默认仅限 `hurried9326/singbox_v2ray_api` 与 `SagerNet/sing-box`，第三方仓库须在 `MCUI_ALLOWED_CUSTOM_REPOS` 白名单中显式启用并绑定 `customSha256`。所有内核安装均强制 HTTPS 与 SHA-256 校验，Xray `extractZip` 仅解压白名单普通文件并校验条目数与累计解压大小上限，Agent RPC 端点均受 `MaxBytesReader` 与端口跳跃区间合并上限保护，Agent 探测接口默认阻止内网/元数据目标并限制并发。

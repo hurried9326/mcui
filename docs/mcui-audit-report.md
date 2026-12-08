@@ -388,3 +388,24 @@
   - `go vet -mod=readonly ./...`：通过。
   - `go test -race -mod=readonly -count=1 -timeout 180s ./...`：全部 13 个有测试代码的包（含各模块新增 `audit_phase2_test.go`）全部 **PASS**。
   - `cd frontend && pnpm exec tsc --noEmit`：通过（0 类型错误）。
+
+---
+
+## 七、第三阶段修复记录（2026-12-08：中危安全漏洞 M1–M12）
+
+本轮完成报告第二章全部 **12 项中危安全漏洞（M1–M12）** 修复；中影响功能缺陷与低危代码加固项（Medium 1–9、Low 1–5）留待后续阶段处理。
+
+| 编号 | 修复内容摘要 | 主要涉及文件 |
+| :--- | :--- | :--- |
+| **M1** | Telegram Bot 运维新增独立 `telegramAllowedUserIds` 白名单校验，群组指令必须同时满足授权群组与授权发送者（未配置授权用户 ID 时仅允许已授权私聊）；补充 `tgbot.*` 审计日志与 API 响应大小上限 | `notify_service.go`, `tgbot_service.go`, `SettingsOpsPanels.tsx`, `api.ts` |
+| **M2** | `readonly`/`monitor` API Token 响应剥离/脱敏客户端 UUID/密码/SubID、入站私钥与节点出站凭据，并将 `/api/clients/{id}/links` 收紧为 `admin` 作用域；SQLite 数据目录收紧至 `0700`、数据库及 WAL/SHM 文件收紧至 `0600` | `redact.go`, `server.go`, `openapi.go`, `db.go`, `install-master.sh` |
+| **M3** | 开启/关闭 2FA 时递增 `SessionEpoch` 并刷新当前管理员 Cookie；TOTP 引入时间步防重放校验与 8 组一次性恢复码，支持 `mcui-master -reset-totp-user <user>` CLI 应急关闭 2FA；密码正确但缺 TOTP 时同样计入登录限流 | `models.go`, `totp.go`, `auth_service.go`, `ops_handlers.go`, `server.go`, `cmd/master/main.go`, `LoginView.tsx`, `SettingsOpsPanels.tsx` |
+| **M4** | WebSocket Hub 增加总连接数上限（128）、每客户端有界发送队列（64）、`SetReadLimit(4096)`、ping/pong 心跳超时与慢客户端自动淘汰，消除广播阻塞与连接耗尽风险 | `internal/master/hub/hub.go` |
+| **M5** | 备份恢复（`handleRestoreBackup`）与 3x-ui 导入（`handleImport3xUI`）在 `ParseMultipartForm` 后立即 `defer r.MultipartForm.RemoveAll()` 清理临时文件 | `internal/master/server/ops_handlers.go` |
+| **M6** | LDAP 搜索引入默认条目数上限（10000）、响应总字节上限（16 MiB）与单帧 BER 上限（4 MiB），并将网络操作超时调整为 20 秒以大于 15 秒 LDAP `timeLimit` | `internal/master/service/ldap_client.go` |
+| **M7** | `/api/agent/enroll`（20/min/IP）与 `/api/agent/tunnel`（30/min/IP）接入速率限制；Master `/install-agent.sh` 内嵌并支持 `/dl/{artifact}.sha256` 校验 Agent 二进制 SHA-256，支持通过 `MCUI_ENROLL_TOKEN` 环境变量传参 | `internal/master/server/server.go` |
+| **M8** | Agent `ProbeOutbound` 改为按出站 `insecure`/`allowInsecure` 字段决定是否跳过证书校验并强制 TLS 1.2+；`mcui-agent` 支持 `MCUI_ENROLL_TOKEN`/`MCUI_NODE_TOKEN` 环境变量与 `-enroll-token-file`/`-token-file`，CLI 直接传 Token 时打印安全告警 | `agent/api/probe.go`, `cmd/agent/main.go`, `agent/tunnel/client.go` |
+| **M9** | 移除 Mita 环境变量 `MITA_INSECURE_UDS=1` 并确保 `0700` 目录权限；修复 `safeRollback` 空密码撤销漏判、`Start()` 对 `lkgBlock` 检查及启动失败时残余 `config.json` 清理 | `internal/agent/core/mita/driver.go` |
+| **M10** | Xray 与 sing-box 配置渲染器取消静默吞掉 JSON 解析错误：`decodeOptionalSection`、`StreamSettings` 与 `Sniffing` 非空解析失败时直接返回错误并中止渲染，杜绝 TLS/REALITY 静默降级 | `xray/config.go`, `singbox/config.go` |
+| **M11** | Agent 数据目录与核心目录权限收紧至 `0700`，`config.Save` 改用同目录 `CreateTemp` + `Sync` + `Rename` 原子写入，Xray 安装改用随机临时文件/目录，`PerformSelfUpdate` 落盘前执行 `Sync()`，`handleInstallCoreArchive` 前置安装状态冲突检查 | `cmd/agent/main.go`, `agent/config/config.go`, `xray/driver.go`, `agent/api/server.go` |
+| **M12** | 安装脚本通过 `RETURN` trap 与 stdin/`--config` 避免 `master.env` 凭据残留与 `curl`/命令行凭据暴露；`compose.yaml` 固定镜像标签 `v1.3.0` 并收窄默认 `MCUI_TRUSTED_PROXIES`；Master 为 HTTPS 响应添加 HSTS、为独立订阅端点补充 `X-Frame-Options: DENY`，并补齐节点/证书/核心/入站/客户端等写接口 `AuditLog` 记录 | `scripts/install-master.sh`, `compose.yaml`, `server.go`, `certificate_handlers.go`, `ecosystem_handlers.go` |
