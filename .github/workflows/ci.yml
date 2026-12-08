@@ -51,7 +51,7 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint"
-          shellcheck scripts/validate-release-tag.sh
+          shellcheck scripts/install-master.sh scripts/validate-release-tag.sh docker-entrypoint.sh
           bash scripts/validate-release-tag.sh v1.0.0
           bash scripts/validate-release-tag.sh v1.0.0-rc.1
 

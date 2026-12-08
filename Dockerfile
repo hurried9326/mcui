@@ -37,7 +37,7 @@ RUN apk add --no-cache ca-certificates tzdata su-exec \
     && addgroup -S -g 10001 mcui \
     && adduser -S -D -H -u 10001 -G mcui mcui \
     && mkdir -p /app/bin /data \
-    && chown -R mcui:mcui /data
+    && chown -Rh mcui:mcui /data
 
 WORKDIR /app
 COPY --from=go-builder /out/mcui-master ./mcui-master
@@ -45,5 +45,7 @@ COPY --from=go-builder /out/bin/ ./bin/
 COPY --chmod=0755 docker-entrypoint.sh ./docker-entrypoint.sh
 
 EXPOSE 2053
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:2053/healthz >/dev/null 2>&1 || exit 1
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["-addr", ":2053", "-db", "/data/mcui.db", "-bin-dir", "/app/bin"]

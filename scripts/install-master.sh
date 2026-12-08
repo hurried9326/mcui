@@ -89,7 +89,29 @@ port_owned_by_caddy() {
 
 validate_domain() {
   local host=$1
-  [[ -n $host && $host =~ ^[A-Za-z0-9.-]+$ && $host == *.* && $host != .* && $host != *. && $host != *..* ]]
+  [[ -n $host && ${#host} -le 253 && $host =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]
+}
+
+validate_ip() {
+  local ip=$1
+  if [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    local IFS='.' o
+    local -a octets=()
+    read -r -a octets <<< "$ip"
+    for o in "${octets[@]}"; do
+      [[ $o == 0 || $o != 0* ]] || return 1
+      (( 10#$o >= 0 && 10#$o <= 255 )) || return 1
+    done
+    return 0
+  fi
+  if [[ $ip == *:* && $ip =~ ^[0-9A-Fa-f:]+$ ]]; then
+    [[ $ip != *:::* ]] || return 1
+    local dbl=${ip//::/}
+    (( ${#ip} - ${#dbl} <= 2 )) || return 1
+    [[ $ip != :[^:]* && $ip != *[^:]: ]] || return 1
+    return 0
+  fi
+  return 1
 }
 
 check_caddy_ports() {
@@ -446,7 +468,7 @@ check_service() {
   scheme=http
   grep -q '^MCUI_TLS_ARGS="-tls-cert ' "$CONFIG/master.env" && scheme=https
   for ((i=0; i<30; i++)); do
-    if systemctl is-active --quiet mcui-master && curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/" -o /dev/null; then
+    if systemctl is-active --quiet mcui-master && curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/install-agent.sh" -o /dev/null; then
       return 0
     fi
     sleep 1
@@ -692,7 +714,7 @@ install_master() {
       read -r -a ip_list <<< "${host//,/ }"
       ((${#ip_list[@]} > 0)) || fail '公网 IP 地址不能为空'
       for item in "${ip_list[@]}"; do
-        [[ $item =~ ^[0-9A-Fa-f.:]+$ ]] || fail "IP 地址格式无效：$item"
+        validate_ip "$item" || fail "IP 地址格式无效：$item"
       done
       host="${ip_list[*]}"
       cert_desc="公网 IP 自动签发 (${ip_list[*]})"
@@ -705,7 +727,7 @@ install_master() {
       [[ -f $cert && -f $key ]] || fail '指定的证书或私钥文件不存在'
       ask '面板域名或公网 IP: ' ''
       host=$REPLY
-      [[ -n $host && $host =~ ^[A-Za-z0-9.:-]+$ ]] || fail '域名或 IP 格式无效'
+      validate_domain "$host" || validate_ip "$host" || fail '域名或 IP 格式无效'
       cert_desc="已有证书 ($host)"
       ;;
     4)
@@ -800,8 +822,15 @@ install_master() {
   ok '主控服务已就绪'
 
   step '6/6' '安装管理命令与后续收尾'
-  install -m 755 "$0" /usr/local/bin/mcui
-  ok '已安装管理命令 /usr/local/bin/mcui'
+  if [[ -f ${BASH_SOURCE[0]:-} && -s ${BASH_SOURCE[0]:-} ]]; then
+    install -m 755 "${BASH_SOURCE[0]}" /usr/local/bin/mcui
+    ok '已安装管理命令 /usr/local/bin/mcui'
+  elif curl -fsSL "https://raw.githubusercontent.com/hurried9326/mcui/${version}/scripts/install-master.sh" -o /usr/local/bin/mcui; then
+    chmod 755 /usr/local/bin/mcui
+    ok '已安装管理命令 /usr/local/bin/mcui'
+  else
+    warn '当前通过管道安装且无法下载管理脚本，请稍后手动下载 install-master.sh 至 /usr/local/bin/mcui'
+  fi
 
   if [[ $mode == 4 ]]; then
     url="http://127.0.0.1:$port"
@@ -873,7 +902,7 @@ renew_cert() {
 }
 
 upgrade() {
-  local arch version dir
+  local arch version dir a
   arch=$(detect_arch)
   version=$(latest_version)
   dir=$(mktemp -d)
@@ -883,11 +912,21 @@ upgrade() {
   systemctl stop mcui-master
   cp -a "$DATA/mcui.db" "$DATA/mcui.db.backup"
   cp -a "$BASE/mcui-master" "$dir/previous-master"
+  for a in amd64 arm64; do
+    if [[ -f $BASE/bin/mcui-agent-linux-$a ]]; then
+      cp -a "$BASE/bin/mcui-agent-linux-$a" "$dir/previous-agent-$a"
+    fi
+  done
   install -m 755 "$dir/mcui-master-linux-$arch" "$BASE/mcui-master"
   install -m 755 "$dir/mcui-agent-linux-amd64" "$dir/mcui-agent-linux-arm64" "$BASE/bin/"
   systemctl start mcui-master
   if ! check_service; then
     install -m 755 "$dir/previous-master" "$BASE/mcui-master"
+    for a in amd64 arm64; do
+      if [[ -f $dir/previous-agent-$a ]]; then
+        install -m 755 "$dir/previous-agent-$a" "$BASE/bin/mcui-agent-linux-$a"
+      fi
+    done
     systemctl restart mcui-master || true
     fail "升级失败，旧程序已恢复。数据库备份位于 $DATA/mcui.db.backup"
   fi
@@ -976,6 +1015,41 @@ show_status_bar() {
   printf '  %b证书状态：%b %s\n' "$BOLD" "$PLAIN" "$tls_text"
 }
 
+reset_2fa() {
+  local target_user=${1:-}
+  if [[ -z $target_user ]]; then
+    ask '请输入要重置 2FA 的管理员用户名: ' ''
+    target_user=$REPLY
+  fi
+  [[ -n $target_user ]] || fail '用户名不能为空'
+  if id mcui >/dev/null 2>&1; then
+    su -s /bin/sh mcui -c "$(printf '%q -db %q -reset-totp-user %q' "$BASE/mcui-master" "$DATA/mcui.db" "$target_user")"
+  else
+    "$BASE/mcui-master" -db "$DATA/mcui.db" -reset-totp-user "$target_user"
+  fi
+  ok "已关闭用户 $target_user 的两步验证并吊销现有会话"
+}
+
+uninstall_master() {
+  local confirm purge
+  ask '确认卸载 MCUI 主控服务及程序文件？[y/N]: ' n
+  confirm=$REPLY
+  [[ $confirm =~ ^[Yy]([Ee][Ss])?$ ]] || { info '已取消卸载'; return 0; }
+  systemctl disable --now mcui-master >/dev/null 2>&1 || true
+  systemctl disable --now mcui-acme-renew.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/mcui-master.service /etc/systemd/system/mcui-acme-renew.service /etc/systemd/system/mcui-acme-renew.timer
+  systemctl daemon-reload
+  rm -rf "$BASE" "$CONFIG" /usr/local/bin/mcui
+  ask "是否同时删除数据库与证书目录 ($DATA, $ACME)？[y/N]: " n
+  purge=$REPLY
+  if [[ $purge =~ ^[Yy]([Ee][Ss])?$ ]]; then
+    rm -rf "$DATA" "$ACME"
+    ok 'MCUI 主控及全部数据已卸载'
+  else
+    ok "MCUI 主控已卸载（已保留数据目录 $DATA 与 $ACME）"
+  fi
+}
+
 pause_menu() {
   printf '\n%b按回车键返回主菜单...%b' "$YELLOW" "$PLAIN" >/dev/tty
   read -r _ </dev/tty
@@ -995,11 +1069,12 @@ menu() {
     printf '%b║%b  %b5.%b 查看运行日志      %b6.%b 升级主控版本        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
     printf '%b╟──────────────────────────────────────────────╢%b\n' "$CYAN" "$PLAIN"
     printf '%b║%b  %b7.%b 修改面板端口      %b8.%b 查看证书状态        %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
-    printf '%b║%b  %b9.%b 手动续期证书                             %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b║%b  %b9.%b 手动续期证书      %b10.%b 应急重置 2FA       %b║%b\n' "$CYAN" "$PLAIN" "$GREEN" "$PLAIN" "$GREEN" "$PLAIN" "$CYAN" "$PLAIN"
+    printf '%b║%b  %b11.%b 卸载 MCUI 主控                           %b║%b\n' "$CYAN" "$PLAIN" "$RED" "$PLAIN" "$CYAN" "$PLAIN"
     printf '%b╚══════════════════════════════════════════════╝%b\n' "$CYAN" "$PLAIN"
     show_status_bar
     printf '\n'
-    ask '请输入选项 [0-9]: ' ''
+    ask '请输入选项 [0-11]: ' ''
     case $REPLY in
       0) exit 0 ;;
       1) systemctl status mcui-master --no-pager || true ;;
@@ -1011,28 +1086,32 @@ menu() {
       7) change_port ;;
       8) show_cert_status ;;
       9) renew_cert ;;
-      *) warn '无效选项，请输入 0-9' ;;
+      10) reset_2fa ;;
+      11) uninstall_master; exit 0 ;;
+      *) warn '无效选项，请输入 0-11' ;;
     esac
     pause_menu
   done
 }
 
 case ${1:-menu} in
-  install) shift; install_master "${1:-}" ;;
-  menu)    menu ;;
-  status)  require_root; systemctl status mcui-master --no-pager || true ;;
-  start)   require_root; systemctl start mcui-master && ok '主控服务已启动' ;;
-  stop)    require_root; systemctl stop mcui-master && ok '主控服务已停止' ;;
-  restart) require_root; systemctl restart mcui-master && ok '主控服务已重启' ;;
-  log)     require_root; journalctl -u mcui-master -n 100 --no-pager ;;
-  upgrade) require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; upgrade ;;
-  port)    require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; change_port ;;
-  cert)    require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; show_cert_status ;;
-  renew)   require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; renew_cert ;;
+  install)   shift; install_master "${1:-}" ;;
+  menu)      menu ;;
+  status)    require_root; systemctl status mcui-master --no-pager || true ;;
+  start)     require_root; systemctl start mcui-master && ok '主控服务已启动' ;;
+  stop)      require_root; systemctl stop mcui-master && ok '主控服务已停止' ;;
+  restart)   require_root; systemctl restart mcui-master && ok '主控服务已重启' ;;
+  log)       require_root; journalctl -u mcui-master -n 100 --no-pager ;;
+  upgrade)   require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; upgrade ;;
+  port)      require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; change_port ;;
+  cert)      require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; show_cert_status ;;
+  renew)     require_root; [[ -f $CONFIG/master.env ]] || fail '未检测到 MCUI 安装'; renew_cert ;;
+  reset-2fa) shift; require_root; [[ -f $DATA/mcui.db ]] || fail '未检测到数据库'; reset_2fa "${1:-}" ;;
+  uninstall) require_root; uninstall_master ;;
   *)
     printf '用法：\n' >&2
     printf '  install-master.sh install [版本]   安装 MCUI 主控\n' >&2
-    printf '  mcui [menu|status|start|stop|restart|log|upgrade|port|cert|renew]\n' >&2
+    printf '  mcui [menu|status|start|stop|restart|log|upgrade|port|cert|renew|reset-2fa|uninstall]\n' >&2
     exit 1
     ;;
 esac
