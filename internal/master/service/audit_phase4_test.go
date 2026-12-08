@@ -160,7 +160,7 @@ func TestPhase4MieruCloneAndMoveUpdatesPortRange(t *testing.T) {
 		CoreType:       proto.CoreMita,
 		Port:           8443,
 		Protocol:       proto.ProtocolMieru,
-		Settings:       json.RawMessage(`{"portRange":"8443"}`),
+		Settings:       json.RawMessage(`{"portRange":"8443-8450"}`),
 		StreamSettings: json.RawMessage(`{"network":"tcp"}`),
 	})
 	if err != nil {
@@ -175,8 +175,8 @@ func TestPhase4MieruCloneAndMoveUpdatesPortRange(t *testing.T) {
 	}
 	var cs map[string]any
 	_ = json.Unmarshal([]byte(cloned.Settings), &cs)
-	if cs["portRange"] != "9443" {
-		t.Fatalf("cloned portRange = %v, want 9443", cs["portRange"])
+	if cs["portRange"] != "9443-9443" {
+		t.Fatalf("cloned portRange = %v, want 9443-9443", cs["portRange"])
 	}
 
 	moved, err := ibSvc.MoveInbound(context.Background(), cloned.ID, MoveInboundInput{
@@ -188,8 +188,8 @@ func TestPhase4MieruCloneAndMoveUpdatesPortRange(t *testing.T) {
 	}
 	var ms map[string]any
 	_ = json.Unmarshal([]byte(moved.Settings), &ms)
-	if ms["portRange"] != "9555" {
-		t.Fatalf("moved portRange = %v, want 9555", ms["portRange"])
+	if ms["portRange"] != "9555-9555" {
+		t.Fatalf("moved portRange = %v, want 9555-9555", ms["portRange"])
 	}
 }
 

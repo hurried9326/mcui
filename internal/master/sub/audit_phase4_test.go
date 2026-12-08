@@ -50,7 +50,7 @@ func TestPhase4MieruHostRulePortOverrideAndSingboxShadowTLSFilter(t *testing.T) 
 		Enable:         true,
 		Port:           8443,
 		Protocol:       proto.ProtocolMieru,
-		Settings:       `{"portRange":"8443"}`,
+		Settings:       `{"portRange":"8443-8450"}`,
 		StreamSettings: `{"network":"tcp"}`,
 	}
 	gdb.Create(&ib)
@@ -72,8 +72,8 @@ func TestPhase4MieruHostRulePortOverrideAndSingboxShadowTLSFilter(t *testing.T) 
 	if len(bundle.Links) != 1 || !strings.Contains(bundle.Links[0], "port=2053") {
 		t.Fatalf("expected Mieru share link port=2053, got %v", bundle.Links)
 	}
-	if len(bundle.LinkItems) != 1 || !strings.Contains(bundle.LinkItems[0].ClashConfig, "port-range: '2053'") {
-		t.Fatalf("expected Mieru Clash config port-range: '2053', got %+v", bundle.LinkItems)
+	if len(bundle.LinkItems) != 1 || !strings.Contains(bundle.LinkItems[0].ClashConfig, "port: 2053") {
+		t.Fatalf("expected Mieru Clash config port: 2053, got %+v", bundle.LinkItems)
 	}
 
 	// Verify skipping shadowsocks also removes its orphan shadowtls detour outbound.

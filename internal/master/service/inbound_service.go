@@ -540,7 +540,9 @@ func updateMieruSettingsPortRange(rawSettings string, newPort int) string {
 	if err := json.Unmarshal([]byte(rawSettings), &m); err != nil || m == nil {
 		m = make(map[string]any)
 	}
-	m["portRange"] = fmt.Sprintf("%d", newPort)
+	if existing, _ := m["portRange"].(string); strings.TrimSpace(existing) != "" {
+		m["portRange"] = fmt.Sprintf("%d-%d", newPort, newPort)
+	}
 	out, err := json.Marshal(m)
 	if err != nil {
 		return rawSettings

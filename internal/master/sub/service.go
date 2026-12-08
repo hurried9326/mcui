@@ -179,7 +179,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 					if addrPort > 0 {
 						effIb.Port = addrPort
 						if effIb.CoreType == proto.CoreMita {
-							effIb.Settings = overrideMieruPortRange(effIb.Settings, addrPort)
+							effIb.Settings = clearMieruPortRange(effIb.Settings)
 						}
 					}
 					baseRemark := strings.TrimSpace(rule.Remark)
@@ -700,12 +700,12 @@ func ensureSubMap(parent map[string]any, key string) map[string]any {
 	return m
 }
 
-func overrideMieruPortRange(rawSettings string, port int) string {
+func clearMieruPortRange(rawSettings string) string {
 	var settings map[string]any
 	if err := json.Unmarshal([]byte(rawSettings), &settings); err != nil || settings == nil {
-		settings = make(map[string]any)
+		return rawSettings
 	}
-	settings["portRange"] = strconv.Itoa(port)
+	delete(settings, "portRange")
 	if raw, err := json.Marshal(settings); err == nil {
 		return string(raw)
 	}
@@ -717,7 +717,7 @@ func applyHostRuleToInbound(ib model.Inbound, rule model.InboundHostRule) model.
 	if rule.Port > 0 {
 		eff.Port = rule.Port
 		if eff.CoreType == proto.CoreMita {
-			eff.Settings = overrideMieruPortRange(eff.Settings, rule.Port)
+			eff.Settings = clearMieruPortRange(eff.Settings)
 		}
 	}
 	var stream map[string]any
