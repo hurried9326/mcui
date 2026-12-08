@@ -443,7 +443,11 @@ func (s *Server) SubscriptionHandler() http.Handler {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Public: Agent bootstrap script, binary download, enrollment, tunnel, and ACME HTTP-01 challenge
+	// Public: Agent bootstrap script, binary download, enrollment, tunnel, healthz, and ACME HTTP-01 challenge
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
 	mux.HandleFunc("GET /install-agent.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /dl/{artifact}", s.handleDownloadAgentBinary)
 	mux.HandleFunc("POST /api/agent/enroll", s.handleAgentEnroll)
@@ -628,7 +632,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) isPublicRootEndpoint(p string) bool {
-	return p == "/install-agent.sh" ||
+	return p == "/healthz" ||
+		p == "/install-agent.sh" ||
 		strings.HasPrefix(p, "/dl/") ||
 		p == "/api/agent/enroll" ||
 		p == "/api/agent/tunnel" ||
@@ -827,7 +832,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, us
 
 func (s *Server) handleGetAgentUpdateSettings(w http.ResponseWriter, r *http.Request, _ *model.User) {
 	refresh := r.URL.Query().Get("refresh") == "1"
-	settings, _ := s.agentUpdateSvc.GetSettings(r.Context(), refresh)
+	settings, err := s.agentUpdateSvc.GetSettings(r.Context(), refresh)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.AgentUpdateSettings]{
 		Success: true,
 		Obj:     settings,
@@ -842,7 +851,12 @@ func (s *Server) handleUpdateAgentUpdateSettings(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	settings, _ := s.agentUpdateSvc.UpdateSettings(r.Context(), body.CheckDev)
+	settings, err := s.agentUpdateSvc.UpdateSettings(r.Context(), body.CheckDev)
+	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "settings.agent_update", "agent-update", err.Error(), false)
+		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
+		return
+	}
 	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.agent_update", "agent-update", fmt.Sprintf("checkDev=%v", settings.CheckDev), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.AgentUpdateSettings]{
 		Success: true,

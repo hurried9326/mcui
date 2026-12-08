@@ -48,11 +48,12 @@ type NotificationSettings struct {
 	SMTPTo       string `json:"smtpTo,omitempty"`
 	SMTPUseTLS   bool   `json:"smtpUseTls"`
 
-	OnNodeOffline bool `json:"onNodeOffline"`
-	OnCoreCrash   bool `json:"onCoreCrash"`
-	OnClientQuota bool `json:"onClientQuota"`
-	OnCertExpiry  bool `json:"onCertExpiry"`
-	OnLoginAlert  bool `json:"onLoginAlert"`
+	OnNodeOffline  bool `json:"onNodeOffline"`
+	OnCoreCrash    bool `json:"onCoreCrash"`
+	OnClientQuota  bool `json:"onClientQuota"`
+	OnCertExpiry   bool `json:"onCertExpiry"`
+	OnLoginAlert   bool `json:"onLoginAlert"`
+	OnRealityWatch bool `json:"onRealityWatch"`
 }
 
 type NotifyService struct {
@@ -69,13 +70,14 @@ func NewNotifyService(gdb *gorm.DB) *NotifyService {
 
 func defaultNotificationSettings() NotificationSettings {
 	return NotificationSettings{
-		SMTPPort:      587,
-		SMTPUseTLS:    true,
-		OnNodeOffline: true,
-		OnCoreCrash:   true,
-		OnClientQuota: true,
-		OnCertExpiry:  true,
-		OnLoginAlert:  true,
+		SMTPPort:       587,
+		SMTPUseTLS:     true,
+		OnNodeOffline:  true,
+		OnCoreCrash:    true,
+		OnClientQuota:  true,
+		OnCertExpiry:   true,
+		OnLoginAlert:   true,
+		OnRealityWatch: true,
 	}
 }
 
@@ -227,6 +229,10 @@ func (s *NotifyService) dispatch(ctx context.Context, eventType, title, body str
 			}
 		case "login_alert":
 			if !cfg.OnLoginAlert {
+				return nil
+			}
+		case "reality_watch":
+			if !cfg.OnRealityWatch {
 				return nil
 			}
 		}

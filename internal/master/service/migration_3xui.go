@@ -216,6 +216,23 @@ func (s *BackupService) Import3xUI(ctx context.Context, dbBytes []byte, nodeID u
 				sniffing = `{"enabled":true,"destOverride":["http","tls","quic"]}`
 			}
 
+			if err := validateInboundInput(InboundInput{
+				NodeID:          nodeID,
+				CoreType:        coreType,
+				Remark:          remark,
+				Listen:          listen,
+				ConnectIPFamily: "ipv4",
+				Port:            xib.Port,
+				Protocol:        mappedProto,
+				Settings:        json.RawMessage(cleanedSettings),
+				StreamSettings:  json.RawMessage(streamSettings),
+				Sniffing:        json.RawMessage(sniffing),
+			}); err != nil {
+				report.InboundsSkipped++
+				report.Warnings = append(report.Warnings, fmt.Sprintf("跳过不兼容入站 #%d (%s): %v", xib.ID, remark, err))
+				continue
+			}
+
 			ib := model.Inbound{
 				NodeID:          nodeID,
 				CoreType:        coreType,

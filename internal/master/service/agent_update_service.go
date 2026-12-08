@@ -30,6 +30,7 @@ const (
 	agentUpdateCheckDevKey     = "agent_update_check_dev"
 	agentReleaseCacheTTL       = 15 * time.Minute
 	maxAgentBinaryDownloadSize = 128 << 20 // 128 MiB
+	agentUpdateTimeout         = 6 * time.Minute
 )
 
 type AgentUpdateSettings struct {
@@ -61,6 +62,7 @@ type nodeUpdateStatus struct {
 	State         string
 	Error         string
 	TargetVersion string
+	StartedAt     time.Time
 }
 
 type AgentUpdateService struct {
@@ -187,8 +189,15 @@ func (s *AgentUpdateService) RecordReport(nodeID uint, rep proto.AgentReport) {
 	s.mu.Lock()
 	s.canSelfUpdate[nodeID] = rep.CanSelfUpdate
 	st, ok := s.nodeStates[nodeID]
-	if ok && st.State == "updating" && st.TargetVersion != "" && rep.AgentVersion == st.TargetVersion {
-		delete(s.nodeStates, nodeID)
+	if ok && st.State == "updating" {
+		if st.TargetVersion != "" && rep.AgentVersion == st.TargetVersion {
+			delete(s.nodeStates, nodeID)
+		} else if !st.StartedAt.IsZero() && time.Since(st.StartedAt) > agentUpdateTimeout {
+			s.nodeStates[nodeID] = nodeUpdateStatus{
+				State: "failed",
+				Error: "agent update timed out without reporting target version",
+			}
+		}
 	}
 	shouldTriggerAsync := s.fetchedAt.IsZero() && !s.refreshing
 	s.mu.Unlock()
@@ -517,6 +526,18 @@ func (s *AgentUpdateService) EnrichNode(node *model.Node) {
 	canSelf := s.canSelfUpdate[node.ID]
 	st := s.nodeStates[node.ID]
 	s.mu.RUnlock()
+	if st.State == "updating" && !st.StartedAt.IsZero() && time.Since(st.StartedAt) > agentUpdateTimeout {
+		s.mu.Lock()
+		if cur, ok := s.nodeStates[node.ID]; ok && cur.State == "updating" && !cur.StartedAt.IsZero() && time.Since(cur.StartedAt) > agentUpdateTimeout {
+			cur = nodeUpdateStatus{
+				State: "failed",
+				Error: "agent update timed out without reporting target version",
+			}
+			s.nodeStates[node.ID] = cur
+		}
+		st = s.nodeStates[node.ID]
+		s.mu.Unlock()
+	}
 
 	node.AgentCanSelfUpdate = canSelf
 	node.AgentUpdateState = st.State
@@ -565,8 +586,12 @@ func (s *AgentUpdateService) TriggerNodeUpdate(ctx context.Context, nodeID uint)
 		return nil, errors.New("当前 Agent 版本不支持远程一键更新，请先通过「操作命令」手动更新一次")
 	}
 	if st := s.nodeStates[nodeID]; st.State == "updating" {
-		s.mu.Unlock()
-		return nil, errors.New("agent update is already in progress")
+		if !st.StartedAt.IsZero() && time.Since(st.StartedAt) > agentUpdateTimeout {
+			delete(s.nodeStates, nodeID)
+		} else {
+			s.mu.Unlock()
+			return nil, errors.New("agent update is already in progress")
+		}
 	}
 	s.mu.Unlock()
 
@@ -587,6 +612,7 @@ func (s *AgentUpdateService) TriggerNodeUpdate(ctx context.Context, nodeID uint)
 	s.nodeStates[nodeID] = nodeUpdateStatus{
 		State:         "updating",
 		TargetVersion: rel.Version,
+		StartedAt:     time.Now(),
 	}
 	s.mu.Unlock()
 	s.broadcastNode(nodeID)
@@ -690,22 +716,34 @@ func (s *AgentUpdateService) ensureBinaryCached(ctx context.Context, version str
 	}
 
 	targetPath := filepath.Join(cacheDir, fmt.Sprintf("mcui-agent-%s-linux-%s", version, asset.Arch))
-	tmpPath := targetPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.CreateTemp(cacheDir, fmt.Sprintf(".mcui-agent-%s-linux-%s-*.tmp", version, asset.Arch))
 	if err != nil {
 		return cachedBinaryFile{}, err
 	}
+	tmpPath := f.Name()
 
 	hasher := sha256.New()
 	n, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, maxAgentBinaryDownloadSize+1))
+	var syncErr error
+	if copyErr == nil {
+		syncErr = f.Sync()
+	}
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(tmpPath)
 		return cachedBinaryFile{}, copyErr
 	}
+	if syncErr != nil {
+		_ = os.Remove(tmpPath)
+		return cachedBinaryFile{}, syncErr
+	}
 	if closeErr != nil {
 		_ = os.Remove(tmpPath)
 		return cachedBinaryFile{}, closeErr
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		_ = os.Remove(tmpPath)
+		return cachedBinaryFile{}, err
 	}
 	if n > maxAgentBinaryDownloadSize {
 		_ = os.Remove(tmpPath)

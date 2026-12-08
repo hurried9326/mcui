@@ -447,6 +447,8 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 		hostRules      []model.InboundHostRule
 		realityWatches []model.RealityWatch
 		apiTokens      []model.APIToken
+		auditLogs      []model.AuditLog
+		subLogs        []model.SubAccessLog
 	)
 	_ = snapDB.Find(&nodes).Error
 	_ = snapDB.Find(&nodeCores).Error
@@ -462,6 +464,12 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 	_ = snapDB.Find(&hostRules).Error
 	_ = snapDB.Find(&realityWatches).Error
 	_ = snapDB.Find(&apiTokens).Error
+	if snapDB.Migrator().HasTable(&model.AuditLog{}) {
+		_ = snapDB.Find(&auditLogs).Error
+	}
+	if snapDB.Migrator().HasTable(&model.SubAccessLog{}) {
+		_ = snapDB.Find(&subLogs).Error
+	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tables := []any{
@@ -480,6 +488,8 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 			&model.User{},
 			&model.TrafficStat{},
 			&model.NodeUptimeStat{},
+			&model.AuditLog{},
+			&model.SubAccessLog{},
 		}
 		for _, tbl := range tables {
 			if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(tbl).Error; err != nil {
@@ -543,19 +553,39 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 			}
 		}
 		if len(trafficStats) > 0 {
-			_ = tx.CreateInBatches(&trafficStats, 200).Error
+			if err := tx.CreateInBatches(&trafficStats, 200).Error; err != nil {
+				return err
+			}
 		}
 		if len(uptimeStats) > 0 {
-			_ = tx.CreateInBatches(&uptimeStats, 200).Error
+			if err := tx.CreateInBatches(&uptimeStats, 200).Error; err != nil {
+				return err
+			}
 		}
 		if len(hostRules) > 0 {
-			_ = tx.CreateInBatches(&hostRules, 200).Error
+			if err := tx.CreateInBatches(&hostRules, 200).Error; err != nil {
+				return err
+			}
 		}
 		if len(realityWatches) > 0 {
-			_ = tx.CreateInBatches(&realityWatches, 200).Error
+			if err := tx.CreateInBatches(&realityWatches, 200).Error; err != nil {
+				return err
+			}
 		}
 		if len(apiTokens) > 0 {
-			_ = tx.CreateInBatches(&apiTokens, 200).Error
+			if err := tx.CreateInBatches(&apiTokens, 200).Error; err != nil {
+				return err
+			}
+		}
+		if len(auditLogs) > 0 {
+			if err := tx.CreateInBatches(&auditLogs, 200).Error; err != nil {
+				return err
+			}
+		}
+		if len(subLogs) > 0 {
+			if err := tx.CreateInBatches(&subLogs, 200).Error; err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -566,9 +596,41 @@ func (s *BackupService) RestoreSnapshot(ctx context.Context, raw []byte, passphr
 	if hasACME {
 		srcACME := filepath.Join(tmpDir, "acme")
 		dstACME := s.acmeDir()
-		_ = os.RemoveAll(dstACME)
-		if err := copyDirTree(srcACME, dstACME); err != nil {
-			return nil, fmt.Errorf("restore acme directory: %w", err)
+		parentDir := filepath.Dir(dstACME)
+		if err := os.MkdirAll(parentDir, 0o700); err != nil {
+			return nil, fmt.Errorf("prepare acme parent directory: %w", err)
+		}
+		stageACME, err := os.MkdirTemp(parentDir, ".acme-restore-*")
+		if err != nil {
+			return nil, fmt.Errorf("prepare acme staging directory: %w", err)
+		}
+		if err := copyDirTree(srcACME, stageACME); err != nil {
+			_ = os.RemoveAll(stageACME)
+			return nil, fmt.Errorf("stage acme directory: %w", err)
+		}
+		backupACME := ""
+		if _, statErr := os.Stat(dstACME); statErr == nil {
+			tmpOld, mkErr := os.MkdirTemp(parentDir, ".acme-backup-*")
+			if mkErr != nil {
+				_ = os.RemoveAll(stageACME)
+				return nil, fmt.Errorf("prepare acme backup directory: %w", mkErr)
+			}
+			_ = os.RemoveAll(tmpOld)
+			if err := os.Rename(dstACME, tmpOld); err != nil {
+				_ = os.RemoveAll(stageACME)
+				return nil, fmt.Errorf("backup existing acme directory: %w", err)
+			}
+			backupACME = tmpOld
+		}
+		if err := os.Rename(stageACME, dstACME); err != nil {
+			if backupACME != "" {
+				_ = os.Rename(backupACME, dstACME)
+			}
+			_ = os.RemoveAll(stageACME)
+			return nil, fmt.Errorf("activate restored acme directory: %w", err)
+		}
+		if backupACME != "" {
+			_ = os.RemoveAll(backupACME)
 		}
 	}
 

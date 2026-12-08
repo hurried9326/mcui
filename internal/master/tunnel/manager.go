@@ -178,13 +178,15 @@ func (m *Manager) AcceptWebSocket(w http.ResponseWriter, r *http.Request, nodeID
 
 	go func() {
 		_ = srv.Serve(session)
+		wasCurrent := false
 		m.mu.Lock()
 		if cur, ok := m.sessions[nodeID]; ok && cur == ns {
 			delete(m.sessions, nodeID)
+			wasCurrent = true
 		}
 		m.mu.Unlock()
 		_ = session.Close()
-		if onClosed != nil {
+		if wasCurrent && onClosed != nil {
 			onClosed(nodeID)
 		}
 	}()
@@ -323,6 +325,10 @@ func (m *Manager) DeployCertificate(ctx context.Context, nodeID uint, req proto.
 	var out proto.DeployCertificateResponse
 	err := m.doJSON(ctx, nodeID, http.MethodPut, "/v1/certificates/"+url.PathEscape(req.ID), req, &out)
 	return out, err
+}
+
+func (m *Manager) DeleteCertificate(ctx context.Context, nodeID uint, id string) error {
+	return m.doJSON(ctx, nodeID, http.MethodDelete, "/v1/certificates/"+url.PathEscape(id), nil, nil)
 }
 
 func (m *Manager) CoreAction(ctx context.Context, nodeID uint, coreType proto.CoreType, action string) (proto.CoreStatus, error) {

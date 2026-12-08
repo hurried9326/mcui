@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -138,6 +139,12 @@ func (s *NodeService) DeleteNode(nodeID uint) error {
 			if err := tx.Where("inbound_id IN ?", inboundIDs).Delete(&model.ClientInbound{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Where("inbound_id IN ?", inboundIDs).Delete(&model.InboundHostRule{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("inbound_id IN ?", inboundIDs).Delete(&model.RealityWatch{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("id IN ?", inboundIDs).Delete(&model.Inbound{}).Error; err != nil {
 				return err
 			}
@@ -151,6 +158,43 @@ func (s *NodeService) DeleteNode(nodeID uint) error {
 		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeSingboxConfig{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeUptimeStat{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("node_id = ?", nodeID).Delete(&model.TrafficStat{}).Error; err != nil {
+			return err
+		}
+
+		// Remove deleted nodeID from any ManagedCertificate.NodeIDs JSON arrays.
+		var certs []model.ManagedCertificate
+		if err := tx.Find(&certs).Error; err != nil {
+			return err
+		}
+		for _, cert := range certs {
+			var ids []uint
+			if err := json.Unmarshal([]byte(cert.NodeIDs), &ids); err != nil || len(ids) == 0 {
+				continue
+			}
+			filtered := make([]uint, 0, len(ids))
+			changed := false
+			for _, id := range ids {
+				if id == nodeID {
+					changed = true
+					continue
+				}
+				filtered = append(filtered, id)
+			}
+			if changed {
+				raw, err := json.Marshal(filtered)
+				if err != nil {
+					return err
+				}
+				if err := tx.Model(&model.ManagedCertificate{}).Where("id = ?", cert.ID).Update("node_ids", string(raw)).Error; err != nil {
+					return err
+				}
+			}
+		}
+
 		return tx.Delete(&model.Node{}, nodeID).Error
 	})
 }

@@ -534,6 +534,20 @@ func (s *InboundService) ReorderInbounds(orderedIDs []uint) error {
 	})
 }
 
+// updateMieruSettingsPortRange rewrites settings.portRange when a Mieru inbound is cloned or moved to a different port.
+func updateMieruSettingsPortRange(rawSettings string, newPort int) string {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(rawSettings), &m); err != nil || m == nil {
+		m = make(map[string]any)
+	}
+	m["portRange"] = fmt.Sprintf("%d", newPort)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return rawSettings
+	}
+	return string(out)
+}
+
 func (s *InboundService) CloneInbound(ctx context.Context, id uint, req CloneInboundInput) (*model.Inbound, error) {
 	var src model.Inbound
 	if err := s.db.First(&src, id).Error; err != nil {
@@ -592,6 +606,10 @@ func (s *InboundService) CloneInbound(ctx context.Context, id uint, req CloneInb
 	var maxOrder int
 	_ = s.db.Model(&model.Inbound{}).Select("COALESCE(MAX(sort_order), -10)").Scan(&maxOrder).Error
 	suffix, _ := crypto.RandomHex(4)
+	clonedSettings := src.Settings
+	if src.CoreType == proto.CoreMita && port != src.Port {
+		clonedSettings = updateMieruSettingsPortRange(src.Settings, port)
+	}
 	cloned := model.Inbound{
 		NodeID:          targetNodeID,
 		CoreType:        src.CoreType,
@@ -603,7 +621,7 @@ func (s *InboundService) CloneInbound(ctx context.Context, id uint, req CloneInb
 		ConnectIPFamily: src.ConnectIPFamily,
 		Port:            port,
 		Protocol:        src.Protocol,
-		Settings:        src.Settings,
+		Settings:        clonedSettings,
 		StreamSettings:  src.StreamSettings,
 		Sniffing:        src.Sniffing,
 	}
@@ -702,6 +720,9 @@ func (s *InboundService) MoveInbound(ctx context.Context, id uint, req MoveInbou
 	updates := map[string]any{
 		"node_id": req.TargetNodeID,
 		"port":    nextPort,
+	}
+	if ib.CoreType == proto.CoreMita && nextPort != ib.Port {
+		updates["settings"] = updateMieruSettingsPortRange(ib.Settings, nextPort)
 	}
 	if remark := strings.TrimSpace(req.Remark); remark != "" {
 		updates["remark"] = remark

@@ -18,6 +18,7 @@ type SubscriptionNodeInfo struct {
 	Protocol      string `json:"protocol"`
 	Port          int    `json:"port"`
 	Link          string `json:"link"`
+	ClashConfig   string `json:"clashConfig,omitempty"`
 }
 
 type SubscriptionInfo struct {
@@ -149,9 +150,6 @@ func BuildSubscriptionInfoWithLang(bundle *SubscriptionBundle, originURL, subPat
 
 	nodes := make([]SubscriptionNodeInfo, 0, len(bundle.LinkItems))
 	for _, item := range bundle.LinkItems {
-		if item.Link == "" {
-			continue
-		}
 		nodes = append(nodes, SubscriptionNodeInfo{
 			NodeName:      item.NodeName,
 			InboundRemark: item.InboundRemark,
@@ -159,6 +157,7 @@ func BuildSubscriptionInfoWithLang(bundle *SubscriptionBundle, originURL, subPat
 			Protocol:      string(item.Protocol),
 			Port:          item.Port,
 			Link:          item.Link,
+			ClashConfig:   item.ClashConfig,
 		})
 	}
 
@@ -238,16 +237,20 @@ func formatResetPolicyLang(reset string, day int, isEn bool) string {
 		}
 		return "每日自动重置"
 	case "weekly":
+		wd := day
+		if wd == 0 {
+			wd = 7
+		}
 		if isEn {
-			weekdays := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
-			if day >= 0 && day < len(weekdays) {
-				return "Resets weekly (" + weekdays[day] + ")"
+			weekdays := []string{"", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+			if wd >= 1 && wd < len(weekdays) {
+				return "Resets weekly (" + weekdays[wd] + ")"
 			}
 			return "Resets weekly"
 		}
-		weekdays := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-		if day >= 0 && day < len(weekdays) {
-			return "每周自动重置 (" + weekdays[day] + ")"
+		weekdays := []string{"", "周一", "周二", "周三", "周四", "周五", "周六", "周日"}
+		if wd >= 1 && wd < len(weekdays) {
+			return "每周自动重置 (" + weekdays[wd] + ")"
 		}
 		return "每周自动重置"
 	case "monthly":
@@ -633,7 +636,9 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
               {{if gt $node.Port 0}}<span>{{$.L.PortLabel}}: {{$node.Port}}</span>{{end}}
             </div>
           </div>
+          {{if or $node.Link $node.ClashConfig}}
           <button type="button" class="btn" data-node-idx="{{$idx}}">{{$.L.CopyLink}}</button>
+          {{end}}
         </div>
         {{end}}
       </div>
@@ -736,8 +741,8 @@ var subPageTmpl = template.Must(template.New("subpage").Parse(`<!doctype html>
         btn.addEventListener('click', function () {
           var idx = parseInt(btn.getAttribute('data-node-idx') || '-1', 10);
           var nodes = Array.isArray(data.nodes) ? data.nodes : [];
-          if (nodes[idx] && nodes[idx].link) {
-            copyText(nodes[idx].link);
+          if (nodes[idx] && (nodes[idx].link || nodes[idx].clashConfig)) {
+            copyText(nodes[idx].link || nodes[idx].clashConfig);
           }
         });
       });

@@ -411,17 +411,24 @@ func (s *RealityWatchService) evaluateInbound(ctx context.Context, inboundID uin
 			spHost := realityHostFromTarget(sp)
 			spProbe := s.probeFromNode(ctx, ib.NodeID, sp, spHost)
 			if spProbe.OK {
-				if err := s.switchInboundRealityTarget(ctx, &ib, sp, spHost); err == nil {
+				syncErr := s.switchInboundRealityTarget(ctx, &ib, sp, spHost)
+				if syncErr == nil || errors.Is(syncErr, errRealitySwitchReconcilePending) {
 					switchedTo = sp
 					row.FailCount = 0
 					row.LastOK = true
 					row.LastLatencyMs = spProbe.LatencyMs
-					row.LastReason = ""
+					reason := fmt.Sprintf("auto-switched after %d failures: %s", realityWatchFailLimit, probe.Error)
+					if errors.Is(syncErr, errRealitySwitchReconcilePending) {
+						row.LastReason = "switched; node sync pending"
+						reason += " (node sync pending)"
+					} else {
+						row.LastReason = ""
+					}
 					events = append([]RealityWatchEvent{{
 						At:     now,
 						From:   target,
 						To:     sp,
-						Reason: fmt.Sprintf("auto-switched after %d failures: %s", realityWatchFailLimit, probe.Error),
+						Reason: reason,
 					}}, events...)
 					if s.notify != nil {
 						s.notify("reality_watch", "REALITY 伪装目标自动切换: "+ib.Remark,
@@ -452,6 +459,8 @@ func (s *RealityWatchService) evaluateInbound(ctx context.Context, inboundID uin
 	return view, nil
 }
 
+var errRealitySwitchReconcilePending = errors.New("reconcile pending after REALITY target switch")
+
 func (s *RealityWatchService) switchInboundRealityTarget(ctx context.Context, ib *model.Inbound, newTarget, newSNI string) error {
 	var stream map[string]any
 	if err := json.Unmarshal([]byte(ib.StreamSettings), &stream); err != nil || stream == nil {
@@ -476,7 +485,13 @@ func (s *RealityWatchService) switchInboundRealityTarget(ctx context.Context, ib
 	}
 	ib.StreamSettings = string(raw)
 	if s.reconcile != nil {
-		_ = s.reconcile.ReconcileNode(ctx, ib.NodeID)
+		if err := s.reconcile.ReconcileNode(ctx, ib.NodeID); err != nil {
+			_ = s.db.Model(&model.Node{}).Where("id = ?", ib.NodeID).Update("config_dirty", true).Error
+			return fmt.Errorf("%w: %v", errRealitySwitchReconcilePending, err)
+		}
+	} else {
+		_ = s.db.Model(&model.Node{}).Where("id = ?", ib.NodeID).Update("config_dirty", true).Error
+		return errRealitySwitchReconcilePending
 	}
 	return nil
 }

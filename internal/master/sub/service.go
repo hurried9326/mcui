@@ -127,7 +127,7 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 		if uri != "" {
 			bundle.Links = append(bundle.Links, uri)
 		}
-		if uri != "" || clashCfg != "" {
+		if uri != "" || clashCfg != "" || len(sbItems) > 0 {
 			bundle.LinkItems = append(bundle.LinkItems, ShareLinkItem{
 				CoreType:      ib.CoreType,
 				NodeID:        node.ID,
@@ -178,6 +178,9 @@ func (s *Service) BuildBySubID(subID string, appendNode ...bool) (*SubscriptionB
 					effIb := baseEffIb
 					if addrPort > 0 {
 						effIb.Port = addrPort
+						if effIb.CoreType == proto.CoreMita {
+							effIb.Settings = overrideMieruPortRange(effIb.Settings, addrPort)
+						}
 					}
 					baseRemark := strings.TrimSpace(rule.Remark)
 					if baseRemark == "" {
@@ -697,10 +700,25 @@ func ensureSubMap(parent map[string]any, key string) map[string]any {
 	return m
 }
 
+func overrideMieruPortRange(rawSettings string, port int) string {
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(rawSettings), &settings); err != nil || settings == nil {
+		settings = make(map[string]any)
+	}
+	settings["portRange"] = strconv.Itoa(port)
+	if raw, err := json.Marshal(settings); err == nil {
+		return string(raw)
+	}
+	return rawSettings
+}
+
 func applyHostRuleToInbound(ib model.Inbound, rule model.InboundHostRule) model.Inbound {
 	eff := ib
 	if rule.Port > 0 {
 		eff.Port = rule.Port
+		if eff.CoreType == proto.CoreMita {
+			eff.Settings = overrideMieruPortRange(eff.Settings, rule.Port)
+		}
 	}
 	var stream map[string]any
 	if err := json.Unmarshal([]byte(ib.StreamSettings), &stream); err != nil || stream == nil {

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -250,8 +251,31 @@ func (s *ACMEService) Delete(id string) error {
 	if !certificateIDRE.MatchString(id) {
 		return errors.New("invalid certificate id")
 	}
+	var row model.ManagedCertificate
+	err := s.db.First(&row, "id = ?", id).Error
+	if err != nil {
+		return err
+	}
 	if err := s.db.Delete(&model.ManagedCertificate{}, "id = ?", id).Error; err != nil {
 		return err
+	}
+	if s.tunnels != nil {
+		var nodeIDs []uint
+		_ = json.Unmarshal([]byte(row.NodeIDs), &nodeIDs)
+		var paths map[string]ManagedCertificatePaths
+		_ = json.Unmarshal([]byte(row.NodePaths), &paths)
+		for k := range paths {
+			if nid, perr := strconv.ParseUint(k, 10, 64); perr == nil && nid > 0 {
+				nodeIDs = append(nodeIDs, uint(nid))
+			}
+		}
+		for _, nid := range uniqueNodeIDs(nodeIDs) {
+			if s.tunnels.IsOnline(nid) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = s.tunnels.DeleteCertificate(ctx, nid, id)
+				cancel()
+			}
+		}
 	}
 	return os.RemoveAll(s.certDir(id))
 }

@@ -319,15 +319,33 @@ func singboxClientTransport(network string, stream map[string]any) map[string]an
 
 // BuildSingboxConfig renders a sing-box >= 1.12.0 client JSON template from a SubscriptionBundle.
 func BuildSingboxConfig(bundle *SubscriptionBundle, skipProtocols map[string]bool) ([]byte, error) {
+	referencedDetours := make(map[string]bool)
+	for _, ob := range bundle.SingboxItems {
+		typ, _ := ob["type"].(string)
+		if typ == "shadowtls" || skipProtocols[strings.ToLower(typ)] {
+			continue
+		}
+		if detour, _ := ob["detour"].(string); detour != "" {
+			referencedDetours[detour] = true
+		}
+	}
+
 	nodeTags := make([]string, 0, len(bundle.SingboxItems))
 	nodeOutbounds := make([]map[string]any, 0, len(bundle.SingboxItems))
 	for _, ob := range bundle.SingboxItems {
 		typ, _ := ob["type"].(string)
+		tag, _ := ob["tag"].(string)
+		if typ == "shadowtls" {
+			if skipProtocols["shadowtls"] || !referencedDetours[tag] {
+				continue
+			}
+			nodeOutbounds = append(nodeOutbounds, ob)
+			continue
+		}
 		if skipProtocols[strings.ToLower(typ)] {
 			continue
 		}
-		tag, _ := ob["tag"].(string)
-		if typ != "shadowtls" && tag != "" {
+		if tag != "" {
 			nodeTags = append(nodeTags, tag)
 		}
 		nodeOutbounds = append(nodeOutbounds, ob)

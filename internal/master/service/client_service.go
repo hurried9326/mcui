@@ -110,6 +110,16 @@ func (s *ClientService) GetClient(id uint) (*model.Client, error) {
 }
 
 func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*model.Client, error) {
+	return s.createClient(ctx, in, true)
+}
+
+// CreateClientWithoutReconcile creates a client without immediately triggering node reconciliation.
+// Batch importers (such as LDAP sync) can reconcile all affected nodes once after finishing.
+func (s *ClientService) CreateClientWithoutReconcile(ctx context.Context, in ClientInput) (*model.Client, error) {
+	return s.createClient(ctx, in, false)
+}
+
+func (s *ClientService) createClient(ctx context.Context, in ClientInput, reconcile bool) (*model.Client, error) {
 	if err := validateClientInput(in); err != nil {
 		return nil, err
 	}
@@ -195,9 +205,13 @@ func (s *ClientService) CreateClient(ctx context.Context, in ClientInput) (*mode
 		}
 	}
 
-	syncResult := reconcileNodes(ctx, s.db, s.reconcile, affectedNodes)
-	cl.SyncStatus = syncResult.SyncStatus
-	cl.SyncErrors = syncResult.SyncErrors
+	if reconcile {
+		syncResult := reconcileNodes(ctx, s.db, s.reconcile, affectedNodes)
+		cl.SyncStatus = syncResult.SyncStatus
+		cl.SyncErrors = syncResult.SyncErrors
+	} else {
+		markNodesConfigDirty(s.db, affectedNodes)
+	}
 	return &cl, nil
 }
 
@@ -342,6 +356,11 @@ func validateClientInput(in ClientInput) error {
 		if _, err := uuid.Parse(value); err != nil || len(value) != 36 {
 			return errors.New("uuid must be a valid UUID in canonical format")
 		}
+	}
+	switch strings.TrimSpace(in.Flow) {
+	case "", "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+	default:
+		return fmt.Errorf("unsupported flow %q", in.Flow)
 	}
 	for _, rawOv := range in.FlowOverrides {
 		switch strings.TrimSpace(rawOv) {
@@ -547,14 +566,18 @@ func (s *ClientService) ResetClientTraffic(ctx context.Context, id uint) (*model
 	if err := s.db.First(&existing, id).Error; err != nil {
 		return nil, err
 	}
-	if err := s.db.Model(&model.Client{}).Where("id = ?", id).Updates(map[string]any{
+	nowMs := time.Now().UTC().UnixMilli()
+	updates := map[string]any{
 		"up":                    0,
 		"down":                  0,
-		"enable":                true,
 		"alerted80":             false,
 		"alerted100":            false,
-		"last_traffic_reset_at": time.Now().UTC().UnixMilli(),
-	}).Error; err != nil {
+		"last_traffic_reset_at": nowMs,
+	}
+	if existing.ExpiryTime == 0 || existing.ExpiryTime > nowMs {
+		updates["enable"] = true
+	}
+	if err := s.db.Model(&model.Client{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return nil, err
 	}
 
