@@ -713,9 +713,9 @@ export default function RoutingSection({
                 <Button
                   icon={<CopyOutlined />}
                   onClick={() =>
-                    copyToClipboard(JSON.stringify(rules, null, 2)).then(() =>
-                      message.success(tx('已复制全部路由规则 JSON', 'Copied all routing rules JSON')),
-                    )
+                    copyToClipboard(JSON.stringify(rules, null, 2))
+                      .then(() => message.success(tx('已复制全部路由规则 JSON', 'Copied all routing rules JSON')))
+                      .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
                   }
                 >
                   {tx('复制规则 JSON', 'Copy Rules JSON')}
@@ -926,9 +926,9 @@ export default function RoutingSection({
                       size="small"
                       icon={<CopyOutlined />}
                       onClick={() =>
-                        copyToClipboard(ruleJsonText).then(() =>
-                          message.success(tx('已复制规则 JSON', 'Copied rule JSON')),
-                        )
+                        copyToClipboard(ruleJsonText)
+                          .then(() => message.success(tx('已复制规则 JSON', 'Copied rule JSON')))
+                          .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
                       }
                     >
                       {tx('复制 JSON', 'Copy JSON')}

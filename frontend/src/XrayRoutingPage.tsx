@@ -1067,9 +1067,9 @@ export default function XrayRoutingPage({
                             <Button
                               icon={<CopyOutlined />}
                               onClick={() =>
-                                copyToClipboard(JSON.stringify(outbounds, null, 2)).then(() =>
-                                  message.success(tx('已复制全部 Outbounds JSON', 'Copied all Outbounds JSON')),
-                                )
+                                copyToClipboard(JSON.stringify(outbounds, null, 2))
+                                  .then(() => message.success(tx('已复制全部 Outbounds JSON', 'Copied all Outbounds JSON')))
+                                  .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
                               }
                             >
                               {tx('复制出站 JSON', 'Copy Outbounds JSON')}
@@ -1155,9 +1155,9 @@ export default function XrayRoutingPage({
                         size="small"
                         icon={<CopyOutlined />}
                         onClick={() =>
-                          copyToClipboard(advancedJsonText).then(() =>
-                            message.success(tx('已复制当前 JSON', 'Copied current JSON')),
-                          )
+                          copyToClipboard(advancedJsonText)
+                            .then(() => message.success(tx('已复制当前 JSON', 'Copied current JSON')))
+                            .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
                         }
                       >
                         {tx('复制当前区块', 'Copy Section')}

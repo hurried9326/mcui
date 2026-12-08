@@ -860,7 +860,7 @@ export default function ClientsPage() {
                       item.inboundRemark || `${formatProtocolLabel(item.protocol)}${item.port ? ` :${item.port}` : ''}`;
                     const coreType = item.coreType || inboundMap.get(item.inboundId)?.coreType;
                     const coreMeta = coreType ? getCoreDescriptor(coreType) : null;
-                    const itemKey = String(item.inboundId || idx);
+                    const itemKey = `${item.inboundId || 'item'}-${idx}`;
                     const hasClash = Boolean(item.clashConfig);
                     const format = hasClash && nodeFormats[itemKey] === 'clash' ? 'clash' : 'link';
                     const displayValue = format === 'clash' ? item.clashConfig || '' : item.link;

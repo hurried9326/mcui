@@ -493,6 +493,7 @@ export interface NotificationSettings {
   onClientQuota: boolean;
   onCertExpiry: boolean;
   onLoginAlert: boolean;
+  onRealityWatch?: boolean;
 }
 
 export interface SecuritySettings {

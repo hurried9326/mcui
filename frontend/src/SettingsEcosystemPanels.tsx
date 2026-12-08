@@ -73,7 +73,10 @@ export function APITokensAndDocsPanel() {
   const { data: openApiSpec } = useQuery({
     queryKey: ['openapi-spec'],
     queryFn: async () => {
-      const resp = await fetch(withBasePath('/api/openapi.json'), { credentials: 'include' });
+      const resp = await fetch(withBasePath('/api/openapi.json'), { credentials: 'same-origin' });
+      if (resp.status === 401) {
+        window.dispatchEvent(new CustomEvent('mcui:unauthorized'));
+      }
       if (!resp.ok) throw new Error('failed to load OpenAPI spec');
       return (await resp.json()) as OpenAPISpec;
     },
@@ -163,8 +166,12 @@ export function APITokensAndDocsPanel() {
                   type="primary"
                   icon={<CopyOutlined />}
                   onClick={async () => {
-                    await copyToClipboard(createdToken.plaintext);
-                    message.success(tx('Token 已复制', 'Token copied'));
+                    try {
+                      await copyToClipboard(createdToken.plaintext);
+                      message.success(tx('Token 已复制', 'Token copied'));
+                    } catch (e) {
+                      message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
+                    }
                   }}
                 >
                   {tx('复制', 'Copy')}
@@ -310,6 +317,7 @@ export function APITokensAndDocsPanel() {
               icon={<DownloadOutlined />}
               href={withBasePath('/api/openapi.json')}
               target="_blank"
+              rel="noopener noreferrer"
             >
               openapi.json
             </Button>
@@ -374,8 +382,12 @@ export function APITokensAndDocsPanel() {
                               const cmd = `curl -X ${row.method} "${url}" -H "Authorization: Bearer <TOKEN>"${
                                 row.method !== 'GET' && row.method !== 'DELETE' ? ' -H "Content-Type: application/json" -d \'{}\'' : ''
                               }`;
-                              await copyToClipboard(cmd);
-                              message.success(tx('cURL 命令已复制', 'cURL copied'));
+                              try {
+                                await copyToClipboard(cmd);
+                                message.success(tx('cURL 命令已复制', 'cURL copied'));
+                              } catch (e) {
+                                message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed'));
+                              }
                             }}
                           />
                         </Tooltip>

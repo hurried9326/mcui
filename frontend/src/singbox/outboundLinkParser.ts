@@ -162,8 +162,9 @@ export function parseShareLinkToSingboxOutbound(
   }
 
   const u = parseUrlSafe(trimmed);
-  const server = u.hostname;
-  const port = Number(u.port || 443);
+  const server = u.hostname.replace(/^\[|\]$/g, '');
+  const explicitPort = u.port ? Number(u.port) : 0;
+  const port = explicitPort || 443;
   const tag = sanitizeTag(preferredTag || u.hash.slice(1), `${scheme}-${server}`);
 
   if (scheme === 'vless') {
@@ -284,7 +285,7 @@ export function parseShareLinkToSingboxOutbound(
       type: 'socks',
       tag,
       server,
-      server_port: port || 1080,
+      server_port: explicitPort || 1080,
       ...(u.username ? { username: decodeURIComponentSafe(u.username) } : {}),
       ...(u.password ? { password: decodeURIComponentSafe(u.password) } : {}),
     };
@@ -295,7 +296,7 @@ export function parseShareLinkToSingboxOutbound(
       type: 'http',
       tag,
       server,
-      server_port: port || (scheme === 'https' ? 443 : 80),
+      server_port: explicitPort || (scheme === 'https' ? 443 : 80),
       ...(u.username ? { username: decodeURIComponentSafe(u.username) } : {}),
       ...(u.password ? { password: decodeURIComponentSafe(u.password) } : {}),
       ...(scheme === 'https' ? { tls: { enabled: true, server_name: server } } : {}),

@@ -60,7 +60,8 @@ export default function NodesPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
-  const [enrollModal, setEnrollModal] = useState<{ nodeName: string; token: string } | null>(null);
+  const [enrollModal, setEnrollModal] = useState<{ nodeId: number; nodeName: string; token: string } | null>(null);
+  const [rotatingToken, setRotatingToken] = useState(false);
   const [insecure, setInsecure] = useState(false);
   const [logsModal, setLogsModal] = useState<{
     open: boolean;
@@ -116,7 +117,7 @@ export default function NodesPage() {
       form.resetFields();
       qc.invalidateQueries({ queryKey: ['nodes'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
-      setEnrollModal({ nodeName: data.node.name, token: data.enrollToken });
+      setEnrollModal({ nodeId: data.node.id, nodeName: data.node.name, token: data.enrollToken });
     },
     onError: (e: Error) => message.error(e.message),
   });
@@ -156,12 +157,20 @@ export default function NodesPage() {
     onError: (e: Error) => message.error(e.message),
   });
 
-  const rotateToken = async (node: NodeItem) => {
+  const openCommandsModal = (node: NodeItem) => {
+    setEnrollModal({ nodeId: node.id, nodeName: node.name, token: '' });
+  };
+
+  const rotateToken = async (nodeId: number, nodeName: string) => {
+    setRotatingToken(true);
     try {
-      const res = await apiRequest<{ enrollToken: string }>(`/api/nodes/${node.id}/enroll-token`, { method: 'POST' });
-      setEnrollModal({ nodeName: node.name, token: res.enrollToken });
+      const res = await apiRequest<{ enrollToken: string }>(`/api/nodes/${nodeId}/enroll-token`, { method: 'POST' });
+      setEnrollModal({ nodeId, nodeName, token: res.enrollToken });
+      message.success(tx('已生成新的安装令牌', 'Generated new enroll token'));
     } catch (e) {
       message.error(e instanceof Error ? e.message : tx('生成令牌失败', 'Failed to generate token'));
+    } finally {
+      setRotatingToken(false);
     }
   };
 
@@ -182,7 +191,7 @@ export default function NodesPage() {
     const origin = window.location.origin;
     const curlInsecure = insecure ? ' -k' : '';
     const scriptInsecure = insecure && action !== 'uninstall' ? ' --insecure' : '';
-    const enroll = action === 'install' ? ` --token ${token}` : '';
+    const enroll = action === 'install' ? ` --token ${token || '<ENROLL_TOKEN>'}` : '';
     return `curl -fsSL${curlInsecure} ${origin}/install-agent.sh | sh -s -- ${action}${enroll}${scriptInsecure}`;
   };
 
@@ -309,7 +318,7 @@ export default function NodesPage() {
                             size="small"
                             type="text"
                             icon={<CloudUploadOutlined />}
-                            onClick={() => rotateToken(n)}
+                            onClick={() => openCommandsModal(n)}
                           />
                         </Tooltip>
                       )
@@ -323,7 +332,7 @@ export default function NodesPage() {
                       />
                     </Tooltip>
                     <Tooltip title={tx('操作命令', 'Agent commands')}>
-                      <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => rotateToken(n)} />
+                      <Button size="small" type="text" icon={<CopyOutlined />} onClick={() => openCommandsModal(n)} />
                     </Tooltip>
                     <Tooltip title={tx('编辑节点', 'Edit node')}>
                       <Button
@@ -491,21 +500,34 @@ export default function NodesPage() {
             <div key={action}>
               <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}>
                 <Typography.Text strong>{label} Agent</Typography.Text>
-                <Button
-                  size="small"
-                  icon={<CopyOutlined />}
-                  onClick={async () => {
-                    if (!enrollModal) return;
-                    try {
-                      await copyToClipboard(buildAgentCmd(action, enrollModal.token));
-                      message.success(tx(`${label}命令已复制`, `${label} command copied`));
-                    } catch (e) {
-                      message.error(e instanceof Error ? e.message : tx('复制失败，请手动复制命令', 'Copy failed, please copy manually'));
-                    }
-                  }}
-                >
-                  {tx('复制', 'Copy')}
-                </Button>
+                <Space size={8}>
+                  {action === 'install' && enrollModal && (
+                    <Button
+                      size="small"
+                      icon={<SyncOutlined />}
+                      loading={rotatingToken}
+                      onClick={() => rotateToken(enrollModal.nodeId, enrollModal.nodeName)}
+                    >
+                      {enrollModal.token ? tx('轮换安装令牌', 'Rotate Token') : tx('生成安装令牌', 'Generate Token')}
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    disabled={action === 'install' && !enrollModal?.token}
+                    onClick={async () => {
+                      if (!enrollModal) return;
+                      try {
+                        await copyToClipboard(buildAgentCmd(action, enrollModal.token));
+                        message.success(tx(`${label}命令已复制`, `${label} command copied`));
+                      } catch (e) {
+                        message.error(e instanceof Error ? e.message : tx('复制失败，请手动复制命令', 'Copy failed, please copy manually'));
+                      }
+                    }}
+                  >
+                    {tx('复制', 'Copy')}
+                  </Button>
+                </Space>
               </Space>
               <div className="code-box mono">{enrollModal ? buildAgentCmd(action, enrollModal.token) : ''}</div>
             </div>
@@ -599,6 +621,7 @@ export default function NodesPage() {
                 {activeNode.os ? `${activeNode.os} / ${activeNode.arch}` : '-'}
               </Descriptions.Item>
               <Descriptions.Item label={tx('公网 IPv4', 'Public IPv4')}>{activeNode.publicIpv4 || '-'}</Descriptions.Item>
+              <Descriptions.Item label={tx('公网 IPv6', 'Public IPv6')}>{activeNode.publicIpv6 || '-'}</Descriptions.Item>
               <Descriptions.Item label={tx('连接地址', 'Endpoint')}>{activeNode.publicHost || tx('自动使用公网 IP', 'Auto (public IP)')}</Descriptions.Item>
               <Descriptions.Item label={tx('内存占用', 'Memory')}>
                 {activeNode.memTotal > 0
@@ -630,7 +653,7 @@ export default function NodesPage() {
                             </Button>
                           </Popconfirm>
                         ) : (
-                          <Button size="small" icon={<CloudUploadOutlined />} onClick={() => rotateToken(activeNode)}>
+                          <Button size="small" icon={<CloudUploadOutlined />} onClick={() => openCommandsModal(activeNode)}>
                             {tx('手动更新', 'Manual Update')}
                           </Button>
                         )
@@ -657,7 +680,7 @@ export default function NodesPage() {
                     {installedCount} / {activeCoreSlots.length} {tx('已安装', 'installed')}
                   </Tag>
                 </Space>
-                <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
+                <Button size="small" icon={<CopyOutlined />} onClick={() => openCommandsModal(activeNode)}>
                   {tx('Agent 命令', 'Agent Commands')}
                 </Button>
               </div>

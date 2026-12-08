@@ -78,6 +78,7 @@ export default function InboundRealityWatchModal({ inbound, onClose }: RealityWa
     onSuccess: (data) => {
       qc.setQueryData(['reality-watch', inbound?.id], data);
       qc.invalidateQueries({ queryKey: ['reality-watches'] });
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
       message.success(tx('REALITY 自动巡检设置已保存', 'REALITY Watch settings saved'));
     },
     onError: (e: Error) => message.error(e.message),
@@ -92,6 +93,7 @@ export default function InboundRealityWatchModal({ inbound, onClose }: RealityWa
     onSuccess: (data) => {
       qc.setQueryData(['reality-watch', inbound?.id], data);
       qc.invalidateQueries({ queryKey: ['reality-watches'] });
+      qc.invalidateQueries({ queryKey: ['inbounds'] });
       if (data.lastOk) {
         message.success(
           tx(

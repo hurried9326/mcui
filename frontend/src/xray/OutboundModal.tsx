@@ -1171,9 +1171,9 @@ export default function OutboundModal({
                       size="small"
                       icon={<CopyOutlined />}
                       onClick={() =>
-                        copyToClipboard(jsonText).then(() =>
-                          message.success(tx('已复制出站 JSON', 'Copied outbound JSON')),
-                        )
+                        copyToClipboard(jsonText)
+                          .then(() => message.success(tx('已复制出站 JSON', 'Copied outbound JSON')))
+                          .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
                       }
                     >
                       {tx('复制 JSON', 'Copy JSON')}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   Button,
   ConfigProvider,
@@ -32,16 +32,17 @@ import {
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { apiRequest, withBasePath, type NodeItem, type User } from './api';
+import { ApiError, apiRequest, withBasePath, type NodeItem, type User } from './api';
 import { useI18n } from './i18n';
 import LoginView from './LoginView';
-import OverviewPage from './OverviewPage';
-import NodesPage from './NodesPage';
-import InboundsPage from './InboundsPage';
-import RoutingPage from './RoutingPage';
-import ClientsPage from './ClientsPage';
-import SettingsPage from './SettingsPage';
-import CertificatesPage from './CertificatesPage';
+
+const OverviewPage = lazy(() => import('./OverviewPage'));
+const NodesPage = lazy(() => import('./NodesPage'));
+const InboundsPage = lazy(() => import('./InboundsPage'));
+const RoutingPage = lazy(() => import('./RoutingPage'));
+const ClientsPage = lazy(() => import('./ClientsPage'));
+const SettingsPage = lazy(() => import('./SettingsPage'));
+const CertificatesPage = lazy(() => import('./CertificatesPage'));
 import {
   applyThemeToDocument,
   buildAntdTheme,
@@ -245,9 +246,11 @@ export default function App() {
 
     const connect = () => {
       if (closed) return;
+      let opened = false;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}${withBasePath('/api/ws')}`);
       ws.onopen = () => {
+        opened = true;
         if (!closed) setWsConnected(true);
       };
       ws.onmessage = (ev) => {
@@ -271,10 +274,27 @@ export default function App() {
         }
       };
       ws.onclose = () => {
-        if (!closed) {
-          setWsConnected(false);
-          retryTimer = window.setTimeout(connect, 3000);
+        if (closed) return;
+        setWsConnected(false);
+        if (!opened) {
+          apiRequest('/api/auth/me')
+            .then(() => {
+              if (!closed) {
+                retryTimer = window.setTimeout(connect, 5000);
+              }
+            })
+            .catch((e) => {
+              if (e instanceof ApiError && e.status === 401) {
+                window.dispatchEvent(new CustomEvent('mcui:unauthorized'));
+                return;
+              }
+              if (!closed) {
+                retryTimer = window.setTimeout(connect, 5000);
+              }
+            });
+          return;
         }
+        retryTimer = window.setTimeout(connect, 3000);
       };
     };
 
@@ -504,7 +524,14 @@ export default function App() {
             </Layout.Header>
 
             <Layout.Content className="mcui-content">
-              <Routes>
+              <Suspense
+                fallback={
+                  <div style={{ minHeight: 240, display: 'grid', placeItems: 'center' }}>
+                    <Spin size="large" />
+                  </div>
+                }
+              >
+                <Routes>
                 <Route path="/" element={<Navigate to="/overview" replace />} />
                 <Route path="/login" element={<Navigate to={loginRedirectTarget} replace />} />
                 <Route path="/overview" element={<OverviewPage />} />
@@ -547,6 +574,7 @@ export default function App() {
                   }
                 />
               </Routes>
+              </Suspense>
             </Layout.Content>
           </Layout>
         </Layout>

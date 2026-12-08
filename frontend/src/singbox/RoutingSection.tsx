@@ -588,9 +588,9 @@ export default function SingboxRoutingSection({
             <Button
               icon={<CopyOutlined />}
               onClick={() =>
-                copyToClipboard(JSON.stringify(rules, null, 2)).then(() =>
-                  message.success(tx('已复制路由规则 JSON', 'Copied routing rules JSON')),
-                )
+                copyToClipboard(JSON.stringify(rules, null, 2))
+                  .then(() => message.success(tx('已复制路由规则 JSON', 'Copied routing rules JSON')))
+                  .catch((e: unknown) => message.error(e instanceof Error ? e.message : tx('复制失败', 'Copy failed')))
               }
             >
               {tx('复制规则', 'Copy Rules')}

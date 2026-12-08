@@ -9,6 +9,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Segmented,
   Select,
   Space,
@@ -375,6 +376,9 @@ export function NotificationSettingsPanel() {
           <Form.Item name="onLoginAlert" label={tx('异常登录 / 新 IP 登录', 'Login / New IP Alert')} valuePropName="checked" style={{ marginBottom: 0 }}>
             <Switch />
           </Form.Item>
+          <Form.Item name="onRealityWatch" label={tx('REALITY 目标切换', 'REALITY Watch Switch')} valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch />
+          </Form.Item>
         </div>
 
         <Divider style={{ margin: '12px 0' }} />
@@ -558,11 +562,8 @@ export function BackupMigrationPanel() {
     }
   };
 
-  const handleRestore = async () => {
-    if (!restoreFile) {
-      message.warning(tx('请先选择快照包文件', 'Select a snapshot archive first'));
-      return;
-    }
+  const executeRestore = async () => {
+    if (!restoreFile) return;
     setRestoring(true);
     try {
       const fd = new FormData();
@@ -577,6 +578,24 @@ export function BackupMigrationPanel() {
     } finally {
       setRestoring(false);
     }
+  };
+
+  const handleRestore = () => {
+    if (!restoreFile) {
+      message.warning(tx('请先选择快照包文件', 'Select a snapshot archive first'));
+      return;
+    }
+    Modal.confirm({
+      title: tx('确认从快照恢复面板数据？', 'Restore Panel Data from Snapshot?'),
+      content: tx(
+        `此操作将使用 ${restoreFile.name} 完全覆盖当前数据库、管理员账号、节点与入站配置，并使现有会话失效。`,
+        `This will overwrite the current database, admin users, nodes, and inbounds with ${restoreFile.name} and invalidate active sessions.`,
+      ),
+      okText: tx('确认恢复', 'Restore'),
+      okType: 'danger',
+      cancelText: tx('取消', 'Cancel'),
+      onOk: executeRestore,
+    });
   };
 
   const handleImport3xUI = async () => {
@@ -874,10 +893,22 @@ export function BackupMigrationPanel() {
 export function AuditLogsPanel() {
   const { tx } = useI18n();
   const [view, setView] = useState<'audit' | 'sub'>('audit');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(15);
+  const [actionFilter, setActionFilter] = useState('');
 
   const { data: auditData, isLoading: loadingAudit, refetch: refetchAudit } = useQuery({
-    queryKey: ['audit-logs'],
-    queryFn: () => apiRequest<{ items: AuditLogItem[]; total: number }>('/api/audit-logs?limit=100'),
+    queryKey: ['audit-logs', auditPage, auditPageSize, actionFilter],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        limit: String(auditPageSize),
+        offset: String((auditPage - 1) * auditPageSize),
+      });
+      if (actionFilter.trim()) {
+        params.set('action', actionFilter.trim());
+      }
+      return apiRequest<{ items: AuditLogItem[]; total: number }>(`/api/audit-logs?${params.toString()}`);
+    },
     enabled: view === 'audit',
   });
 
@@ -898,7 +929,20 @@ export function AuditLogsPanel() {
         </Space>
       }
       extra={
-        <Space>
+        <Space wrap>
+          {view === 'audit' && (
+            <Input
+              size="small"
+              allowClear
+              placeholder={tx('按动作精确筛选 (如 auth.login)', 'Filter exact action (e.g. auth.login)')}
+              value={actionFilter}
+              onChange={(e) => {
+                setActionFilter(e.target.value);
+                setAuditPage(1);
+              }}
+              style={{ width: 220 }}
+            />
+          )}
           <Segmented<'audit' | 'sub'>
             size="small"
             value={view}
@@ -923,7 +967,17 @@ export function AuditLogsPanel() {
           rowKey="id"
           size="small"
           loading={loadingAudit}
-          pagination={{ pageSize: 15, hideOnSinglePage: true }}
+          pagination={{
+            current: auditPage,
+            pageSize: auditPageSize,
+            total: auditData?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: [15, 30, 50, 100],
+            onChange: (page, pageSize) => {
+              setAuditPage(page);
+              setAuditPageSize(pageSize);
+            },
+          }}
           dataSource={auditData?.items ?? []}
           scroll={{ x: 760 }}
           columns={[
