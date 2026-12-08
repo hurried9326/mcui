@@ -60,9 +60,9 @@ func redactXrayConfigForReadonly(cfg *service.NodeXrayConfigView) *service.NodeX
 		return nil
 	}
 	clone := *cfg
-	clone.Outbounds = redactAnySecrets(cfg.Outbounds)
-	clone.DNS = redactAnySecrets(cfg.DNS)
-	clone.Reverse = redactAnySecrets(cfg.Reverse)
+	clone.Outbounds = redactRawMessageSecrets(cfg.Outbounds)
+	clone.DNS = redactRawMessageSecrets(cfg.DNS)
+	clone.Reverse = redactRawMessageSecrets(cfg.Reverse)
 	return &clone
 }
 
@@ -71,10 +71,17 @@ func redactSingboxConfigForReadonly(cfg *service.SingboxConfigView) *service.Sin
 		return nil
 	}
 	clone := *cfg
-	clone.Endpoints = redactAnySecrets(cfg.Endpoints)
-	clone.Outbounds = redactAnySecrets(cfg.Outbounds)
-	clone.DNS = redactAnySecrets(cfg.DNS)
+	clone.Endpoints = redactRawMessageSecrets(cfg.Endpoints)
+	clone.Outbounds = redactRawMessageSecrets(cfg.Outbounds)
+	clone.DNS = redactRawMessageSecrets(cfg.DNS)
 	return &clone
+}
+
+func redactRawMessageSecrets(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	return json.RawMessage(redactJSONSecrets(string(raw)))
 }
 
 func redactJSONSecrets(raw string) string {
@@ -92,21 +99,6 @@ func redactJSONSecrets(raw string) string {
 		return raw
 	}
 	return string(b)
-}
-
-func redactAnySecrets(v any) any {
-	if v == nil {
-		return nil
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return v
-	}
-	var parsed any
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return v
-	}
-	return redactAnySecretsWithParent(parsed, "")
 }
 
 func redactAnySecretsWithParent(v any, parentKey string) any {

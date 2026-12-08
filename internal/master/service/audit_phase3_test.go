@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/hurried9326/mcui/internal/master/db"
-	"github.com/hurried9326/mcui/internal/master/model"
 )
 
 func TestPhase3TelegramBotSenderAuthAndAudit(t *testing.T) {
