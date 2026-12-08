@@ -691,7 +691,7 @@ export default function NodesPage() {
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
                     description={tx('节点尚未上报可用内核插槽，Agent 首次上线后将自动同步', 'No core slots reported yet; they will sync once the Agent comes online')}
                   >
-                    <Button size="small" icon={<CopyOutlined />} onClick={() => rotateToken(activeNode)}>
+                    <Button size="small" icon={<CopyOutlined />} onClick={() => openCommandsModal(activeNode)}>
                       {tx('查看 Agent 安装命令', 'View Agent Install Command')}
                     </Button>
                   </Empty>
