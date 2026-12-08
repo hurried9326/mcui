@@ -19,7 +19,13 @@ import (
 // Minimal RFC 4511 LDAPv3 client (BER encoding/decoding, Simple Bind, LDAPS/StartTLS,
 // Search with full RFC 4515 filter parser) with zero third-party dependencies.
 
-const ldapStartTLSOID = "1.3.6.1.4.1.1466.20037"
+const (
+	ldapStartTLSOID   = "1.3.6.1.4.1.1466.20037"
+	ldapDialTimeout   = 10 * time.Second
+	ldapSearchTimeout = 20 * time.Second
+	ldapMaxEntries    = 10000
+	ldapMaxTotalBytes = 16 << 20
+)
 
 type ldapEntry struct {
 	DN    string
@@ -53,7 +59,7 @@ func dialLDAP(ctx context.Context, host string, port int, useTLS, startTLS, inse
 		}
 	}
 	addr := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
-	timeout := 10 * time.Second
+	timeout := ldapDialTimeout
 	if dl, ok := ctx.Deadline(); ok {
 		if rem := time.Until(dl); rem > 0 && rem < timeout {
 			timeout = rem
@@ -76,7 +82,13 @@ func dialLDAP(ctx context.Context, host string, port int, useTLS, startTLS, inse
 	if err != nil {
 		return nil, fmt.Errorf("connect LDAP %s: %w", addr, err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	opTimeout := ldapSearchTimeout
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < opTimeout {
+			opTimeout = rem
+		}
+	}
+	_ = conn.SetDeadline(time.Now().Add(opTimeout))
 
 	c := &ldapConn{conn: conn, r: bufio.NewReader(conn)}
 	if !useTLS && startTLS {
@@ -179,11 +191,15 @@ func (c *ldapConn) Search(baseDN, filterStr string, attrs []string, sizeLimit in
 			attrSeq = append(attrSeq, berEncodeOctetString([]byte(trimmed))...)
 		}
 	}
+	effectiveLimit := sizeLimit
+	if effectiveLimit <= 0 || effectiveLimit > ldapMaxEntries {
+		effectiveLimit = ldapMaxEntries
+	}
 	searchBody := concatBytes(
 		berEncodeOctetString([]byte(baseDN)),
 		berEncodeEnumerated(2), // wholeSubtree
 		berEncodeEnumerated(0), // neverDerefAliases
-		berEncodeInt(sizeLimit),
+		berEncodeInt(effectiveLimit),
 		berEncodeInt(15),        // timeLimit seconds
 		berEncodeBoolean(false), // typesOnly
 		filterDER,
@@ -199,13 +215,21 @@ func (c *ldapConn) Search(baseDN, filterStr string, attrs []string, sizeLimit in
 	}
 
 	var entries []ldapEntry
+	totalBytes := 0
 	for {
 		_, opTag, opVal, err := c.readMessage()
 		if err != nil {
 			return nil, fmt.Errorf("read LDAP search response: %w", err)
 		}
+		totalBytes += len(opVal)
+		if totalBytes > ldapMaxTotalBytes {
+			return nil, fmt.Errorf("LDAP search response exceeded maximum byte limit (%d bytes)", ldapMaxTotalBytes)
+		}
 		switch opTag {
 		case 0x64: // SearchResultEntry [APPLICATION 4]
+			if len(entries) >= effectiveLimit {
+				return nil, fmt.Errorf("LDAP search exceeded maximum entry limit (%d)", effectiveLimit)
+			}
 			entry, perr := parseSearchEntry(opVal)
 			if perr != nil {
 				return nil, perr
@@ -218,7 +242,7 @@ func (c *ldapConn) Search(baseDN, filterStr string, attrs []string, sizeLimit in
 			if perr != nil {
 				return nil, perr
 			}
-			// Result code 4 = sizeLimitExceeded (acceptable when sizeLimit > 0)
+			// Result code 4 = sizeLimitExceeded (acceptable when caller specified positive sizeLimit)
 			if code != 0 && !(code == 4 && sizeLimit > 0) {
 				if diag != "" {
 					return nil, fmt.Errorf("LDAP search failed (code %d): %s", code, diag)
@@ -399,7 +423,7 @@ func berReadTLV(r io.Reader) (byte, []byte, error) {
 		}
 		length = berDecodeInt(lb)
 	}
-	if length < 0 || length > 16<<20 {
+	if length < 0 || length > 4<<20 {
 		return 0, nil, errors.New("BER payload exceeds limit")
 	}
 	val := make([]byte, length)

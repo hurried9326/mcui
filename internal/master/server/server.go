@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +73,8 @@ type Server struct {
 	trustedProxies   []netip.Prefix
 	loginMu          sync.Mutex
 	loginLimits      map[string]loginWindow
+	agentRateMu      sync.Mutex
+	agentRateLimits  map[string]loginWindow
 	subRateMu        sync.Mutex
 	subRateLimits    map[string]loginWindow
 	secMu            sync.RWMutex
@@ -193,6 +197,7 @@ func New(
 	s.tgBotSvc = service.NewTelegramBotService(notifySvc, nodeSvc, coreSvc, clientSvc, func() string {
 		return s.getCachedSecuritySettings().SubBaseURL
 	}, s.effectiveSubPath)
+	s.tgBotSvc.SetAuditService(auditSvc)
 
 	if tunnels != nil {
 		tunnels.SetBinaryHandler(func(rw http.ResponseWriter, req *http.Request, _ uint) {
@@ -417,7 +422,11 @@ func (s *Server) matchSubscriptionPath(p string) (string, bool) {
 func (s *Server) SubscriptionHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if s.isHTTPS(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		subID, ok := s.matchSubscriptionPath(r.URL.Path)
 		if !ok {
 			http.NotFound(w, r)
@@ -543,7 +552,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/clients/{id}/reset-traffic", s.requireAdmin(s.handleResetClientTraffic))
 	mux.HandleFunc("POST /api/clients/{id}/reset-sub-id", s.requireAdmin(s.handleResetClientSubID))
 	mux.HandleFunc("GET /api/clients/{id}/sub-logs", s.requireScope(service.TokenScopeReadonly, s.handleListClientSubLogs))
-	mux.HandleFunc("GET /api/clients/{id}/links", s.requireScope(service.TokenScopeReadonly, s.handleGetClientLinks))
+	mux.HandleFunc("GET /api/clients/{id}/links", s.requireAdmin(s.handleGetClientLinks))
 
 	// Embedded SPA fallback
 	mux.Handle("/", s.spaHandler())
@@ -552,6 +561,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if s.isHTTPS(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 
 		if subID, ok := s.matchSubscriptionPath(r.URL.Path); ok {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -679,6 +691,7 @@ func (s *Server) requireScope(requiredScope string, next adminHandler) http.Hand
 				})
 				return
 			}
+			r = r.WithContext(withTokenScope(r.Context(), apiTok.Scope))
 			next(w, r, &model.User{Username: "token:" + apiTok.Name})
 			return
 		}
@@ -713,6 +726,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	tok, user, err := s.authSvc.LoginWithTOTP(body.Username, body.Password, body.TOTPCode)
 	if err != nil {
 		if errors.Is(err, service.ErrTOTPRequired) {
+			s.recordLoginFailure(clientIP, body.Username, time.Now())
 			writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[map[string]any]{
 				Msg: err.Error(),
 				Obj: map[string]any{"totpRequired": true},
@@ -733,6 +747,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if prevIP != "" && prevIP != clientIP {
 		s.notifySvc.Notify("login_alert", "面板异地/新 IP 登录提醒", fmt.Sprintf("管理员 %s 从新 IP %s 登录成功（上次登录 IP: %s）。", user.Username, clientIP, prevIP))
 	}
+	s.setSessionCookie(w, r, tok, 7*24*3600)
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]any]{
+		Success: true,
+		Obj: map[string]any{
+			"token": tok,
+			"user":  user,
+		},
+	})
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, tok string, maxAge int) {
 	cookiePath := "/"
 	if bp := s.effectiveBasePath(); bp != "" {
 		cookiePath = bp
@@ -744,15 +769,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.isHTTPS(r),
-		MaxAge:   7 * 24 * 3600,
+		MaxAge:   maxAge,
 	})
-	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]any]{
-		Success: true,
-		Obj: map[string]any{
-			"token": tok,
-			"user":  user,
-		},
-	})
+}
+
+func (s *Server) refreshSessionCookie(w http.ResponseWriter, r *http.Request, userID uint) {
+	if tok, err := s.authSvc.IssueSessionForUser(userID); err == nil && tok != "" {
+		s.setSessionCookie(w, r, tok, 7*24*3600)
+	}
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -810,7 +834,7 @@ func (s *Server) handleGetAgentUpdateSettings(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (s *Server) handleUpdateAgentUpdateSettings(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUpdateAgentUpdateSettings(w http.ResponseWriter, r *http.Request, user *model.User) {
 	var body struct {
 		CheckDev bool `json:"agentUpdateCheckDev"`
 	}
@@ -819,19 +843,21 @@ func (s *Server) handleUpdateAgentUpdateSettings(w http.ResponseWriter, r *http.
 		return
 	}
 	settings, _ := s.agentUpdateSvc.UpdateSettings(r.Context(), body.CheckDev)
+	s.auditSvc.Record(user.Username, s.clientIP(r), "settings.agent_update", "agent-update", fmt.Sprintf("checkDev=%v", settings.CheckDev), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.AgentUpdateSettings]{
 		Success: true,
 		Obj:     settings,
 	})
 }
 
-func (s *Server) handleUpdateNodeAgent(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUpdateNodeAgent(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	node, err := s.agentUpdateSvc.TriggerNodeUpdate(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "node.agent_update", fmt.Sprintf("node#%d", id), err.Error(), false)
 		status := http.StatusBadRequest
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			status = http.StatusNotFound
@@ -839,6 +865,7 @@ func (s *Server) handleUpdateNodeAgent(w http.ResponseWriter, r *http.Request, _
 		writeJSON(w, status, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "node.agent_update", node.Name, fmt.Sprintf("nodeId=%d target=%s", node.ID, node.LatestAgentVersion), true)
 	writeJSON(w, http.StatusAccepted, proto.APIEnvelope[*model.Node]{
 		Success: true,
 		Msg:     "agent update started",
@@ -898,6 +925,11 @@ func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request, _ *model
 }
 
 func (s *Server) handleAgentTunnel(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAgentRequest("tunnel:"+s.clientIP(r), 30, time.Now()) {
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, proto.APIEnvelope[any]{Msg: "too many agent tunnel connection attempts"})
+		return
+	}
 	node, err := s.nodeSvc.AuthenticateNodeToken(r.Header.Get("Authorization"))
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -909,6 +941,11 @@ func (s *Server) handleAgentTunnel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAgentRequest("enroll:"+s.clientIP(r), 20, time.Now()) {
+		w.Header().Set("Retry-After", "60")
+		writeJSON(w, http.StatusTooManyRequests, proto.APIEnvelope[any]{Msg: "too many agent enrollment attempts"})
+		return
+	}
 	var req proto.EnrollRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -931,7 +968,7 @@ func (s *Server) handleListNodes(w http.ResponseWriter, _ *http.Request, _ *mode
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[[]model.Node]{Success: true, Obj: nodes})
 }
 
-func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request, user *model.User) {
 	var in service.CreateNodeInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -939,9 +976,11 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request, _ *mod
 	}
 	created, err := s.nodeSvc.CreateNode(in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "node.create", in.Name, err.Error(), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "node.create", created.Node.Name, fmt.Sprintf("nodeId=%d", created.Node.ID), true)
 	writeJSON(w, http.StatusCreated, proto.APIEnvelope[*service.NodeWithEnroll]{Success: true, Obj: created})
 }
 
@@ -958,7 +997,7 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request, _ *model.
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Node]{Success: true, Obj: node})
 }
 
-func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -970,9 +1009,11 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request, _ *mod
 	}
 	node, err := s.nodeSvc.UpdateNode(id, in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "node.update", fmt.Sprintf("node#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "node.update", node.Name, fmt.Sprintf("nodeId=%d", node.ID), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Node]{Success: true, Obj: node})
 }
 
@@ -990,31 +1031,35 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, user *
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
 }
 
-func (s *Server) handleRotateEnrollToken(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleRotateEnrollToken(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	tok, err := s.nodeSvc.RotateEnrollToken(id, 0)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "node.rotate_enroll_token", fmt.Sprintf("node#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "node.rotate_enroll_token", fmt.Sprintf("node#%d", id), "enroll token rotated", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{
 		Success: true,
 		Obj:     map[string]string{"enrollToken": tok},
 	})
 }
 
-func (s *Server) handleReconcileNode(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleReconcileNode(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	if err := s.reconcileSvc.ReconcileNode(r.Context(), id); err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "node.reconcile", fmt.Sprintf("node#%d", id), err.Error(), false)
 		writeJSON(w, http.StatusBadGateway, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "node.reconcile", fmt.Sprintf("node#%d", id), "reconciled", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
 }
 
@@ -1027,6 +1072,9 @@ func (s *Server) handleGetNodeXrayConfig(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		writeGormErr(w, err)
 		return
+	}
+	if isRestrictedTokenRequest(r) {
+		cfg = redactXrayConfigForReadonly(cfg)
 	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
 }
@@ -1050,16 +1098,18 @@ func (s *Server) handleUpdateNodeXrayConfig(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
 }
 
-func (s *Server) handleResetNodeXrayConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleResetNodeXrayConfig(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	cfg, err := s.xrayCfgSvc.ResetNodeConfig(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "routing.reset", fmt.Sprintf("node#%d/xray", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "routing.reset", fmt.Sprintf("node#%d/xray", id), "xray routing/outbound reset", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.NodeXrayConfigView]{Success: true, Obj: cfg})
 }
 
@@ -1072,6 +1122,9 @@ func (s *Server) handleGetNodeSingboxConfig(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		writeGormErr(w, err)
 		return
+	}
+	if isRestrictedTokenRequest(r) {
+		cfg = redactSingboxConfigForReadonly(cfg)
 	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
 }
@@ -1095,16 +1148,18 @@ func (s *Server) handleUpdateNodeSingboxConfig(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
 }
 
-func (s *Server) handleResetNodeSingboxConfig(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleResetNodeSingboxConfig(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	cfg, err := s.singboxCfgSvc.ResetNodeConfig(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "routing.reset", fmt.Sprintf("node#%d/sing-box", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "routing.reset", fmt.Sprintf("node#%d/sing-box", id), "sing-box routing/outbound reset", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*service.SingboxConfigView]{Success: true, Obj: cfg})
 }
 
@@ -1149,7 +1204,7 @@ func (s *Server) handleInstallNodeCore(w http.ResponseWriter, r *http.Request, u
 	writeJSON(w, http.StatusAccepted, proto.APIEnvelope[proto.CoreStatus]{Success: true, Obj: st})
 }
 
-func (s *Server) handleUninstallNodeCore(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUninstallNodeCore(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -1166,13 +1221,15 @@ func (s *Server) handleUninstallNodeCore(w http.ResponseWriter, r *http.Request,
 	}
 	st, err := s.coreSvc.UninstallOnNode(r.Context(), id, body.CoreType)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "core.uninstall", fmt.Sprintf("node#%d/%s", id, body.CoreType), err.Error(), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "core.uninstall", fmt.Sprintf("node#%d/%s", id, body.CoreType), "uninstalled", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[proto.CoreStatus]{Success: true, Obj: st})
 }
 
-func (s *Server) handleNodeCoreAction(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleNodeCoreAction(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -1187,9 +1244,11 @@ func (s *Server) handleNodeCoreAction(w http.ResponseWriter, r *http.Request, _ 
 	}
 	st, err := s.coreSvc.ControlOnNode(r.Context(), id, req.CoreType, req.Action)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "core.action", fmt.Sprintf("node#%d/%s", id, req.CoreType), fmt.Sprintf("action=%s err=%s", req.Action, err.Error()), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "core.action", fmt.Sprintf("node#%d/%s", id, req.CoreType), "action="+req.Action, true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[proto.CoreStatus]{Success: true, Obj: st})
 }
 
@@ -1220,10 +1279,13 @@ func (s *Server) handleListInbounds(w http.ResponseWriter, r *http.Request, _ *m
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	if isRestrictedTokenRequest(r) {
+		list = redactInboundsForReadonly(list)
+	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[[]model.Inbound]{Success: true, Obj: list})
 }
 
-func (s *Server) handleCreateInbound(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleCreateInbound(w http.ResponseWriter, r *http.Request, user *model.User) {
 	var in service.InboundInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -1231,13 +1293,15 @@ func (s *Server) handleCreateInbound(w http.ResponseWriter, r *http.Request, _ *
 	}
 	ib, err := s.inboundSvc.CreateInbound(r.Context(), in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.create", in.Remark, err.Error(), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.create", ib.Remark, fmt.Sprintf("id=%d nodeId=%d port=%d", ib.ID, ib.NodeID, ib.Port), true)
 	writeJSON(w, http.StatusCreated, proto.APIEnvelope[*model.Inbound]{Success: true, Obj: ib})
 }
 
-func (s *Server) handleUpdateInbound(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUpdateInbound(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -1249,13 +1313,15 @@ func (s *Server) handleUpdateInbound(w http.ResponseWriter, r *http.Request, _ *
 	}
 	ib, err := s.inboundSvc.UpdateInbound(r.Context(), id, in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.update", fmt.Sprintf("inbound#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.update", ib.Remark, fmt.Sprintf("id=%d nodeId=%d port=%d", ib.ID, ib.NodeID, ib.Port), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Inbound]{Success: true, Obj: ib})
 }
 
-func (s *Server) handleSetInboundConnectIPFamily(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleSetInboundConnectIPFamily(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -1269,22 +1335,26 @@ func (s *Server) handleSetInboundConnectIPFamily(w http.ResponseWriter, r *http.
 	}
 	ib, err := s.inboundSvc.SetConnectIPFamily(id, input.ConnectIPFamily)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.connect_ip_family", fmt.Sprintf("inbound#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.connect_ip_family", ib.Remark, "family="+ib.ConnectIPFamily, true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Inbound]{Success: true, Obj: ib})
 }
 
-func (s *Server) handleDeleteInbound(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleDeleteInbound(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	syncResult, err := s.inboundSvc.DeleteInbound(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.delete", fmt.Sprintf("inbound#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "inbound.delete", fmt.Sprintf("inbound#%d", id), "deleted", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.ConfigSyncResult]{Success: true, Obj: syncResult})
 }
 
@@ -1342,16 +1412,19 @@ func (s *Server) handleGenerateSS2022Key(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]string]{Success: true, Obj: map[string]string{"password": key}})
 }
 
-func (s *Server) handleListClients(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request, _ *model.User) {
 	list, err := s.clientSvc.ListClients()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	if isRestrictedTokenRequest(r) {
+		list = redactClientsForReadonly(list)
+	}
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[[]model.Client]{Success: true, Obj: list})
 }
 
-func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, user *model.User) {
 	var in service.ClientInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
@@ -1359,13 +1432,15 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, _ *m
 	}
 	cl, err := s.clientSvc.CreateClient(r.Context(), in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "client.create", in.Email, err.Error(), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "client.create", cl.Email, fmt.Sprintf("clientId=%d", cl.ID), true)
 	writeJSON(w, http.StatusCreated, proto.APIEnvelope[*model.Client]{Success: true, Obj: cl})
 }
 
-func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -1377,35 +1452,41 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, _ *m
 	}
 	cl, err := s.clientSvc.UpdateClient(r.Context(), id, in)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "client.update", fmt.Sprintf("client#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "client.update", cl.Email, fmt.Sprintf("clientId=%d enable=%v", cl.ID, cl.Enable), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Client]{Success: true, Obj: cl})
 }
 
-func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	syncResult, err := s.clientSvc.DeleteClient(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "client.delete", fmt.Sprintf("client#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "client.delete", fmt.Sprintf("client#%d", id), "deleted", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[service.ConfigSyncResult]{Success: true, Obj: syncResult})
 }
 
-func (s *Server) handleResetClientTraffic(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleResetClientTraffic(w http.ResponseWriter, r *http.Request, user *model.User) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
 	cl, err := s.clientSvc.ResetClientTraffic(r.Context(), id)
 	if err != nil {
+		s.auditSvc.Record(user.Username, s.clientIP(r), "client.reset_traffic", fmt.Sprintf("client#%d", id), err.Error(), false)
 		writeGormErr(w, err)
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "client.reset_traffic", cl.Email, fmt.Sprintf("clientId=%d", cl.ID), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[*model.Client]{Success: true, Obj: cl})
 }
 
@@ -1647,14 +1728,19 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	masterOrigin := fmt.Sprintf("%s://%s", scheme, r.Host)
+	shaAMD64 := s.agentBinarySHA256("linux", "amd64")
+	shaARM64 := s.agentBinarySHA256("linux", "arm64")
 
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	script := fmt.Sprintf(`#!/usr/bin/env sh
 set -eu
 
 ACTION="install"
-ENROLL_TOKEN=""
-MASTER_URL='%s'
+ENROLL_TOKEN="${MCUI_ENROLL_TOKEN:-}"
+DEFAULT_MASTER_URL='%s'
+MASTER_URL="$DEFAULT_MASTER_URL"
+EXPECTED_SHA256_AMD64='%s'
+EXPECTED_SHA256_ARM64='%s'
 INSECURE_FLAG=""
 
 if [ $# -gt 0 ]; then
@@ -1758,11 +1844,55 @@ download_file() {
 }
 
 mkdir -p /usr/local/bin /etc/mcui-agent /var/lib/mcui-agent
+chmod 700 /etc/mcui-agent /var/lib/mcui-agent
 echo "Downloading mcui-agent (linux-${GO_ARCH}) from ${MASTER_URL}..."
-trap 'rm -f /usr/local/bin/mcui-agent.tmp' EXIT HUP INT TERM
-download_file "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}" /usr/local/bin/mcui-agent.tmp
-chmod +x /usr/local/bin/mcui-agent.tmp
-mv /usr/local/bin/mcui-agent.tmp /usr/local/bin/mcui-agent
+TMP_BIN=$(mktemp /usr/local/bin/.mcui-agent.tmp.XXXXXX)
+TMP_SHA=""
+cleanup_tmp() {
+  rm -f "$TMP_BIN" "${TMP_SHA:-}"
+}
+trap cleanup_tmp EXIT HUP INT TERM
+download_file "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}" "$TMP_BIN"
+
+EXPECTED_SHA=""
+if [ "$MASTER_URL" = "$DEFAULT_MASTER_URL" ]; then
+  if [ "$GO_ARCH" = "amd64" ]; then
+    EXPECTED_SHA="$EXPECTED_SHA256_AMD64"
+  else
+    EXPECTED_SHA="$EXPECTED_SHA256_ARM64"
+  fi
+fi
+if [ -z "$EXPECTED_SHA" ]; then
+  TMP_SHA=$(mktemp /tmp/mcui-agent-sha256.XXXXXX)
+  if download_file "${MASTER_URL}/dl/mcui-agent-linux-${GO_ARCH}.sha256" "$TMP_SHA"; then
+    EXPECTED_SHA=$(awk '{print $1; exit}' "$TMP_SHA" | tr 'A-F' 'a-f')
+  fi
+fi
+if [ -z "$EXPECTED_SHA" ]; then
+  echo "Error: missing SHA-256 checksum for mcui-agent-linux-${GO_ARCH}" >&2
+  exit 1
+fi
+
+ACTUAL_SHA=""
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_SHA=$(sha256sum "$TMP_BIN" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL_SHA=$(shasum -a 256 "$TMP_BIN" | awk '{print $1}')
+elif command -v openssl >/dev/null 2>&1; then
+  ACTUAL_SHA=$(openssl dgst -sha256 "$TMP_BIN" | awk '{print $NF}')
+else
+  echo "Error: sha256sum, shasum, or openssl is required to verify mcui-agent checksum" >&2
+  exit 1
+fi
+ACTUAL_SHA=$(printf '%%s' "$ACTUAL_SHA" | tr 'A-F' 'a-f')
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  echo "Error: mcui-agent SHA-256 mismatch (got ${ACTUAL_SHA}, want ${EXPECTED_SHA})" >&2
+  exit 1
+fi
+
+chmod +x "$TMP_BIN"
+mv "$TMP_BIN" /usr/local/bin/mcui-agent
+cleanup_tmp
 trap - EXIT HUP INT TERM
 
 if [ "$ACTION" = "install" ]; then
@@ -1844,12 +1974,39 @@ OPENRC
 else
   echo "No supported service manager (systemd/OpenRC) detected. Start or restart manually: /usr/local/bin/mcui-agent -config /etc/mcui-agent/agent.json"
 fi
-`, masterOrigin)
+`, masterOrigin, shaAMD64, shaARM64)
 	_, _ = w.Write([]byte(script))
+}
+
+func (s *Server) agentBinaryPath(goos, goarch string) string {
+	binDir := s.cfg.BinDir
+	if binDir == "" {
+		binDir = "./bin"
+	}
+	return filepath.Join(binDir, fmt.Sprintf("mcui-agent-%s-%s", goos, goarch))
+}
+
+func (s *Server) agentBinarySHA256(goos, goarch string) string {
+	p := s.agentBinaryPath(goos, goarch)
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Request) {
 	artifact := r.PathValue("artifact")
+	wantChecksum := false
+	if strings.HasSuffix(artifact, ".sha256") {
+		wantChecksum = true
+		artifact = strings.TrimSuffix(artifact, ".sha256")
+	}
 	trimmed := strings.TrimPrefix(artifact, "mcui-agent-")
 	parts := strings.Split(trimmed, "-")
 	if len(parts) != 2 {
@@ -1861,18 +2018,21 @@ func (s *Server) handleDownloadAgentBinary(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
-	binDir := s.cfg.BinDir
-	if binDir == "" {
-		binDir = "./bin"
-	}
-	candidates := []string{
-		filepath.Join(binDir, fmt.Sprintf("mcui-agent-%s-%s", goos, goarch)),
-	}
-	for _, p := range candidates {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			http.ServeFile(w, r, p)
+	p := s.agentBinaryPath(goos, goarch)
+	if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		if wantChecksum {
+			sum := s.agentBinarySHA256(goos, goarch)
+			if sum == "" {
+				http.Error(w, "failed to compute agent checksum", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = fmt.Fprintf(w, "%s  mcui-agent-%s-%s\n", sum, goos, goarch)
 			return
 		}
+		http.ServeFile(w, r, p)
+		return
 	}
 	http.Error(w, "agent binary not found on master (build bin/mcui-agent-linux-"+goarch+" first)", http.StatusNotFound)
 }
@@ -2094,6 +2254,38 @@ func (s *Server) clearLoginFailures(ip, username string) {
 	for _, key := range loginRateKeys(ip, username) {
 		delete(s.loginLimits, key)
 	}
+}
+
+func (s *Server) allowAgentRequest(key string, limitPerMin int, now time.Time) bool {
+	if limitPerMin <= 0 {
+		return true
+	}
+	s.agentRateMu.Lock()
+	defer s.agentRateMu.Unlock()
+	if s.agentRateLimits == nil {
+		s.agentRateLimits = make(map[string]loginWindow)
+	}
+	for k, w := range s.agentRateLimits {
+		if !now.Before(w.until) {
+			delete(s.agentRateLimits, k)
+		}
+	}
+	w, ok := s.agentRateLimits[key]
+	if ok && w.count >= limitPerMin {
+		return false
+	}
+	if !ok {
+		if len(s.agentRateLimits) >= 4096 {
+			for ek := range s.agentRateLimits {
+				delete(s.agentRateLimits, ek)
+				break
+			}
+		}
+		w.until = now.Add(time.Minute)
+	}
+	w.count++
+	s.agentRateLimits[key] = w
+	return true
 }
 
 func (s *Server) spaHandler() http.Handler {

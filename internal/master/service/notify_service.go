@@ -29,10 +29,11 @@ import (
 const notifySettingsKey = "notify_settings"
 
 type NotificationSettings struct {
-	TelegramEnabled  bool   `json:"telegramEnabled"`
-	TelegramBotToken string `json:"telegramBotToken,omitempty"`
-	TelegramChatIDs  string `json:"telegramChatIds,omitempty"`
-	TelegramBotOps   bool   `json:"telegramBotOps"`
+	TelegramEnabled        bool   `json:"telegramEnabled"`
+	TelegramBotToken       string `json:"telegramBotToken,omitempty"`
+	TelegramChatIDs        string `json:"telegramChatIds,omitempty"`
+	TelegramAllowedUserIDs string `json:"telegramAllowedUserIds,omitempty"`
+	TelegramBotOps         bool   `json:"telegramBotOps"`
 
 	WebhookEnabled bool   `json:"webhookEnabled"`
 	WebhookURL     string `json:"webhookUrl,omitempty"`
@@ -162,21 +163,27 @@ func (s *NotifyService) UpdateSettings(in NotificationSettings) (NotificationSet
 	return s.GetSettings()
 }
 
-func (s *NotifyService) GetTelegramBotConfig() (bool, string, map[int64]bool) {
+func (s *NotifyService) GetTelegramBotConfig() (bool, string, map[int64]bool, map[int64]bool) {
 	cfg, err := s.loadRawSettings()
 	if err != nil || !cfg.TelegramBotOps || strings.TrimSpace(cfg.TelegramBotToken) == "" {
-		return false, "", nil
+		return false, "", nil, nil
 	}
-	allowed := make(map[int64]bool)
+	allowedChats := make(map[int64]bool)
 	for _, part := range strings.Split(cfg.TelegramChatIDs, ",") {
 		if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id != 0 {
-			allowed[id] = true
+			allowedChats[id] = true
 		}
 	}
-	if len(allowed) == 0 {
-		return false, "", nil
+	allowedUsers := make(map[int64]bool)
+	for _, part := range strings.Split(cfg.TelegramAllowedUserIDs, ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id > 0 {
+			allowedUsers[id] = true
+		}
 	}
-	return true, strings.TrimSpace(cfg.TelegramBotToken), allowed
+	if len(allowedChats) == 0 && len(allowedUsers) == 0 {
+		return false, "", nil, nil
+	}
+	return true, strings.TrimSpace(cfg.TelegramBotToken), allowedChats, allowedUsers
 }
 
 // Notify dispatches an alert asynchronously to all enabled notification channels.

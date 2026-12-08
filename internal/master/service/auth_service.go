@@ -68,12 +68,42 @@ func (s *AuthService) LoginWithTOTP(username, password, totpCode string) (string
 		if strings.TrimSpace(totpCode) == "" {
 			return "", nil, ErrTOTPRequired
 		}
-		if !VerifyTOTPCode(u.TOTPSecret, totpCode, time.Now()) {
-			return "", nil, errors.New("invalid two-factor authentication code")
+		if err := s.verifyAndConsumeSecondFactor(&u, totpCode, time.Now()); err != nil {
+			return "", nil, err
 		}
 	}
 	tok := s.issueToken(u.ID, u.SessionEpoch, time.Now().Add(7*24*time.Hour))
 	return tok, &u, nil
+}
+
+func (s *AuthService) verifyAndConsumeSecondFactor(u *model.User, code string, now time.Time) error {
+	if step, ok := VerifyTOTPCodeStep(u.TOTPSecret, code, now); ok {
+		res := s.db.Model(&model.User{}).
+			Where("id = ? AND totp_last_step < ?", u.ID, step).
+			Update("totp_last_step", step)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("TOTP code already used; wait for the next 30-second window")
+		}
+		u.TOTPLastStep = step
+		return nil
+	}
+	if nextHashes, ok := consumeRecoveryCodeHash(u.TOTPRecoveryHashes, code); ok {
+		res := s.db.Model(&model.User{}).
+			Where("id = ? AND totp_recovery_hashes = ?", u.ID, u.TOTPRecoveryHashes).
+			Update("totp_recovery_hashes", nextHashes)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("recovery code already used")
+		}
+		u.TOTPRecoveryHashes = nextHashes
+		return nil
+	}
+	return errors.New("invalid two-factor authentication code")
 }
 
 func (s *AuthService) BeginTOTPSetup(userID uint) (string, string, error) {
@@ -89,25 +119,36 @@ func (s *AuthService) BeginTOTPSetup(userID uint) (string, string, error) {
 	return secret, uri, nil
 }
 
-func (s *AuthService) EnableTOTP(userID uint, currentPassword, secret, code string) error {
+func (s *AuthService) EnableTOTP(userID uint, currentPassword, secret, code string) ([]string, error) {
 	var u model.User
 	if err := s.db.First(&u, userID).Error; err != nil {
-		return err
+		return nil, err
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(currentPassword)); err != nil {
-		return errors.New("current password is incorrect")
+		return nil, errors.New("current password is incorrect")
 	}
 	secret = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(secret), " ", ""))
 	if len(secret) < 16 {
-		return errors.New("invalid TOTP secret")
+		return nil, errors.New("invalid TOTP secret")
 	}
-	if !VerifyTOTPCode(secret, code, time.Now()) {
-		return errors.New("invalid TOTP verification code")
+	step, ok := VerifyTOTPCodeStep(secret, code, time.Now())
+	if !ok {
+		return nil, errors.New("invalid TOTP verification code")
 	}
-	return s.db.Model(&u).Updates(map[string]any{
-		"totp_secret":  secret,
-		"totp_enabled": true,
-	}).Error
+	recoveryCodes, hashesJSON, err := GenerateTOTPRecoveryCodes()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"totp_secret":          secret,
+		"totp_enabled":         true,
+		"totp_last_step":       step,
+		"totp_recovery_hashes": hashesJSON,
+		"session_epoch":        gorm.Expr("session_epoch + 1"),
+	}).Error; err != nil {
+		return nil, err
+	}
+	return recoveryCodes, nil
 }
 
 func (s *AuthService) DisableTOTP(userID uint, currentPassword, code string) error {
@@ -118,13 +159,48 @@ func (s *AuthService) DisableTOTP(userID uint, currentPassword, code string) err
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(currentPassword)); err != nil {
 		return errors.New("current password is incorrect")
 	}
-	if u.TOTPEnabled && !VerifyTOTPCode(u.TOTPSecret, code, time.Now()) {
-		return errors.New("invalid TOTP verification code")
+	if u.TOTPEnabled {
+		if err := s.verifyAndConsumeSecondFactor(&u, code, time.Now()); err != nil {
+			return err
+		}
 	}
-	return s.db.Model(&u).Updates(map[string]any{
-		"totp_secret":  "",
-		"totp_enabled": false,
+	return s.db.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"totp_secret":          "",
+		"totp_enabled":         false,
+		"totp_last_step":       0,
+		"totp_recovery_hashes": "",
+		"session_epoch":        gorm.Expr("session_epoch + 1"),
 	}).Error
+}
+
+func (s *AuthService) IssueSessionForUser(userID uint) (string, error) {
+	var u model.User
+	if err := s.db.First(&u, userID).Error; err != nil {
+		return "", err
+	}
+	return s.issueToken(u.ID, u.SessionEpoch, time.Now().Add(7*24*time.Hour)), nil
+}
+
+// EmergencyResetTOTP disables 2FA for a user from host CLI recovery and revokes active sessions.
+func EmergencyResetTOTP(gdb *gorm.DB, username string) error {
+	trimmed := strings.TrimSpace(username)
+	if trimmed == "" {
+		return errors.New("username is required")
+	}
+	res := gdb.Model(&model.User{}).Where("username = ?", trimmed).Updates(map[string]any{
+		"totp_secret":          "",
+		"totp_enabled":         false,
+		"totp_last_step":       0,
+		"totp_recovery_hashes": "",
+		"session_epoch":        gorm.Expr("session_epoch + 1"),
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("user %q not found", trimmed)
+	}
+	return nil
 }
 
 func (s *AuthService) VerifySession(token string) (*model.User, error) {

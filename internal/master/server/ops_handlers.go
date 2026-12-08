@@ -89,13 +89,19 @@ func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request, user *
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
-	if err := s.authSvc.EnableTOTP(user.ID, body.CurrentPassword, body.Secret, body.Code); err != nil {
+	recoveryCodes, err := s.authSvc.EnableTOTP(user.ID, body.CurrentPassword, body.Secret, body.Code)
+	if err != nil {
 		s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_enable", user.Username, err.Error(), false)
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.refreshSessionCookie(w, r, user.ID)
 	s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_enable", user.Username, "2FA enabled", true)
-	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "two-factor authentication enabled"})
+	writeJSON(w, http.StatusOK, proto.APIEnvelope[map[string]any]{
+		Success: true,
+		Msg:     "two-factor authentication enabled",
+		Obj:     map[string]any{"recoveryCodes": recoveryCodes},
+	})
 }
 
 func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request, user *model.User) {
@@ -112,6 +118,7 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request, user 
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.refreshSessionCookie(w, r, user.ID)
 	s.auditSvc.Record(user.Username, s.clientIP(r), "auth.totp_disable", user.Username, "2FA disabled", true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true, Msg: "two-factor authentication disabled"})
 }
@@ -273,6 +280,9 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request, use
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid multipart upload: " + err.Error()})
 		return
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "missing backup file field"})
@@ -345,6 +355,9 @@ func (s *Server) handleImport3xUI(w http.ResponseWriter, r *http.Request, user *
 	if err := r.ParseMultipartForm(64 << 20); err != nil {
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: "invalid multipart upload: " + err.Error()})
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	nodeIDVal, err := strconv.ParseUint(strings.TrimSpace(r.FormValue("nodeId")), 10, 32)
 	if err != nil || nodeIDVal == 0 {

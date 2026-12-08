@@ -4,9 +4,12 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -14,8 +17,10 @@ import (
 )
 
 const (
-	totpPeriod = 30
-	totpDigits = 6
+	totpPeriod       = 30
+	totpDigits       = 6
+	totpRecoveryCnt  = 8
+	totpRecoveryAlph = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 )
 
 func GenerateTOTPSecret() (string, error) {
@@ -38,23 +43,34 @@ func BuildTOTPURI(issuer, account, secret string) string {
 }
 
 func VerifyTOTPCode(secret, code string, now time.Time) bool {
+	_, ok := VerifyTOTPCodeStep(secret, code, now)
+	return ok
+}
+
+// VerifyTOTPCodeStep validates a 6-digit TOTP code within the +/-1 step window
+// and returns the matched counter step so callers can prevent replay within the window.
+func VerifyTOTPCodeStep(secret, code string, now time.Time) (int64, bool) {
 	normalizedCode := strings.TrimSpace(code)
 	if len(normalizedCode) != totpDigits {
-		return false
+		return 0, false
 	}
 	normSecret := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(secret), " ", ""))
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(normSecret)
 	if err != nil || len(key) == 0 {
-		return false
+		return 0, false
 	}
 	counter := now.UTC().Unix() / totpPeriod
 	for delta := int64(-1); delta <= 1; delta++ {
-		expected := computeTOTP(key, uint64(counter+delta))
+		step := counter + delta
+		if step < 0 {
+			continue
+		}
+		expected := computeTOTP(key, uint64(step))
 		if subtle.ConstantTimeCompare([]byte(normalizedCode), []byte(expected)) == 1 {
-			return true
+			return step, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 func computeTOTP(key []byte, counter uint64) string {
@@ -69,4 +85,67 @@ func computeTOTP(key []byte, counter uint64) string {
 		(uint32(sum[offset+2]) << 8) |
 		uint32(sum[offset+3])
 	return fmt.Sprintf("%06d", code%1000000)
+}
+
+func GenerateTOTPRecoveryCodes() (plain []string, hashesJSON string, err error) {
+	plain = make([]string, 0, totpRecoveryCnt)
+	hashes := make([]string, 0, totpRecoveryCnt)
+	buf := make([]byte, 12)
+	for i := 0; i < totpRecoveryCnt; i++ {
+		if _, err := rand.Read(buf); err != nil {
+			return nil, "", err
+		}
+		chars := make([]byte, 12)
+		for j, b := range buf {
+			chars[j] = totpRecoveryAlph[int(b)%len(totpRecoveryAlph)]
+		}
+		code := fmt.Sprintf("%s-%s-%s", string(chars[0:4]), string(chars[4:8]), string(chars[8:12]))
+		plain = append(plain, code)
+		hashes = append(hashes, hashRecoveryCode(code))
+	}
+	raw, err := json.Marshal(hashes)
+	if err != nil {
+		return nil, "", err
+	}
+	return plain, string(raw), nil
+}
+
+func normalizeRecoveryCode(code string) string {
+	replacer := strings.NewReplacer("-", "", " ", "", "\t", "")
+	return strings.ToUpper(replacer.Replace(strings.TrimSpace(code)))
+}
+
+func hashRecoveryCode(code string) string {
+	norm := normalizeRecoveryCode(code)
+	sum := sha256.Sum256([]byte("mcui-recovery-v1:" + norm))
+	return hex.EncodeToString(sum[:])
+}
+
+func consumeRecoveryCodeHash(hashesJSON, code string) (nextJSON string, matched bool) {
+	norm := normalizeRecoveryCode(code)
+	if len(norm) < 8 || strings.TrimSpace(hashesJSON) == "" {
+		return hashesJSON, false
+	}
+	var hashes []string
+	if err := json.Unmarshal([]byte(hashesJSON), &hashes); err != nil || len(hashes) == 0 {
+		return hashesJSON, false
+	}
+	target := hashRecoveryCode(norm)
+	idx := -1
+	for i, h := range hashes {
+		if len(h) == len(target) && subtle.ConstantTimeCompare([]byte(h), []byte(target)) == 1 {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return hashesJSON, false
+	}
+	remaining := make([]string, 0, len(hashes)-1)
+	remaining = append(remaining, hashes[:idx]...)
+	remaining = append(remaining, hashes[idx+1:]...)
+	raw, err := json.Marshal(remaining)
+	if err != nil {
+		return hashesJSON, false
+	}
+	return string(raw), true
 }

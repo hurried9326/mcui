@@ -140,7 +140,7 @@ func (s *Server) handleDeleteHostRule(w http.ResponseWriter, r *http.Request, us
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
 }
 
-func (s *Server) handleReorderHostRules(w http.ResponseWriter, r *http.Request, _ *model.User) {
+func (s *Server) handleReorderHostRules(w http.ResponseWriter, r *http.Request, user *model.User) {
 	inboundID, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
@@ -156,6 +156,7 @@ func (s *Server) handleReorderHostRules(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusBadRequest, proto.APIEnvelope[any]{Msg: err.Error()})
 		return
 	}
+	s.auditSvc.Record(user.Username, s.clientIP(r), "host_rule.reorder", fmt.Sprintf("inbound#%d", inboundID), fmt.Sprintf("count=%d", len(body.OrderedIDs)), true)
 	writeJSON(w, http.StatusOK, proto.APIEnvelope[any]{Success: true})
 }
 

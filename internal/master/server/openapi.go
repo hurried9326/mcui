@@ -478,7 +478,7 @@ func buildOpenAPISpec() map[string]any {
 				}),
 			},
 			"/api/clients/{id}/links": map[string]any{
-				"get": makeOp(opOpts{summary: "Get client subscription URLs and generated node share links", tag: "Clients", scope: "readonly", params: []map[string]any{idParam}}),
+				"get": makeOp(opOpts{summary: "Get client subscription URLs and generated node share links", tag: "Clients", scope: "admin", params: []map[string]any{idParam}}),
 			},
 		},
 	}

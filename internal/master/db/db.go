@@ -16,15 +16,22 @@ import (
 )
 
 func Open(dbPath string) (*gorm.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+	dbDir := filepath.Dir(dbPath)
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
+	_ = os.Chmod(dbDir, 0o700)
 	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", dbPath)
 	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if _, statErr := os.Stat(p); statErr == nil {
+			_ = os.Chmod(p, 0o600)
+		}
 	}
 
 	if err := gdb.AutoMigrate(

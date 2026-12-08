@@ -3,14 +3,16 @@ package model
 import "github.com/hurried9326/mcui/pkg/proto"
 
 type User struct {
-	ID           uint   `json:"id" gorm:"primaryKey;autoIncrement"`
-	Username     string `json:"username" gorm:"uniqueIndex;size:64;not null"`
-	PasswordHash string `json:"-" gorm:"not null"`
-	SessionEpoch int64  `json:"-" gorm:"default:1"`
-	TOTPSecret   string `json:"-" gorm:"size:128"`
-	TOTPEnabled  bool   `json:"totpEnabled" gorm:"default:false"`
-	CreatedAt    int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
-	UpdatedAt    int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
+	ID                 uint   `json:"id" gorm:"primaryKey;autoIncrement"`
+	Username           string `json:"username" gorm:"uniqueIndex;size:64;not null"`
+	PasswordHash       string `json:"-" gorm:"not null"`
+	SessionEpoch       int64  `json:"-" gorm:"default:1"`
+	TOTPSecret         string `json:"-" gorm:"size:128"`
+	TOTPEnabled        bool   `json:"totpEnabled" gorm:"default:false"`
+	TOTPLastStep       int64  `json:"-" gorm:"default:0"`
+	TOTPRecoveryHashes string `json:"-" gorm:"type:text"`
+	CreatedAt          int64  `json:"createdAt" gorm:"autoCreateTime:milli"`
+	UpdatedAt          int64  `json:"updatedAt" gorm:"autoUpdateTime:milli"`
 }
 
 type Node struct {

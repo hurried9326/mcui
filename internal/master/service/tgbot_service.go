@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -16,11 +17,17 @@ import (
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
+const (
+	maxTGUpdatesResponseBytes = 2 << 20
+	maxTGReplyResponseBytes   = 1 << 20
+)
+
 type TelegramBotService struct {
 	notifySvc   *NotifyService
 	nodeSvc     *NodeService
 	coreSvc     *CoreService
 	clientSvc   *ClientService
+	auditSvc    *AuditService
 	subBaseFunc func() string
 	subPathFunc func() string
 	httpClient  *http.Client
@@ -46,6 +53,10 @@ func NewTelegramBotService(
 	}
 }
 
+func (b *TelegramBotService) SetAuditService(auditSvc *AuditService) {
+	b.auditSvc = auditSvc
+}
+
 func (b *TelegramBotService) Run(ctx context.Context) {
 	for {
 		select {
@@ -54,7 +65,7 @@ func (b *TelegramBotService) Run(ctx context.Context) {
 		default:
 		}
 
-		enabled, token, allowed := b.notifySvc.GetTelegramBotConfig()
+		enabled, token, allowedChats, allowedUsers := b.notifySvc.GetTelegramBotConfig()
 		if !enabled {
 			select {
 			case <-ctx.Done():
@@ -85,16 +96,46 @@ func (b *TelegramBotService) Run(ctx context.Context) {
 			if upd.Message == nil || strings.TrimSpace(upd.Message.Text) == "" {
 				continue
 			}
-			chatID := upd.Message.Chat.ID
-			if !allowed[chatID] {
+			if !b.isAuthorizedMessage(upd.Message, allowedChats, allowedUsers) {
+				if allowedChats[upd.Message.Chat.ID] && b.auditSvc != nil {
+					actor := tgActorLabel(upd.Message.From)
+					b.auditSvc.Record(actor, fmt.Sprintf("tg-chat:%d", upd.Message.Chat.ID), "tgbot.unauthorized", strings.Fields(strings.TrimSpace(upd.Message.Text))[0], "sender not in telegramAllowedUserIds", false)
+				}
 				continue
 			}
-			reply := b.handleCommand(ctx, strings.TrimSpace(upd.Message.Text))
+			reply := b.handleAuthorizedCommand(ctx, upd.Message)
 			if reply != "" {
-				_ = b.replyText(ctx, token, chatID, reply)
+				_ = b.replyText(ctx, token, upd.Message.Chat.ID, reply)
 			}
 		}
 	}
+}
+
+func tgActorLabel(from *tgUser) string {
+	if from == nil || from.ID == 0 {
+		return "tgbot:unknown"
+	}
+	if un := strings.TrimSpace(from.Username); un != "" {
+		return fmt.Sprintf("tgbot:%d(@%s)", from.ID, un)
+	}
+	return fmt.Sprintf("tgbot:%d", from.ID)
+}
+
+func (b *TelegramBotService) isAuthorizedMessage(msg *tgMessage, allowedChats, allowedUsers map[int64]bool) bool {
+	if msg == nil || msg.From == nil || msg.From.ID <= 0 {
+		return false
+	}
+	chatID := msg.Chat.ID
+	fromID := msg.From.ID
+	isPrivate := chatID > 0 && (msg.Chat.Type == "" || msg.Chat.Type == "private") && fromID == chatID
+	if len(allowedUsers) > 0 {
+		if !allowedUsers[fromID] {
+			return false
+		}
+		return allowedChats[chatID] || isPrivate
+	}
+	// When no explicit AllowedUserIDs are configured, only permit private chats whose ID is allowlisted.
+	return isPrivate && allowedChats[chatID]
 }
 
 type tgUpdateResponse struct {
@@ -107,11 +148,18 @@ type tgUpdate struct {
 	Message  *tgMessage `json:"message"`
 }
 
+type tgUser struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
 type tgMessage struct {
 	Chat struct {
-		ID int64 `json:"id"`
+		ID   int64  `json:"id"`
+		Type string `json:"type"`
 	} `json:"chat"`
-	Text string `json:"text"`
+	From *tgUser `json:"from"`
+	Text string  `json:"text"`
 }
 
 func (b *TelegramBotService) getUpdates(ctx context.Context, token string) ([]tgUpdate, error) {
@@ -130,7 +178,7 @@ func (b *TelegramBotService) getUpdates(ctx context.Context, token string) ([]tg
 	}
 	defer resp.Body.Close()
 	var out tgUpdateResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxTGUpdatesResponseBytes)).Decode(&out); err != nil {
 		return nil, sanitizeTelegramError(err)
 	}
 	if !out.OK {
@@ -159,10 +207,25 @@ func (b *TelegramBotService) replyText(ctx context.Context, token string, chatID
 		return sanitizeTelegramError(err)
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTGReplyResponseBytes))
 	return nil
 }
 
+func (b *TelegramBotService) handleAuthorizedCommand(ctx context.Context, msg *tgMessage) string {
+	reply := b.handleCommandWithActor(ctx, strings.TrimSpace(msg.Text), tgActorLabel(msg.From), fmt.Sprintf("tg-chat:%d", msg.Chat.ID))
+	return reply
+}
+
 func (b *TelegramBotService) handleCommand(ctx context.Context, text string) string {
+	return b.handleCommandWithActor(ctx, text, "tgbot", "telegram")
+}
+
+func (b *TelegramBotService) handleCommandWithActor(ctx context.Context, text, actor, source string) string {
+	recordAudit := func(action, target, detail string, ok bool) {
+		if b.auditSvc != nil {
+			b.auditSvc.Record(actor, source, action, target, detail, ok)
+		}
+	}
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return ""
@@ -283,12 +346,15 @@ func (b *TelegramBotService) handleCommand(ctx context.Context, text string) str
 			}
 		}
 		if targetNodeID == 0 {
+			recordAudit("tgbot.restart", nodeArg, "node not found", false)
 			return "未找到节点: " + nodeArg
 		}
 		coreType := proto.CoreType(strings.ToLower(fields[2]))
 		if _, err := b.coreSvc.ControlOnNode(ctx, targetNodeID, coreType, "restart"); err != nil {
+			recordAudit("tgbot.restart", fmt.Sprintf("node#%d/%s", targetNodeID, coreType), err.Error(), false)
 			return fmt.Sprintf("重启 %s 的 %s 失败: %s", targetNodeName, coreType, err.Error())
 		}
+		recordAudit("tgbot.restart", fmt.Sprintf("node#%d/%s", targetNodeID, coreType), "core restarted via telegram bot", true)
 		return fmt.Sprintf("已下发重启指令: %s (%s)", targetNodeName, coreType)
 
 	case "/renew":
@@ -301,8 +367,10 @@ func (b *TelegramBotService) handleCommand(ctx context.Context, text string) str
 		}
 		cl, err := b.clientSvc.RenewClientByEmail(ctx, fields[1], days)
 		if err != nil {
+			recordAudit("tgbot.renew", fields[1], err.Error(), false)
 			return "续期失败: " + err.Error()
 		}
+		recordAudit("tgbot.renew", cl.Email, fmt.Sprintf("days=%d", days), true)
 		return fmt.Sprintf("客户端 %s 已续期 %d 天，新到期时间: %s",
 			cl.Email, days, time.UnixMilli(cl.ExpiryTime).UTC().Format("2006-01-02 15:04 UTC"))
 
@@ -312,6 +380,7 @@ func (b *TelegramBotService) handleCommand(ctx context.Context, text string) str
 		}
 		clients, err := b.clientSvc.ListClients()
 		if err != nil {
+			recordAudit("tgbot.sub", fields[1], err.Error(), false)
 			return "查询客户端失败: " + err.Error()
 		}
 		for _, cl := range clients {
@@ -327,12 +396,14 @@ func (b *TelegramBotService) handleCommand(ctx context.Context, text string) str
 					}
 				}
 				subPath := subPrefix + "/" + url.PathEscape(cl.SubID)
+				recordAudit("tgbot.sub", cl.Email, "subscription link retrieved via telegram bot", true)
 				if base != "" {
 					return fmt.Sprintf("客户端 %s 订阅链接:\n%s%s", cl.Email, base, subPath)
 				}
 				return fmt.Sprintf("客户端 %s 订阅路径:\n%s\n(在「系统设置 → 安全与订阅」中配置独立订阅域名后将显示完整 URL)", cl.Email, subPath)
 			}
 		}
+		recordAudit("tgbot.sub", fields[1], "client not found", false)
 		return "未找到客户端: " + fields[1]
 
 	default:

@@ -16,6 +16,7 @@ import (
 	"github.com/hurried9326/mcui/internal/master/db"
 	"github.com/hurried9326/mcui/internal/master/hub"
 	"github.com/hurried9326/mcui/internal/master/server"
+	"github.com/hurried9326/mcui/internal/master/service"
 	"github.com/hurried9326/mcui/internal/master/tunnel"
 )
 
@@ -41,11 +42,25 @@ func main() {
 		subTLSCert     = flag.String("sub-tls-cert", "", "Optional TLS certificate PEM path for standalone subscription listener")
 		subTLSKey      = flag.String("sub-tls-key", "", "Optional TLS private key PEM path for standalone subscription listener")
 		trustedProxies = flag.String("trusted-proxies", defaultTrustedProxies, "Comma-separated trusted reverse proxy IPs or CIDRs for X-Forwarded-For / X-Real-IP / X-Forwarded-Proto")
+		resetTOTPUser  = flag.String("reset-totp-user", "", "Emergency CLI recovery: disable 2FA and revoke active sessions for the given username, then exit")
 		version        = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
 	if *version {
 		fmt.Println(MasterVersion)
+		return
+	}
+	if *resetTOTPUser != "" {
+		gdb, err := db.Open(*dbPath)
+		if err != nil {
+			slog.Error("failed to open database", "err", err)
+			os.Exit(1)
+		}
+		if err := service.EmergencyResetTOTP(gdb, *resetTOTPUser); err != nil {
+			slog.Error("failed to reset TOTP", "username", *resetTOTPUser, "err", err)
+			os.Exit(1)
+		}
+		fmt.Printf("2FA disabled and sessions revoked for user %q\n", *resetTOTPUser)
 		return
 	}
 	tlsEnabled, err := validateTLSOptions(*tlsCert, *tlsKey)
