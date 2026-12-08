@@ -84,8 +84,8 @@ func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 		"enable": true,
 		"port": 443,
 		"protocol": "vless",
-		"settings": "{\"decryption\":\"secret-decryption-key\"}",
-		"streamSettings": "{\"network\":\"tcp\",\"security\":\"reality\",\"realitySettings\":{\"privateKey\":\"super-secret-reality-privkey\",\"shortIds\":[\"0123\"]}}"
+		"settings": {"decryption":"secret-decryption-key"},
+		"streamSettings": {"network":"tcp","security":"reality","realitySettings":{"privateKey":"super-secret-reality-privkey","shortIds":["0123"]}}
 	}`, nodeID)
 	reqIb := httptest.NewRequest(http.MethodPost, "/api/inbounds", strings.NewReader(inboundPayload))
 	reqIb.Header.Set("Content-Type", "application/json")
