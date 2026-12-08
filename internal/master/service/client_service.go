@@ -209,8 +209,8 @@ func (s *ClientService) createClient(ctx context.Context, in ClientInput, reconc
 		syncResult := reconcileNodes(ctx, s.db, s.reconcile, affectedNodes)
 		cl.SyncStatus = syncResult.SyncStatus
 		cl.SyncErrors = syncResult.SyncErrors
-	} else {
-		markNodesConfigDirty(s.db, affectedNodes)
+	} else if len(affectedNodes) > 0 {
+		_ = s.db.Model(&model.Node{}).Where("id IN ?", affectedNodes).Update("config_dirty", true).Error
 	}
 	return &cl, nil
 }

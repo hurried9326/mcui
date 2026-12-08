@@ -35,8 +35,8 @@ func TestPhase4DeleteNodeCleansAllRelatedTables(t *testing.T) {
 	}
 	gdb.Create(&model.InboundHostRule{InboundID: ib.ID, Address: "cdn.example.com", Enable: true})
 	gdb.Create(&model.RealityWatch{InboundID: ib.ID, Enabled: true, Spares: "[]"})
-	gdb.Create(&model.NodeUptimeStat{NodeID: node.ID, BucketAt: 1000, Samples: 1, OnlineSamples: 1})
-	gdb.Create(&model.TrafficStat{NodeID: node.ID, BucketAt: 1000, Up: 10, Down: 20})
+	gdb.Create(&model.NodeUptimeStat{NodeID: node.ID, BucketStart: 1000, OnlineSamples: 1, TotalSamples: 1})
+	gdb.Create(&model.TrafficStat{EntityType: "node", EntityID: node.ID, BucketStart: 1000, Up: 10, Down: 20})
 	cert := model.ManagedCertificate{ID: "b14e85ef-70b6-42ec-89ab-a96ee7366542", Domains: `["example.com"]`, NodeIDs: `[` + string(rune('0'+node.ID)) + `,99]`, Status: "active"}
 	gdb.Create(&cert)
 
@@ -58,7 +58,7 @@ func TestPhase4DeleteNodeCleansAllRelatedTables(t *testing.T) {
 	if cnt != 0 {
 		t.Fatalf("expected NodeUptimeStat deleted, got %d", cnt)
 	}
-	gdb.Model(&model.TrafficStat{}).Where("node_id = ?", node.ID).Count(&cnt)
+	gdb.Model(&model.TrafficStat{}).Where("entity_type = ? AND entity_id = ?", "node", node.ID).Count(&cnt)
 	if cnt != 0 {
 		t.Fatalf("expected TrafficStat deleted, got %d", cnt)
 	}
@@ -221,8 +221,8 @@ func TestPhase4Import3xUIValidatesInboundCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewBackupService(gdb, nil, filepath.Dir(srcPath), nil)
-	rep, err := svc.Import3xUI(context.Background(), node.ID, proto.CoreSingbox, raw)
+	svc := NewBackupService(gdb, filepath.Dir(srcPath))
+	rep, err := svc.Import3xUI(context.Background(), raw, node.ID, proto.CoreSingbox)
 	if err != nil {
 		t.Fatalf("Import3xUI: %v", err)
 	}

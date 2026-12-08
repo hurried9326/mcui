@@ -161,7 +161,7 @@ func (s *NodeService) DeleteNode(nodeID uint) error {
 		if err := tx.Where("node_id = ?", nodeID).Delete(&model.NodeUptimeStat{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("node_id = ?", nodeID).Delete(&model.TrafficStat{}).Error; err != nil {
+		if err := tx.Where("entity_type = ? AND entity_id = ?", "node", nodeID).Delete(&model.TrafficStat{}).Error; err != nil {
 			return err
 		}
 

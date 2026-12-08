@@ -1116,7 +1116,7 @@ func (d *Driver) CollectTraffic(ctx context.Context) (map[string]proto.TrafficCo
 		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		_ = d.clash.pollOnce(qctx, apiPort, clashSecret)
 		cancel()
-		users, inbounds := d.clash.drain()
+		users, inbounds := d.clash.drainWithUsers()
 		return users, inbounds, nil
 	}
 	return nil, nil, nil

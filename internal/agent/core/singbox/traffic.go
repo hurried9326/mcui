@@ -435,7 +435,12 @@ func (t *clashTrafficTracker) ingestSnapshot(snap clashConnectionsSnapshot) {
 	}
 }
 
-func (t *clashTrafficTracker) drain() (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter) {
+func (t *clashTrafficTracker) drain() map[string]proto.TrafficCounter {
+	_, inboundsOut := t.drainWithUsers()
+	return inboundsOut
+}
+
+func (t *clashTrafficTracker) drainWithUsers() (map[string]proto.TrafficCounter, map[string]proto.TrafficCounter) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var usersOut, inboundsOut map[string]proto.TrafficCounter
