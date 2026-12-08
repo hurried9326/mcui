@@ -95,7 +95,7 @@ func Shadowsocks2022UserKeyWithContext(method, password, context string) string 
 	if context != "" {
 		info = method + ":" + context
 	}
-	derived, err := hkdf.Key(sha256.New, []byte(password), []byte("mcui:ss2022:user:v1"), []byte(info), keyLen)
+	derived, err := hkdf.Key(sha256.New, []byte(password), []byte("mcui:ss2022:user:v1"), info, keyLen)
 	if err != nil {
 		sum := sha256.Sum256([]byte("mcui:ss2022:user:" + info + ":" + password))
 		return base64.StdEncoding.EncodeToString(sum[:keyLen])
