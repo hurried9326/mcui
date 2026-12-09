@@ -580,7 +580,7 @@ EOF
   ok "证书签发并部署完成（已启用每 12 小时自动续期定时器）"
 }
 
-install_agent() {
+install_agent() (
   local url=$1 user=$2 pass=$3 login token response node enroll i online auth_cfg
   if [[ -e /etc/mcui-agent/agent.json ]]; then
     warn '检测到现有本机 Agent，已保留其配置'
@@ -594,7 +594,7 @@ install_agent() {
   }
   auth_cfg=$(mktemp)
   chmod 600 "$auth_cfg"
-  trap 'rm -f "$auth_cfg"' RETURN
+  trap 'rm -f "$auth_cfg"' EXIT
   printf 'header = "Authorization: Bearer %s"\n' "$token" > "$auth_cfg"
   response=$(curl --noproxy '*' -fsS --config "$auth_cfg" -H 'Content-Type: application/json' -d '{"name":"本机"}' "$url/api/nodes") || {
     warn '创建本机节点失败，请稍后在面板手动添加节点'
@@ -617,7 +617,7 @@ install_agent() {
     sleep 1
   done
   warn '本机 Agent 已安装但尚未上线，请查看：journalctl -u mcui-agent'
-}
+)
 
 print_install_banner() {
   printf '%b' "$CYAN"
