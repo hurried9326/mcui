@@ -463,16 +463,17 @@ EOF
 }
 
 check_service() {
-  local i port scheme
+  local i port scheme curl_error=''
   port=$(sed -nE 's/^MCUI_ADDR=.*:([0-9]+)$/\1/p' "$CONFIG/master.env")
   scheme=http
   grep -q '^MCUI_TLS_ARGS="-tls-cert ' "$CONFIG/master.env" && scheme=https
   for ((i=0; i<30; i++)); do
-    if systemctl is-active --quiet mcui-master && curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/install-agent.sh" -o /dev/null; then
+    if systemctl is-active --quiet mcui-master && curl_error=$(curl --noproxy '*' -kfsS --max-time 2 "$scheme://127.0.0.1:$port/install-agent.sh" -o /dev/null 2>&1); then
       return 0
     fi
     sleep 1
   done
+  [[ -z $curl_error ]] || printf '最近一次健康检查失败：%s\n' "$curl_error" >&2
   journalctl -u mcui-master -n 30 --no-pager >&2
   return 1
 }
