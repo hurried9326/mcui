@@ -99,6 +99,13 @@ func runFakeSingbox() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(11)
 	}
+	if tag := os.Getenv("MCUI_SINGBOX_FAIL_START_TAG"); tag != "" {
+		for _, ib := range cfg.Inbounds {
+			if ib.Tag == tag {
+				os.Exit(13)
+			}
+		}
+	}
 	for _, ib := range cfg.Inbounds {
 		if ib.ListenPort <= 0 {
 			continue

@@ -85,6 +85,13 @@ func releaseCheckRunCore() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(11)
 	}
+	if tag := os.Getenv("MCUI_RELEASECHECK_FAIL_START_TAG"); tag != "" {
+		for _, ib := range cfg.Inbounds {
+			if ib.Tag == tag {
+				os.Exit(13)
+			}
+		}
+	}
 	for _, ib := range cfg.Inbounds {
 		if ib.Tag == "mcui-api" {
 			continue

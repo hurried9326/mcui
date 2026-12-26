@@ -10,6 +10,34 @@ import (
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
+func TestSingboxStartupFailureRestoresSafeAddition(t *testing.T) {
+	ctx := context.Background()
+	d := fakeDriver(t)
+	spec := fakeSpec(t, "old-password")
+	initial, err := d.ApplyState(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := fakeSpec(t, "new-password").Inbounds[0]
+	extra.Tag = "fail-on-start"
+	spec.Inbounds = append(spec.Inbounds, extra)
+	t.Setenv("MCUI_SINGBOX_FAIL_START_TAG", extra.Tag)
+	if res, err := d.ApplyState(ctx, spec); err == nil || res.Applied {
+		t.Fatalf("unexpected success: %+v", res)
+	}
+	if st := d.Status(); st.ConfigHash != initial.ConfigHash || st.State != proto.CoreRunning || !checkCredential(spec, "old-password") {
+		t.Fatalf("old listener not restored: %+v", st)
+	}
+	t.Setenv("MCUI_SINGBOX_FAIL_START_TAG", "")
+	if res, err := d.ApplyState(ctx, spec); err != nil || !res.Applied || res.ConfigHash == initial.ConfigHash {
+		t.Fatalf("retry: %+v %v", res, err)
+	}
+	spec.Inbounds = spec.Inbounds[1:]
+	if !checkCredential(spec, "new-password") {
+		t.Fatal("new listener unavailable after retry")
+	}
+}
+
 func TestSingboxPortConflictStillRevokesCredentials(t *testing.T) {
 	ctx := context.Background()
 	d := fakeDriver(t)

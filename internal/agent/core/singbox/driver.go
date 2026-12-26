@@ -674,6 +674,7 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("sing-box config check failed: %w", err))
 	}
 
+	wasRunning := d.state == proto.CoreRunning
 	d.stopLocked()
 	d.state = proto.CoreStopped
 	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(rawCfg)), 0o600); err != nil {
@@ -690,6 +691,8 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 			if writeErr := os.WriteFile(d.configPath(), previousLKG, 0o600); writeErr == nil {
 				_ = d.startLocked()
 			}
+		} else if wasRunning && core.CanRestoreAfterAddition(previousLKG, rawCfg, d.configHash) && safeCredentialRollback(previousLKG, rawCfg) {
+			err = core.RestoreAfterFailedStart(err, d.lkgBlockPath(), previousLKG, d.restoreConfigLocked)
 		} else if lkgErr == nil {
 			if removeErr := os.Remove(d.lkgConfigPath()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				d.errorMsg = fmt.Sprintf("%v; remove stale sing-box last-known-good config: %v", err, removeErr)

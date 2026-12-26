@@ -13,6 +13,40 @@ import (
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
+func TestXrayStartupFailureRestoresOnlySafeAddition(t *testing.T) {
+	ctx := context.Background()
+	d := releaseCheckDriver(t)
+	const credential = "11111111-1111-1111-1111-111111111111"
+	spec := releaseCheckSpec(t, credential)
+	initial, err := d.ApplyState(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := releaseCheckSpec(t, credential).Inbounds[0]
+	extra.Tag = "fail-on-start"
+	spec.Inbounds = append(spec.Inbounds, extra)
+	t.Setenv("MCUI_RELEASECHECK_FAIL_START_TAG", extra.Tag)
+	if res, err := d.ApplyState(ctx, spec); err == nil || res.Applied || !strings.Contains(err.Error(), "restored previous configuration") {
+		t.Fatalf("expected failed apply with rollback: %+v %v", res, err)
+	}
+	if st := d.Status(); st.ConfigHash != initial.ConfigHash || st.State != proto.CoreRunning || !releaseCheckCredential(spec, credential) {
+		t.Fatalf("old listener not restored: %+v", st)
+	}
+	if err := d.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RestoreLKG(ctx); err != nil || !releaseCheckCredential(spec, credential) {
+		t.Fatalf("LKG unavailable after restart: %v", err)
+	}
+	spec.Inbounds[0].Users = nil
+	if _, err := d.ApplyState(ctx, spec); err == nil {
+		t.Fatal("unexpected success")
+	}
+	if err := d.RestoreLKG(ctx); err != nil || d.Status().State == proto.CoreRunning || releaseCheckCredential(spec, credential) {
+		t.Fatalf("revoked listener restored: %v", err)
+	}
+}
+
 func TestPortConflictKeepsRunningXrayAndRetries(t *testing.T) {
 	ctx := context.Background()
 	d := releaseCheckDriver(t)
