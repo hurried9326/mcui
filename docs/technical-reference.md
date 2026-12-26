@@ -482,19 +482,20 @@ prepend-rules:
     - `Hysteria 2`（`type: hysteria2`，支持 `ports` 端口跳跃、`up`/`down` 限速、`salamander` 混淆、`sni`、`alpn: [h3]`、`skip-cert-verify`）
     - `TUIC v5`（`type: tuic`，支持 `uuid`/`password`、`congestion-controller`、`udp-relay-mode`、`reduce-rtt`、`alpn: [h3]`、`skip-cert-verify`）
     - `AnyTLS`（`type: anytls`，支持 `password`、`sni`、`client-fingerprint`、`skip-cert-verify`）
-    - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
-    - `VMess`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与无加密；默认 `udp: true`）
+    - `VLESS`（`tcp` / `ws` / `grpc` / `httpupgrade` / `xhttp`；支持 `tls`、`reality`、VLESS Encryption；默认 `udp: true`）
+    - `VMess`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持无加密、`tls` 与 `reality`；仅指 Mihomo 出站，不改变 sing-box 入站限制；默认 `udp: true`）
     - `Trojan`（`tcp` / `ws` / `grpc` / `httpupgrade`；支持 `tls` 与 `reality`；默认 `udp: true`）
     - `Shadowsocks`（含传统 AEAD、SS 2022 与 ShadowTLS v3 `plugin: shadow-tls`；默认启用 `udp: true`）
     - `SOCKS5`（`type: socks5`，含 `username`、`password`，`udp` 与服务端能力一致）
     - `Mieru`（`type: mieru`，支持 `TCP` / `UDP` 与 `port-range`；默认启用 `udp: true`，并透传 `multiplexing`、`handshake-mode`、`traffic-pattern`）
   - VLESS + REALITY 的单节点 YAML 与 `?format=clash` 聚合订阅都会在 `reality-opts` 中设置 `support-x25519mlkem768: true`，以兼容要求 X25519MLKEM768 密钥交换的新版 Xray。客户端 Mihomo 内核需支持该选项，并使用带有相应密钥交换能力的指纹（例如 `chrome`）。
   - Xray `v26.7.11` 至 `v26.9.8` 在未设置 `minClientVer` 时会默认拒绝 Mihomo 的 `1.8.2` 客户端版本标记。上述 ML-KEM 选项不能绕过此版本限制；遇到该组合时需升级服务端或调整服务端的 `minClientVer`。
-  - **以下情况不支持 Clash 配置导出**（前端按钮将禁用并提示）：
+  - 以 Mihomo v1.19.36 为兼容性参考，旧内核可能不支持上述组合。VLESS 只导出客户端 `encryption`，不导出服务端 `decryption`；未启用或值为 `none` 时省略 `encryption`。XHTTP 仅映射 `xhttp-opts` 的 `path`、`host`、`mode`，不透传任意 `extra` 或下载链路配置。
+  - 远程订阅和外部节点导入 Clash YAML 时也保留上述 VLESS 字段。升级前已被过滤的参数无法从旧快照恢复，请重新拉取远程订阅或用原始 YAML 替换外部节点，再更新客户端订阅。
+  - **以下情况不支持本地入站导出为 Clash 配置**：
     - `NaiveProxy`（`naive`）；
-    - 使用 `xhttp` 传输层；
-    - 启用非 `none` 的 VLESS Encryption；
-    - `VMess` 使用 `REALITY`；
+    - `VMess` 或 `Trojan` 使用 `xhttp`；
+    - 启用 VLESS 服务端加密但缺少对应客户端 `encryption`；
     - 缺失服务端密钥的 SS 2022 入站。
 
 ---

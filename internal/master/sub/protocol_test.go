@@ -11,6 +11,34 @@ import (
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
+func TestClashVLESSXHTTPRoundTrip(t *testing.T) {
+	ib := model.Inbound{
+		Protocol:       proto.ProtocolVLESS,
+		Port:           443,
+		Settings:       `{"encryption":"client-params","decryption":"secret"}`,
+		StreamSettings: `{"network":"xhttp","security":"tls","xhttpSettings":{"path":"/a:b","host":"cdn.example","mode":"packet-up"}}`,
+	}
+	cl := model.Client{UUID: "uuid"}
+	cfg := buildClashConfig(ib, cl, "example.com", "", "xhttp")
+	profile := BuildClashYAML(&SubscriptionBundle{LinkItems: []ShareLinkItem{{Protocol: ib.Protocol, ClashConfig: cfg}}}, nil)
+	nodes, err := parseRemote([]byte(profile))
+	if err != nil || len(nodes) != 1 || strings.Contains(profile, "secret") {
+		t.Fatalf("unexpected XHTTP subscription: %v\n%s", err, profile)
+	}
+	fields := nodes[0].Clash
+	x, _ := fields["xhttp-opts"].(map[string]any)
+	if fields["encryption"] != "client-params" || fields["network"] != "xhttp" || fields["tls"] != true ||
+		x["path"] != "/a:b" || x["host"] != "cdn.example" || x["mode"] != "packet-up" {
+		t.Fatalf("lost XHTTP parameters: %+v", fields)
+	}
+	for _, protocol := range []proto.ProtocolType{proto.ProtocolTrojan, proto.ProtocolVMess} {
+		ib.Protocol = protocol
+		if buildClashConfig(ib, cl, "example.com", "", "test") != "" {
+			t.Errorf("unexpected XHTTP output for %s", protocol)
+		}
+	}
+}
+
 func TestExtendedProtocolLinks(t *testing.T) {
 	cl := model.Client{UUID: "uuid", Password: "client-password"}
 	vless := model.Inbound{Protocol: proto.ProtocolVLESS, Port: 443, Settings: `{"decryption":"private","encryption":"public"}`, StreamSettings: `{"network":"tcp","security":"reality","realitySettings":{"fingerprint":"firefox","spiderX":"/test","shortIds":["1234","5678"]}}`}
@@ -49,13 +77,14 @@ func TestExtendedProtocolLinks(t *testing.T) {
 		t.Fatal("legacy Shadowsocks link format changed")
 	}
 
-	// Clash config tests: VLESS Encryption and xhttp are unsupported by Clash/Mihomo.
-	if cfg := buildClashConfig(vless, cl, "example.com", "", "test"); cfg != "" {
-		t.Fatalf("expected empty Clash config for VLESS Encryption, got %q", cfg)
+	cfg := buildClashConfig(vless, cl, "example.com", "xtls-rprx-vision", "test")
+	if !strings.Contains(cfg, "encryption: 'public'") || !strings.Contains(cfg, "flow: xtls-rprx-vision") ||
+		!strings.Contains(cfg, "reality-opts:") || strings.Contains(cfg, "private") || strings.Contains(cfg, "decryption") {
+		t.Fatalf("incorrect VLESS Encryption output: %s", cfg)
 	}
-	xhttpVLESS := model.Inbound{Protocol: proto.ProtocolVLESS, Port: 443, Settings: `{"decryption":"none","encryption":"none"}`, StreamSettings: `{"network":"xhttp","security":"tls"}`}
-	if cfg := buildClashConfig(xhttpVLESS, cl, "example.com", "", "test"); cfg != "" {
-		t.Fatalf("expected empty Clash config for xhttp, got %q", cfg)
+	vless.Settings = `{"decryption":"private"}`
+	if buildClashConfig(vless, cl, "example.com", "", "test") != "" {
+		t.Fatal("missing VLESS client parameters must not produce a plaintext proxy")
 	}
 
 	realityVLESS := model.Inbound{
@@ -85,6 +114,16 @@ func TestExtendedProtocolLinks(t *testing.T) {
 	clashSubscription := BuildClashYAML(&SubscriptionBundle{
 		LinkItems: []ShareLinkItem{{Protocol: proto.ProtocolVLESS, ClashConfig: vlessClash}},
 	}, nil)
+	if strings.Contains(clashSubscription, "encryption:") {
+		t.Fatal("ordinary VLESS should omit encryption")
+	}
+	realityVLESS.Protocol = proto.ProtocolVMess
+	vmessReality := buildClashConfig(realityVLESS, cl, "example.com", "", "vmess-reality")
+	for _, want := range []string{"type: vmess", "tls: true", "reality-opts:", "public-key: 'pub+key='", "short-id: '0123'"} {
+		if !strings.Contains(vmessReality, want) {
+			t.Fatalf("VMess REALITY config missing %q:\n%s", want, vmessReality)
+		}
+	}
 	if !strings.Contains(clashSubscription, "support-x25519mlkem768: true") {
 		t.Fatalf("Clash subscription missing REALITY ML-KEM option:\n%s", clashSubscription)
 	}

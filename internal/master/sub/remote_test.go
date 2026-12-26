@@ -56,6 +56,7 @@ proxies:
     tls: true
     network: ws
     ws-opts: {path: /ws, headers: {Host: hk.example, X-Unsafe: forbidden}, command: forbidden}
+    decryption: forbidden
     client-key: forbidden
     dialer-proxy: forbidden
     plugin: forbidden

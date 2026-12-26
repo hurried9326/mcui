@@ -276,7 +276,8 @@ var remoteClashKeys = map[string][]string{
 	"proxy": strings.Fields(`name type server port username password uuid cipher token auth auth-str transport alterId udp tls network flow
 		servername sni alpn client-fingerprint fingerprint skip-cert-verify packet-encoding udp-over-tcp
 		obfs obfs-password up down ports congestion-controller udp-relay-mode reduce-rtt disable-sni
-		ws-opts grpc-opts reality-opts h2-opts`),
+		encryption ws-opts grpc-opts reality-opts h2-opts xhttp-opts`),
+	"xhttp-opts":   {"path", "host", "mode"},
 	"ws-opts":      {"path", "headers", "max-early-data", "early-data-header-name", "v2ray-http-upgrade"},
 	"headers":      {"Host"},
 	"grpc-opts":    {"grpc-service-name"},
@@ -296,7 +297,7 @@ func remoteClashMap(node *yaml.Node, section string) map[string]any {
 			if v.Kind == yaml.MappingNode {
 				out[key] = remoteClashMap(v, key)
 			}
-		case key == "alpn" || key == "host":
+		case key == "alpn" || (section == "h2-opts" && key == "host"):
 			if v.Kind != yaml.SequenceNode || len(v.Content) > 32 {
 				continue
 			}
@@ -343,7 +344,11 @@ func validClashCredentials(protocol string, fields map[string]any, node *yaml.No
 		return false
 	}
 	switch protocol {
-	case "vmess", "vless":
+	case "vless":
+		// Never silently drop malformed or oversized encryption parameters.
+		_, kept := fields["encryption"]
+		return has("uuid") && (!supplied("encryption") || kept)
+	case "vmess":
 		return has("uuid")
 	case "shadowsocks":
 		return has("cipher") && has("password")

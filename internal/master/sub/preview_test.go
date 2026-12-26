@@ -58,7 +58,7 @@ func TestSubscriptionPreviewOmissions(t *testing.T) {
 	bundle := build()
 	rows := bundle.Preview.Rows
 	if len(rows) != 5 || rows[0].Raw != "inbound_disabled" || rows[1].Raw != "missing_address" ||
-		rows[2].Raw != "included" || rows[2].Clash != "unsupported" || rows[2].Singbox != "unsupported" ||
+		rows[2].Raw != "included" || rows[2].Clash != "included" || rows[2].Singbox != "unsupported" ||
 		rows[3].Raw != "invalid_host_rule" || rows[4].Raw != "excluded" || len(bundle.LinkItems) != 1 {
 		t.Fatalf("unexpected preview: %+v", rows)
 	}

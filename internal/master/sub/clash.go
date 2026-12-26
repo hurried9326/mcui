@@ -76,10 +76,7 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		return strings.Join(lines, "\n")
 
 	case proto.ProtocolVLESS:
-		if enc := strField(settings, "encryption", "none"); enc != "" && enc != "none" {
-			return ""
-		}
-		if !isClashTransportSupported(network) {
+		if network != "xhttp" && !isClashTransportSupported(network) {
 			return ""
 		}
 		lines = append(lines, "- name: "+yamlString(remark))
@@ -87,6 +84,12 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		addKV(1, "server", yamlString(server))
 		addKV(1, "port", strconv.Itoa(ib.Port))
 		addKV(1, "uuid", yamlString(cl.UUID))
+		if enc := strField(settings, "encryption", "none"); enc != "none" {
+			addKV(1, "encryption", yamlQuoted(enc))
+		} else if strField(settings, "decryption", "none") != "none" {
+			// A server key cannot substitute for missing client parameters.
+			return ""
+		}
 		addKV(1, "udp", "true")
 		if flow != "" {
 			addKV(1, "flow", yamlString(flow))
@@ -95,7 +98,7 @@ func buildClashConfig(ib model.Inbound, cl model.Client, host, flow, remark stri
 		return strings.Join(lines, "\n")
 
 	case proto.ProtocolVMess:
-		if !isClashTransportSupported(network) || security == "reality" {
+		if !isClashTransportSupported(network) {
 			return ""
 		}
 		lines = append(lines, "- name: "+yamlString(remark))
@@ -419,6 +422,15 @@ func appendClashTransportAndSecurity(lines *[]string, sniKey, network, security 
 	}
 
 	switch network {
+	case "xhttp":
+		x, _ := stream["xhttpSettings"].(map[string]any)
+		*lines = append(*lines, "  xhttp-opts:")
+		addKV(2, "path", yamlString(strField(x, "path", "/")))
+		for _, key := range []string{"host", "mode"} {
+			if value := strField(x, key, ""); value != "" {
+				addKV(2, key, yamlString(value))
+			}
+		}
 	case "ws":
 		if wsMap, ok := stream["wsSettings"].(map[string]any); ok {
 			path := strField(wsMap, "path", "")

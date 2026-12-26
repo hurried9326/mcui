@@ -272,7 +272,7 @@ func TestRemoteClashRequiresCredentials(t *testing.T) {
 		}
 	}
 	for _, item := range []string{
-		"trojan", "trojan, password: [bad]", "vless", "vmess", "ss, cipher: aes-128-gcm", "tuic, uuid: abc",
+		"trojan", "trojan, password: [bad]", "vless", "vless, uuid: abc, encryption: [bad]", "vmess", "ss, cipher: aes-128-gcm", "tuic, uuid: abc",
 		"anytls", "hysteria2", "mieru, username: example", "http, username: [bad], password: [bad]",
 		"socks5, password: null", "hysteria, auth-str: [bad]",
 	} {
