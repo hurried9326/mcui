@@ -250,6 +250,7 @@ docker compose logs -f agent
 
 - **网络**：使用宿主机网络，内核入站直接占用宿主机端口；按需放行防火墙，不用映射管理端口。默认不授权修改宿主机防火墙或访问 TUN，端口跳跃与 Tsubasa 限制见[技术参考](docs/technical-reference.md#docker-agent)。
 - **升级**：注册后 `agent-config/agent.json` 会换成长期凭据，**切勿重新粘贴或分享**。保留该目录与 `agent-data` 卷，按需调整标签，运行 `docker compose pull && docker compose up -d`。不用面板一键更新或宿主机脚本。`docker compose down` 停止并移除容器，不加 `-v`。
+- **隧道报 `HTTP 401`**：先确认节点已启用、连接的是正确主控。`nodeToken` 和 `enrollToken` 同时存在时，Agent 会警告并优先使用 `nodeToken`，仅生成新安装令牌不会触发注册。若刚注册成功就报 401，检查 Cloudflare Access 和反代是否保留 `Authorization`。详见[隧道认证排查](docs/technical-reference.md#agent-隧道认证排查)。
 
 ## 快速上手
 

@@ -166,6 +166,9 @@ func (c *Client) EnrollIfNeeded(ctx context.Context) error {
 }
 
 func (c *Client) RunLoop(ctx context.Context) error {
+	if c.cfg.NodeToken != "" && c.cfg.EnrollToken != "" {
+		slog.Warn("both nodeToken and enrollToken are configured; using nodeToken and skipping enrollment")
+	}
 	backoff := time.Second
 	for {
 		select {
@@ -209,6 +212,25 @@ func (c *Client) RunLoop(ctx context.Context) error {
 	}
 }
 
+// A proxy may return HTML or echo credentials. Only emit fixed hints for known
+// Master errors, never the response body. Gorilla retains up to 1 KiB on failure.
+func tunnelAuthHint(body io.Reader) string {
+	const fallback = "check node credentials and upstream authentication (e.g. Cloudflare Access)"
+	raw, err := io.ReadAll(io.LimitReader(body, 1024))
+	var env proto.APIEnvelope[any]
+	if err != nil || json.Unmarshal(raw, &env) != nil || env.Success {
+		return fallback
+	}
+	switch env.Msg {
+	case "missing bearer token":
+		return "missing bearer token; check that the reverse proxy forwards the Authorization header"
+	case "invalid or disabled node token":
+		return "invalid or disabled node token; check that the node is enabled and re-enroll if the stored nodeToken is stale"
+	default:
+		return fallback
+	}
+}
+
 func (c *Client) connectOnce(ctx context.Context) error {
 	wsURL, err := toWebSocketURL(c.cfg.MasterURL, "/api/agent/tunnel")
 	if err != nil {
@@ -225,6 +247,10 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	ws, resp, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		if resp != nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized {
+				return fmt.Errorf("dial /api/agent/tunnel: HTTP %d: %w; %s", resp.StatusCode, err, tunnelAuthHint(resp.Body))
+			}
 			return fmt.Errorf("dial %s: HTTP %d: %w", wsURL, resp.StatusCode, err)
 		}
 		return fmt.Errorf("dial %s: %w", wsURL, err)

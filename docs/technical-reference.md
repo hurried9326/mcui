@@ -528,6 +528,22 @@ HTTP-01 使用公网 80 端口验证，要求本机 80 端口空闲。DNS-01 可
 - **Tsubasa（按需开启）**：若启动时报 `open /dev/net/tun: no such file or directory`，先在宿主机执行 `test -c /dev/net/tun && echo OK`。若未输出 `OK`，需先让宿主机或 VPS 提供商启用 TUN。确认设备存在后，在部署用的 `compose.yaml` 中取消 `- NET_ADMIN`、`devices:` 及 `- /dev/net/tun:/dev/net/tun` 三行的注释。旧文件若没有这些注释，参照[最新示例](../compose.agent.yaml)替换原 `cap_add` 段并添加同级 `devices`，保留 `NET_BIND_SERVICE`。运行 `docker compose config --quiet && docker compose up -d` 重建容器，再从面板启动 Tsubasa，无需重装内核。网关模式仍可能受只读 sysctl 限制，此时建议使用原生安装。
 - **多实例**：每个实例使用独立部署目录、Compose 项目名（`docker compose -p 名称`）、凭据和不重叠的端口。面板的服务名后缀只作用于安装脚本。不同容器内默认数据路径相同，即使挂载不同卷，自动端口跳跃的防火墙表名仍相同；不要让多个实例共用宿主机网络管理同名规则。
 
+### Agent 隧道认证排查
+
+`enrollment pending` 表示注册阶段未完成；`tunnel disconnected` 中的 `HTTP 401` 表示 `/api/agent/tunnel` 的 WebSocket 握手被拒绝。先核对主控地址和节点启用状态。如果本次启动刚出现 `enrolled with master` 就遇到 401，优先检查反代，不要反复生成安装令牌。
+
+| 握手日志提示 | 排查方向 |
+| --- | --- |
+| `missing bearer token` | 检查 `cloudflared`、Workers 和其他反代是否将 `Authorization` 原样转发给主控。 |
+| `invalid or disabled node token` | 确认节点未被禁用、删除重建或由其他实例重新注册。确认长期凭据失效后再重新注册。 |
+| `check node credentials and upstream authentication` | 未识别到上述主控错误，不能确定 401 来自主控还是上游。核对节点凭据，并检查 Cloudflare Access 等认证策略。 |
+
+主控 Docker 的 `MCUI_TRUSTED_PROXIES` 应包含主控实际看到的直连反代来源。对于独立的 `cloudflared` 容器，优先指定其固定 IP，保留原有可信条目并重建主控容器。不要填主控回源地址或直接信任所有 Cloudflare 公网网段；只有整个 Docker 子网都可信时才加入该网段。该设置影响转发的客户端 IP 和 HTTPS 识别，不替代 `Authorization` 校验。
+
+**令牌优先级**：合并文件、环境变量和启动参数后，若两种令牌都有值，Agent 在启动时警告一次，优先使用 `nodeToken`，跳过注册。握手失败不会清除凭据或自动改用 `enrollToken`。面板重新生成的是一次性安装令牌；同一节点再次成功注册后，旧的长期凭据才会失效。
+
+**仅在需要重新绑定时**：停止被控并安全备份 `agent.json`，检查并清除过期的 `nodeToken` 及 `MCUI_NODE_TOKEN`、`-token`、`-token-file` 覆盖项。在原节点生成新的 `enrollToken`，用它和正确的 `masterUrl` 更新配置，保留必要的自定义项和数据卷。Docker 部署在被控目录执行 `docker compose up -d --force-recreate agent`，检查是否依次出现 `enrolled with master` 和 `reverse tunnel established`。不要分享配置、备份、令牌或完整请求头。
+
 ### install-agent.sh 脚本行为
 
 Master 提供动态脚本端点 `GET /install-agent.sh` 与二进制下载端点 `GET /dl/mcui-agent-linux-{amd64|arm64}`：

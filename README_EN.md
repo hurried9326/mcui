@@ -250,6 +250,7 @@ docker compose logs -f agent
 
 - **Networking:** Cores bind directly to host ports. Allow required inbound traffic in the host firewall; no management port is published. Automatic port hopping requires `NET_ADMIN` and nftables, but not TUN. If Tsubasa gateway mode needs to write read-only sysctls, prefer a native installation over a privileged container.
 - **Upgrades:** Enrollment replaces `agent-config/agent.json` with persistent credentials. **Never overwrite or share it.** Keep this directory and the `agent-data` volume. Adjust the tag as needed and run `docker compose pull && docker compose up -d` for published images, not the panel updater or host scripts. `docker compose down` removes the container; omit `-v` to keep data.
+- **Tunnel `HTTP 401`:** Verify the node is enabled and points to the right Master. If both tokens are set, the Agent warns and uses `nodeToken`; generating a new `enrollToken` alone does not trigger enrollment. If a fresh enrollment immediately leads to 401, check Cloudflare Access and whether the proxy preserves `Authorization`. See [tunnel authentication troubleshooting (Chinese)](docs/technical-reference.md#agent-隧道认证排查).
 
 ## Quick Start
 
