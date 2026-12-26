@@ -20,10 +20,15 @@ import (
 type InboundService struct {
 	db        *gorm.DB
 	reconcile *ReconcileService
+	probePort func(context.Context, uint, proto.InboundPortProbe) (proto.InboundPortProbeResult, error)
 }
 
 func NewInboundService(gdb *gorm.DB, reconcile *ReconcileService) *InboundService {
-	return &InboundService{db: gdb, reconcile: reconcile}
+	s := &InboundService{db: gdb, reconcile: reconcile}
+	if reconcile != nil && reconcile.tunnels != nil {
+		s.probePort = reconcile.tunnels.ProbeInboundPort
+	}
+	return s
 }
 
 type InboundInput struct {
@@ -421,6 +426,9 @@ func (s *InboundService) writeAndSync(ctx context.Context, id uint, change func(
 }
 
 func (s *InboundService) CreateInbound(ctx context.Context, in InboundInput) (*model.Inbound, error) {
+	if err := s.preflightPort(ctx, 0, in, false); err != nil {
+		return nil, err
+	}
 	return s.writeAndSync(ctx, 0, func(tx *InboundService, _ model.Inbound) (*model.Inbound, error) {
 		return tx.createInbound(in)
 	})
@@ -519,6 +527,9 @@ func (s *InboundService) createInbound(in InboundInput) (*model.Inbound, error) 
 func (s *InboundService) UpdateInbound(ctx context.Context, id uint, in InboundInput) (*model.Inbound, error) {
 	if id == 0 {
 		return nil, gorm.ErrRecordNotFound
+	}
+	if err := s.preflightPort(ctx, id, in, false); err != nil {
+		return nil, err
 	}
 	return s.writeAndSync(ctx, id, func(tx *InboundService, ib model.Inbound) (*model.Inbound, error) {
 		return tx.updateInbound(ib, in)
@@ -718,6 +729,9 @@ func (s *InboundService) CloneInbound(ctx context.Context, id uint, req CloneInb
 	if id == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
+	if err := s.preflightPort(ctx, id, InboundInput{NodeID: req.TargetNodeID, Port: req.Port, Enable: req.Enable}, true); err != nil {
+		return nil, err
+	}
 	return s.writeAndSync(ctx, id, func(tx *InboundService, src model.Inbound) (*model.Inbound, error) {
 		return tx.cloneInbound(src, req)
 	})
@@ -838,6 +852,9 @@ func (s *InboundService) cloneInbound(src model.Inbound, req CloneInboundInput) 
 func (s *InboundService) MoveInbound(ctx context.Context, id uint, req MoveInboundInput) (*model.Inbound, error) {
 	if id == 0 {
 		return nil, gorm.ErrRecordNotFound
+	}
+	if err := s.preflightPort(ctx, id, InboundInput{NodeID: req.TargetNodeID, Port: req.Port}, true); err != nil {
+		return nil, err
 	}
 	return s.writeAndSync(ctx, id, func(tx *InboundService, ib model.Inbound) (*model.Inbound, error) {
 		return tx.moveInbound(ib, req)

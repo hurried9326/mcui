@@ -180,6 +180,19 @@ type APIEnvelope[T any] struct {
 	Obj     T      `json:"obj,omitempty"`
 }
 
+// InboundPortProbe contains no user, key or certificate data.
+type InboundPortProbe struct {
+	Listen string `json:"listen"`
+	Start  int    `json:"start"`
+	End    int    `json:"end"`
+	TCP    bool   `json:"tcp"`
+	UDP    bool   `json:"udp"`
+}
+
+type InboundPortProbeResult struct {
+	Conflict string `json:"conflict,omitempty"`
+}
+
 // RealityProbeRequest instructs an Agent node to perform a real TLS 1.3 handshake probe
 // against a REALITY camouflage target from the node's own network vantage point.
 type RealityProbeRequest struct {

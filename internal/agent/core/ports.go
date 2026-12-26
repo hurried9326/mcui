@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hurried9326/mcui/pkg/mieru"
+	"github.com/hurried9326/mcui/pkg/netutil"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -65,21 +66,7 @@ func listeners(kind proto.CoreType, raw []byte) ([]listener, error) {
 			}
 			host = ip.Unmap().String()
 		}
-		tcp, udp := true, false
-		switch proto.ProtocolType(protocol) {
-		case proto.ProtocolHysteria2, proto.ProtocolTUIC:
-			tcp, udp = false, true
-		case proto.ProtocolNaive:
-			udp = true // sing-box defaults to both HTTPS and HTTP/3.
-		case proto.ProtocolSOCKS:
-			udp = kind == proto.CoreXray && ib.Settings.UDP
-		case proto.ProtocolShadowsocks:
-			tcp, udp = !strings.EqualFold(network, "udp"), !strings.EqualFold(network, "tcp")
-		}
-		switch strings.ToLower(ib.StreamSettings.Network) {
-		case "kcp", "mkcp", "quic", "hysteria":
-			tcp, udp = false, true
-		}
+		tcp, udp := netutil.InboundNetworks(kind, proto.ProtocolType(protocol), ib.StreamSettings.Network, network, ib.Settings.UDP)
 		if tcp {
 			out = append(out, listener{"tcp", host, port})
 		}
@@ -142,12 +129,26 @@ func overlaps(a, b string) bool {
 	return (a == "0.0.0.0" || b == "0.0.0.0") && !strings.Contains(a+b, ":")
 }
 
-// CheckUDPRange checks Tsubasa's single validated server range when there is
-// no active listener. A zero end means a single port.
-func CheckUDPRange(ctx context.Context, host string, start, end int) error {
-	for port := start; port <= max(start, end); port++ {
-		if err := (listener{"udp", host, port}).probe(ctx); err != nil {
-			return fmt.Errorf("tsubasa inbound port check: %w", err)
+// ProbeInbound tests local IP binds only. The caller must exclude active sockets.
+func ProbeInbound(ctx context.Context, req proto.InboundPortProbe) error {
+	if req.Start < 1 || req.End < req.Start || req.End > 65535 || (!req.TCP && !req.UDP) {
+		return fmt.Errorf("invalid inbound port probe")
+	}
+	if req.Listen != "" {
+		if _, err := netip.ParseAddr(req.Listen); err != nil {
+			return fmt.Errorf("invalid listen IP")
+		}
+	}
+	for port := req.Start; port <= req.End; port++ {
+		if req.TCP {
+			if err := (listener{"tcp", req.Listen, port}).probe(ctx); err != nil {
+				return err
+			}
+		}
+		if req.UDP {
+			if err := (listener{"udp", req.Listen, port}).probe(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

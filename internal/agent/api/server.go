@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/certificates/{id}", s.handleDeleteCertificate)
 	mux.HandleFunc("PUT /v1/acme/http01", s.handleSetACMEHTTP01)
 	mux.HandleFunc("DELETE /v1/acme/http01/{token}", s.handleDeleteACMEHTTP01)
+	mux.HandleFunc("POST /v1/probe/inbound-port", s.handleInboundPortProbe)
 	mux.HandleFunc("POST /v1/probe/reality", s.handleProbeReality)
 	mux.HandleFunc("POST /v1/probe/outbound", s.handleProbeOutbound)
 	return mux

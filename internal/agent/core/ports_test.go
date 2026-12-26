@@ -48,7 +48,7 @@ func TestProbeOwnershipAndUDP(t *testing.T) {
 	if err := check(true, hash); err != nil {
 		t.Fatal(err)
 	}
-	for _, err := range []error{check(false, hash), check(true, "bad-hash"), CheckUDPRange(ctx, "127.0.0.1", port-1, port)} {
+	for _, err := range []error{check(false, hash), check(true, "bad-hash"), ProbeInbound(ctx, proto.InboundPortProbe{Listen: "127.0.0.1", Start: port - 1, End: port, UDP: true})} {
 		if !errors.Is(err, syscall.EADDRINUSE) {
 			t.Fatalf("expected UDP conflict: %v", err)
 		}

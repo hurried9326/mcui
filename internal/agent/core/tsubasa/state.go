@@ -142,8 +142,9 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	}
 	// A retained server already owns this exact range (checked by permits).
 	if d.cmd == nil {
-		if err := core.CheckUDPRange(ctx, cfg.inbound.Listen, cfg.inbound.Port, cfg.settings.PortEnd); err != nil {
-			return result, d.failLocked(err)
+		probe := proto.InboundPortProbe{Listen: cfg.inbound.Listen, Start: cfg.inbound.Port, End: max(cfg.inbound.Port, cfg.settings.PortEnd), UDP: true}
+		if err := core.ProbeInbound(ctx, probe); err != nil {
+			return result, d.failLocked(fmt.Errorf("tsubasa inbound port check: %w", err))
 		}
 	}
 	staged, err := writeSecret(d.dir, cfg.raw)

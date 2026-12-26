@@ -350,6 +350,12 @@ func (m *Manager) CoreLogs(ctx context.Context, nodeID uint, coreType proto.Core
 	return out, err
 }
 
+func (m *Manager) ProbeInboundPort(ctx context.Context, nodeID uint, req proto.InboundPortProbe) (proto.InboundPortProbeResult, error) {
+	var out proto.InboundPortProbeResult
+	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/probe/inbound-port", req, &out)
+	return out, err
+}
+
 func (m *Manager) ProbeReality(ctx context.Context, nodeID uint, req proto.RealityProbeRequest) (proto.RealityProbeResponse, error) {
 	var out proto.RealityProbeResponse
 	err := m.doJSON(ctx, nodeID, http.MethodPost, "/v1/probe/reality", req, &out)
