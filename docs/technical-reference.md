@@ -37,7 +37,7 @@
 - **列表快捷启停、排序与跨节点克隆/迁移**：入站列表支持一键启用/停用、按「自定义排序 / ID / 备注 / 端口 / 协议」排列（自定义排序顺序直接作用于订阅输出，并可通过 `PUT /api/inbounds/reorder` 调整），同时支持一键将入站 **克隆到本节点/其他节点**（可选同步复制客户端绑定与 Host 规则）或 **原子迁移到目标节点**（自动同步源与目标双节点配置）。
 - **订阅与转发覆写（Host Rules）**：任意入站可配置多条 Host 覆写规则（支持多地址展开、单地址独立端口 `host:port` / `[IPv6]:port` 与规则级默认端口回退、安全层、SNI、Host 请求头、Path/ServiceName、ALPN、uTLS 指纹、AllowInsecure 与排除指定订阅格式），满足 CDN 优选与多中转机不同端口转发场景；端口优先级为「地址独立端口 > 规则默认端口 > 入站端口」；存在启用规则时按规则顺序展开订阅，清空或全部停用后回退至节点默认公网地址。
 - **默认连接 IP**：每个入站可选择 IPv4 或 IPv6，创建时默认 IPv4；入站列表启用开关旁可通过胶囊按钮一键切换 `IPv4` / `IPv6`。分享链接及聚合订阅会按此设置选择节点对应的公网 IP；IPv6 分享链接与 Clash 节点名称会以 `[IPv6] <节点名>` 开头，分享弹窗中的节点标签保留原名。节点配置了连接域名时仍优先使用该域名；未配置连接域名且所选类型公网 IP 尚未上报时，该入站不会生成分享链接。此项只决定客户端连接地址，Xray 入站的 `listen` 仍需单独配置为支持 IPv6 的地址，Mieru 则监听所有网络接口。
-- **端口冲突检查**：同一节点下所有入站（含 Mieru 和 Tsubasa 端口范围）会由 Master 自动校验端口区间是否重叠。
+- **端口冲突检查**：Master 保存前校验同一节点下已登记的入站端口区间（含 Mieru 和 Tsubasa 端口范围）。机器上其他程序占用的端口由 Agent 在应用配置时检查。如果显示「已保存，但节点配置尚未全部生效」并附带 `inbound port check: listen tcp ...: bind: address already in use` 等错误，表示数据库已保存，冲突入站尚未生效。在 Agent 所在网络命名空间用 `ss -lntup` 确认占用者，修改或禁用冲突入站，或释放端口。Master 每 10 秒扫描已启用、在线且待同步的节点，无需反复创建入站。
 
 ### SOCKS5 认证入站
 
@@ -655,6 +655,8 @@ curl -fsSL https://面板域名/install-agent.sh | sh -s -- uninstall [--service
 ## 内核运行与遥测机制
 
 ### 配置校验与 LKG 安全撤回
+
+- **Agent 监听预检**：Xray、sing-box 和 Mita 切换配置前，按实际渲染出的 IP、TCP/UDP 和端口逐个试绑定并立即释放，跳过内部转发、无监听的条目及正在运行的同一内核已占用的监听。Mita 检查整个端口范围；Tsubasa 仅有一个入站，在启动新服务前检查 UDP 范围。单纯新增入站遇到外部端口冲突时，原配置仍安全则保留原进程、连接和 LKG，返回同步错误，不会自动换端口或终止其他程序。若同时撤销旧端口、用户或凭据，仍优先执行安全撤回，可能停止该内核。预检不是端口预留，不覆盖 Unix 套接字，也不能排除通配地址与现有监听重叠、检查后端口被抢占等情况。
 
 - **Xray 预检与安全撤回**：下发新配置时，Agent 会先写入临时文件 `config.candidate.json` 并调用 `xray run -test -config` 校验；校验通过后再切换 `config.json` 并启动。启动成功后才保存新的 `config.lkg.json` 并清除阻止标记。ApplyState 任一阶段失败时，Driver 会比较当前配置和 LKG 与期望入站；如果其中包含已撤回的入站或凭据，会停止旧进程并写入持久化 `revoked` 标记，重启恢复会拒绝该 LKG，直到 Master 下发成功配置。未撤回凭据时保留原进程。空期望配置会停止 Xray 并清除配置与 LKG。新建或编辑入站时，Xray `settings` 必须是 JSON 对象；刚安装内核且尚未下发启用入站前，Xray 保持停止状态。渲染器同时拒绝保留入站标签 `mcui-api` 与重复入站标签，并校验手工证书路径位于受控目录内。
 - **sing-box 预检与安全撤回**：下发新配置时，Agent 写入临时文件 `config.candidate.json` 并调用 `sing-box check -c` 静态校验；校验通过后再切换 `config.json` 并启动，启动成功后保存 `config.lkg.json` 并清除阻止标记。若渲染、预检或启动失败且旧配置/LKG 中存在已被撤回的入站、端口、密码或用户凭据，Agent 立即停止进程并写入持久化 `revoked` 标记以防止泄露旧凭据。空期望配置或无活跃用户的任意 Shadowsocks（含 SS2022、ShadowTLS 与传统 AEAD）入站会自动跳过并清理活动配置。手工证书路径与本地 `rule_set` 路径受目录白名单校验（可通过 `MCUI_ALLOWED_CERT_DIRS` / `MCUI_ALLOWED_RULESET_DIRS` 覆盖），远程 `rule_set` 强制 HTTPS 且禁止内网/回环目标，Hysteria2 `masquerade` 禁止 `file://` 与 `file` 目录暴露。

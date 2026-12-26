@@ -552,7 +552,17 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 	}
 
 	if d.state == proto.CoreRunning && d.configHash == hash {
+		d.errorMsg = ""
 		return proto.ApplyStateResponse{Applied: true, HotApplied: true, ConfigHash: hash}, nil
+	}
+
+	previousLKG, lkgErr := os.ReadFile(d.lkgConfigPath())
+	if lkgErr != nil && !errors.Is(lkgErr, os.ErrNotExist) {
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("read previous xray last-known-good config: %w", lkgErr))
+	}
+	if err := core.CheckInboundPorts(ctx, proto.CoreXray, rawCfg, previousLKG, d.state == proto.CoreRunning, d.configHash); err != nil {
+		d.errorMsg = err.Error()
+		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, err)
 	}
 
 	if err := os.MkdirAll(d.baseDir, 0o700); err != nil {
@@ -569,10 +579,6 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("xray config test failed: %w", err))
 	}
 
-	previousLKG, lkgErr := os.ReadFile(d.lkgConfigPath())
-	if lkgErr != nil && !errors.Is(lkgErr, os.ErrNotExist) {
-		return proto.ApplyStateResponse{}, d.protectCredentialRollback(spec, rawCfg, fmt.Errorf("read previous xray last-known-good config: %w", lkgErr))
-	}
 	d.stopLocked()
 	d.state = proto.CoreStopped
 	if err := os.WriteFile(d.lkgBlockPath(), []byte(configDigest(rawCfg)), 0o600); err != nil {

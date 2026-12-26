@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/hurried9326/mcui/internal/agent/core"
 	"github.com/hurried9326/mcui/pkg/proto"
 )
 
@@ -138,6 +139,12 @@ func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (pr
 			return result, d.failLocked(err)
 		}
 		old = nil
+	}
+	// A retained server already owns this exact range (checked by permits).
+	if d.cmd == nil {
+		if err := core.CheckUDPRange(ctx, cfg.inbound.Listen, cfg.inbound.Port, cfg.settings.PortEnd); err != nil {
+			return result, d.failLocked(err)
+		}
 	}
 	staged, err := writeSecret(d.dir, cfg.raw)
 	if err != nil {

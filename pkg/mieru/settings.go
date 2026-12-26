@@ -55,21 +55,9 @@ func Parse(settings, stream json.RawMessage, port int) (Settings, string, int, i
 			return s, "", 0, 0, errors.New("Mieru profile does not match its settings")
 		}
 	}
-	start, end := port, port
-	if s.PortRange != "" {
-		parts := strings.Split(s.PortRange, "-")
-		if len(parts) != 2 {
-			return s, "", 0, 0, errors.New("invalid Mieru port range")
-		}
-		var e1, e2 error
-		start, e1 = strconv.Atoi(parts[0])
-		end, e2 = strconv.Atoi(parts[1])
-		if e1 != nil || e2 != nil || start > end {
-			return s, "", 0, 0, errors.New("invalid Mieru port range")
-		}
-	}
-	if start < 1 || end > 65535 {
-		return s, "", 0, 0, errors.New("Mieru ports must be between 1 and 65535")
+	start, end, err := ParsePortRange(s.PortRange, port)
+	if err != nil {
+		return s, "", 0, 0, err
 	}
 	if s.MTU != 0 && (s.MTU < 1280 || s.MTU > 1400) {
 		return s, "", 0, 0, errors.New("Mieru MTU must be between 1280 and 1400")
@@ -87,6 +75,27 @@ func Parse(settings, stream json.RawMessage, port int) (Settings, string, int, i
 		}
 	}
 	return s, network, start, end, nil
+}
+
+// ParsePortRange resolves a Mieru port binding, including single-port bindings.
+func ParsePortRange(portRange string, port int) (int, int, error) {
+	start, end := port, port
+	if portRange != "" {
+		parts := strings.Split(portRange, "-")
+		if len(parts) != 2 {
+			return 0, 0, errors.New("invalid Mieru port range")
+		}
+		var e1, e2 error
+		start, e1 = strconv.Atoi(parts[0])
+		end, e2 = strconv.Atoi(parts[1])
+		if e1 != nil || e2 != nil || start > end {
+			return 0, 0, errors.New("invalid Mieru port range")
+		}
+	}
+	if start < 1 || end > 65535 {
+		return 0, 0, errors.New("Mieru ports must be between 1 and 65535")
+	}
+	return start, end, nil
 }
 
 // InferProfile recognizes the built-in Mieru presets from the effective

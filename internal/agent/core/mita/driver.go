@@ -447,7 +447,7 @@ func (d *Driver) stopLocked() {
 	}
 	_ = os.Remove(d.socket())
 }
-func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (proto.ApplyStateResponse, error) {
+func (d *Driver) ApplyState(ctx context.Context, spec proto.DesiredCoreSpec) (proto.ApplyStateResponse, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.state == proto.CoreUninstalled || d.state == proto.CoreInstalling {
@@ -515,7 +515,11 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 			desired.Users = append(desired.Users, map[string]string{"name": name, "password": password})
 		}
 		proposed, _ := json.Marshal(desired)
-		if old, readErr := os.ReadFile(d.lkg()); readErr == nil && !safeRollback(old, proposed) {
+		old, readErr := os.ReadFile(d.lkg())
+		if errors.Is(readErr, os.ErrNotExist) && d.state != proto.CoreRunning {
+			return
+		}
+		if readErr != nil || !safeRollback(old, proposed) {
 			d.stopLocked()
 			_ = os.MkdirAll(d.dir, 0o700)
 			_ = os.WriteFile(d.lkgBlock(), []byte("revoked"), 0o600)
@@ -552,7 +556,14 @@ func (d *Driver) ApplyState(_ context.Context, spec proto.DesiredCoreSpec) (prot
 		if err := d.saveInboundTagsLocked(tags); err != nil {
 			return proto.ApplyStateResponse{}, err
 		}
+		d.errorMsg = ""
 		return proto.ApplyStateResponse{Applied: true, HotApplied: true, ConfigHash: hash}, nil
+	}
+	old, _ := os.ReadFile(d.lkg())
+	if err := core.CheckInboundPorts(ctx, proto.CoreMita, raw, old, d.state == proto.CoreRunning, d.hash); err != nil {
+		revokeUnsafeRollback()
+		d.errorMsg = err.Error()
+		return proto.ApplyStateResponse{}, err
 	}
 	if err = os.MkdirAll(d.dir, 0700); err != nil {
 		return proto.ApplyStateResponse{}, err
