@@ -76,11 +76,19 @@ func (s *Server) handleMoveInbound(w http.ResponseWriter, r *http.Request, user 
 
 // --- Host Override Rules ---
 
+func (s *Server) handleListAllHostRules(w http.ResponseWriter, _ *http.Request, _ *model.User) {
+	s.writeHostRules(w, 0)
+}
+
 func (s *Server) handleListHostRules(w http.ResponseWriter, r *http.Request, _ *model.User) {
 	inboundID, ok := parseUintParam(w, r, "id")
 	if !ok {
 		return
 	}
+	s.writeHostRules(w, inboundID)
+}
+
+func (s *Server) writeHostRules(w http.ResponseWriter, inboundID uint) {
 	rules, err := s.hostRuleSvc.ListByInbound(inboundID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, proto.APIEnvelope[any]{Msg: err.Error()})

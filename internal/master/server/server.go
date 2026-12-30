@@ -700,6 +700,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/inbounds/{id}/clone", s.requireAdmin(s.handleCloneInbound))
 	mux.HandleFunc("POST /api/inbounds/{id}/move", s.requireAdmin(s.handleMoveInbound))
 	mux.HandleFunc("DELETE /api/inbounds/{id}", s.requireAdmin(s.handleDeleteInbound))
+	mux.HandleFunc("GET /api/host-rules", s.requireScope(service.TokenScopeReadonly, s.handleListAllHostRules))
 	mux.HandleFunc("GET /api/inbounds/{id}/host-rules", s.requireScope(service.TokenScopeReadonly, s.handleListHostRules))
 	mux.HandleFunc("POST /api/inbounds/{id}/host-rules", s.requireAdmin(s.handleCreateHostRule))
 	mux.HandleFunc("PUT /api/inbounds/{id}/host-rules/reorder", s.requireAdmin(s.handleReorderHostRules))

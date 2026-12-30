@@ -59,6 +59,41 @@ func setupPhase3TestServer(t *testing.T) (*server.Server, *gorm.DB, http.Handler
 	return srv, gdb, h, loginEnv.Obj.Token, dir
 }
 
+func TestListHostRulesAcrossInbounds(t *testing.T) {
+	_, gdb, h, _, _ := setupPhase3TestServer(t)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	token, err := service.NewAPITokenService(gdb).Create(service.CreateAPITokenInput{Name: "reader", Scope: service.TokenScopeReadonly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []model.InboundHostRule{
+		{InboundID: 1, Address: "first.example.org", SortOrder: 2},
+		{InboundID: 2, Address: "second.example.org", SortOrder: 1},
+	}
+	if err := gdb.Create(&rules).Error; err != nil {
+		t.Fatal(err)
+	}
+	list := func(path, auth string, status int) []model.InboundHostRule {
+		t.Helper()
+		code, env := doAdminJSON[[]model.InboundHostRule](t, http.MethodGet, ts.URL+path, auth, nil)
+		if code != status {
+			t.Fatalf("GET %s returned %d, want %d", path, code, status)
+		}
+		return env.Obj
+	}
+	list("/api/host-rules", "", http.StatusUnauthorized)
+	list("/api/inbounds/0/host-rules", token.Plaintext, http.StatusBadRequest)
+	all := list("/api/host-rules", token.Plaintext, http.StatusOK)
+	if len(all) != 2 || all[0].InboundID != 2 || all[1].InboundID != 1 {
+		t.Fatalf("unexpected Host rule order: %+v", all)
+	}
+	one := list("/api/inbounds/1/host-rules", token.Plaintext, http.StatusOK)
+	if len(one) != 1 || one[0].ID != rules[0].ID {
+		t.Fatalf("unexpected per-inbound Host rules: %+v", one)
+	}
+}
+
 func TestPhase3ReadonlyTokenRedactionAndLinksForbidden(t *testing.T) {
 	_, gdb, h, adminTok, _ := setupPhase3TestServer(t)
 

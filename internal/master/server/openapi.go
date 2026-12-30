@@ -508,6 +508,9 @@ func buildOpenAPISpec() map[string]any {
 			"/api/inbounds/{id}/move": map[string]any{
 				"post": makeOp(opOpts{summary: "Migrate inbound (with client bindings & host rules) to another node", tag: "Inbounds", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
 			},
+			"/api/host-rules": map[string]any{
+				"get": makeOp(opOpts{summary: "List Host override rules across all inbounds, ordered by sortOrder then id", tag: "Host Rules", scope: "readonly"}),
+			},
 			"/api/inbounds/{id}/host-rules": map[string]any{
 				"get":  makeOp(opOpts{summary: "List Host override rules for an inbound", tag: "Host Rules", scope: "readonly", params: []map[string]any{idParam}}),
 				"post": makeOp(opOpts{summary: "Create a Host override rule for an inbound", tag: "Host Rules", scope: "admin", hasBody: true, params: []map[string]any{idParam}}),
